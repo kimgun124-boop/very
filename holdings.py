@@ -87,7 +87,7 @@ import hmac
 import secrets as _secrets
 
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_settings.json")
-PW_ITER = 200_000
+PW_ITER = 600_000      # (보안 2026.11.29) 20만 → 60만 번(OWASP 권장). 예전 값은 맞게 들어올 때 자동으로 바꿔요
 RECOVERY_QUESTIONS = ["처음 담임했던 학교 이름은?", "어릴 때 살던 동네 이름은?", "가장 좋아하는 책 제목은?",
                       "처음 산 주식 종목은?", "기억에 남는 선생님 성함은?", "직접 질문 쓰기"]
 
@@ -154,6 +154,21 @@ def set_password(st_: dict, pw: str, hint: str | None = None, question: str | No
 
 def check_password(st_: dict, pw: str) -> bool:
     return _check(pw, (st_.get("lock") or {}).get("pw"))
+
+
+def needs_rehash(st_: dict) -> bool:
+    rec = (st_.get("lock") or {}).get("pw") or {}
+    return bool(rec) and int(rec.get("iter", 0)) < PW_ITER
+
+
+def rehash_password(st_: dict, pw: str) -> None:
+    """맞는 비밀번호를 넣었을 때만 불러요: 같은 비밀번호를 더 단단한 방식으로 다시 저장."""
+    lock = dict(st_.get("lock") or {})
+    if not _check(pw, lock.get("pw")):
+        return
+    lock["pw"] = _hash(pw)
+    lock.pop("hint", None)          # 힌트는 이제 쓰지 않아요
+    st_["lock"] = lock
 
 
 def check_answer(st_: dict, answer: str) -> bool:

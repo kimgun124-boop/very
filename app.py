@@ -163,6 +163,7 @@ def trim_maybe(every: float = 60.0) -> None:
 
 import data
 import holdings
+import security
 import friends
 import reports
 import stocks as stock_list
@@ -445,18 +446,36 @@ def _sec_store() -> dict:
 
 
 def _client_ip() -> str:
+    """(보안 2026.11.29) 위조할 수 없는 쪽 IP만 써요 — 자세한 규칙은 security.py."""
     try:
-        h = st.context.headers
-        xff = h.get("X-Forwarded-For") or h.get("x-forwarded-for")
-        if isinstance(xff, str) and xff:
-            return xff.split(",")[0].strip()
+        fb = st.context.ip_address
+    except Exception:
+        fb = None
+    try:
+        return security.client_ip(st.context.headers, fb)
+    except Exception:
+        return fb if isinstance(fb, str) and fb else "알 수 없음"
+
+
+def _alert_hook() -> str:
+    return _secret("SECURITY_WEBHOOK_URL") or _secret("DISCORD_WEBHOOK_URL")
+
+
+APP_UNLOCK_HOURS = 12      # 앱 전체 잠금을 연 뒤 이만큼(시간) 지나면 다시 비밀번호를 물어요
+
+
+def _rehash_if_old(cfg: dict, pw: str) -> None:
+    """예전 방식(반복 20만 번)으로 저장된 비밀번호를 맞게 넣었으면, 더 단단한 방식(60만 번)으로 다시 저장해요."""
+    if not holdings.needs_rehash(cfg):
+        return
+    try:
+        holdings.rehash_password(cfg, pw)
+        holdings.save_settings_local(cfg)
+        if _secret("GITHUB_TOKEN"):
+            reports.save_github(cfg, _secret("GITHUB_TOKEN"), _secret("GITHUB_REPO", "kimgun124-boop/very"),
+                                _secret("GITHUB_BRANCH") or None, path="user_settings.json")
     except Exception:
         pass
-    try:
-        ip = st.context.ip_address
-        return ip if isinstance(ip, str) and ip else "알 수 없음"
-    except Exception:
-        return "알 수 없음"
 
 
 def _client_ua() -> str:
@@ -492,53 +511,52 @@ def _app_gate():
         st.stop()
     sec_lock = _secret("APP_LOCK").lower()
     lock_on = (bool(cfg.get("app_lock")) or sec_lock in ("on", "true", "1", "yes")) and sec_lock != "off"
+    now = time.time()
+    if st.session_state.get("app_unlocked") and now - st.session_state.get("app_seen", now) > APP_UNLOCK_HOURS * 3600:
+        st.session_state.update(app_unlocked=False, hold_unlocked=False)     # 오래 열어 둔 화면은 다시 잠가요
     if not lock_on or not holdings.has_password(cfg) or st.session_state.get("app_unlocked") \
             or st.session_state.get("friend_id"):
         return
-    store = _sec_store()
-    now = time.time()
-    rec = store["fails"].setdefault(ip, {"n": 0, "day": 0, "until": 0.0, "t0": now})
-    if now - rec["t0"] > 86400:
-        rec.update(day=0, t0=now)
     st.markdown('<div class="gate-wrap"><div class="gate-card"><div class="gate-logo">📈</div>'
                 '<div class="gate-title">밸류체인 신고가 보드</div>'
                 '<div class="gate-sub">비공개 앱이에요. 비밀번호를 넣어야 볼 수 있어요.</div></div></div>',
                 unsafe_allow_html=True)
     c = st.columns([1, 1.2, 1])[1]
     with c:
-        if rec["until"] > now:
-            st.error(f"너무 많이 틀려서 잠시 막혔어요. {int((rec['until'] - now) // 60) + 1}분 뒤에 다시 시도하세요.")
-            st.stop()
+        ok_try, wait, why = security.status("gate", ip)
+        if not ok_try:
+            if why == "defense":
+                st.warning("보안 점검 중이라 잠시 비밀번호를 받지 않아요. 잠시 뒤에 다시 시도해 주세요.")
+            else:
+                st.error(f"너무 많이 틀려서 잠시 막혔어요. {wait // 60 + 1}분 뒤에 다시 시도하세요.")
         pw = st.text_input("비밀번호", type="password", key="gate_pw", label_visibility="collapsed", placeholder="비밀번호")
         go = st.button("들어가기", type="primary", width="stretch", key="gate_go")
         tried = go or (pw and pw != st.session_state.get("gate_last"))
         if tried and pw:
             st.session_state["gate_last"] = pw
-            if holdings.check_password(cfg, pw):
-                rec.update(n=0)
-                _sec_log("앱 잠금 해제", ip, True)
-                st.session_state.update(app_unlocked=True, hold_unlocked=True, hold_seen=now)
+            if security.owner_key_ok(pw, _secret("OWNER_KEY")):        # 앱 주인 비상 열쇠: 방어 모드·차단과 상관없이
+                security.success("gate", ip)
+                _sec_log("비상 열쇠로 잠금 해제", ip, True)
+                st.session_state.update(app_unlocked=True, hold_unlocked=True, hold_seen=now, app_seen=now)
                 st.rerun()
-            rec["n"] += 1
-            rec["day"] += 1
-            _sec_log("앱 비밀번호", ip, False)
-            if rec["day"] >= SEC_AUTOBAN and ip != "알 수 없음":      # 괘씸한 시도: 영구 차단 목록으로
-                cfg.setdefault("blocked_ips", []).append({"ip": ip, "at": data.now_kst().strftime("%Y-%m-%d %H:%M"),
-                                                          "memo": f"하루 {rec['day']}번 비밀번호 틀림(자동 차단)"})
-                holdings.save_settings_local(cfg)
-                if _secret("GITHUB_TOKEN"):
-                    reports.save_github(cfg, _secret("GITHUB_TOKEN"), _secret("GITHUB_REPO", "kimgun124-boop/very"),
-                                        _secret("GITHUB_BRANCH") or None, path="user_settings.json")
-            if rec["n"] >= SEC_MAX_FAIL:
-                rec.update(n=0, until=now + SEC_WAIT_SEC)
-                st.error(f"{SEC_MAX_FAIL}번 틀려서 {SEC_WAIT_SEC // 60}분 동안 막았어요.")
+            if not ok_try:
                 st.stop()
-            st.error(f"비밀번호가 달라요. ({rec['n']}/{SEC_MAX_FAIL})")
-        lock = cfg.get("lock") or {}
-        if lock.get("hint"):
-            st.caption(f"💡 힌트: {lock['hint']}")
-        st.caption("비밀번호를 잊었으면(앱 주인만): Streamlit Secrets에 APP_LOCK = \"off\"를 넣고 들어가서 "
-                   "💼 내 보유 탭의 '비밀번호를 잊으셨나요?'로 다시 정한 뒤 APP_LOCK을 지우세요.")
+            if holdings.check_password(cfg, pw):
+                security.success("gate", ip)
+                _sec_log("앱 잠금 해제", ip, True)
+                _rehash_if_old(cfg, pw)
+                st.session_state.update(app_unlocked=True, hold_unlocked=True, hold_seen=now, app_seen=now)
+                st.rerun()
+            _sec_log("앱 비밀번호", ip, False)
+            msg = security.fail("gate", ip, _alert_hook(), "앱 비밀번호")
+            if msg:
+                st.error(msg)
+                st.stop()
+            st.error(f"비밀번호가 달라요. ({security.tries('gate', ip)}/{security.PER_KEY_MAX})")
+        if not ok_try:
+            st.stop()
+        # (보안) 힌트는 누구나 보는 첫 화면에 띄우지 않아요
+        st.caption("비밀번호를 잊었으면(앱 주인만): Streamlit Secrets에 넣어 둔 비상 열쇠(OWNER_KEY)를 비밀번호 칸에 넣으세요.")
         if _friends_key():
             with st.expander("👥 친구는 내 비밀번호로 들어가기"):
                 _friend_login_form("gate")
@@ -668,6 +686,10 @@ def _friend_login_form(prefix: str, after=None) -> None:
         rec["n"] += 1
         rec["day"] += 1
         _sec_log(what, ip, False)
+        msg = security.fail("friend", ip, _alert_hook(), what)      # 서버 공통 규칙(느려짐·방어 모드)
+        if msg:
+            rec.update(n=0, until=time.time() + SEC_WAIT_SEC)
+            return msg
         if rec["n"] >= SEC_MAX_FAIL:
             rec.update(n=0, until=time.time() + SEC_WAIT_SEC)
             return f"{SEC_MAX_FAIL}번 틀려서 {SEC_WAIT_SEC // 60}분 동안 막았어요."
@@ -684,8 +706,11 @@ def _friend_login_form(prefix: str, after=None) -> None:
     t_in, t_up = st.tabs(["🔑 들어가기", "🆕 처음이면 비밀번호 만들기"])
     with t_in:
         rec, blocked = _login_limited(ip)
+        _ok_f, _wait_f, _ = security.status("friend", ip)
+        blocked = blocked or not _ok_f
         if blocked:
-            st.error(f"너무 많이 틀려서 잠시 막혔어요. {int((rec['until'] - time.time()) // 60) + 1}분 뒤에 다시 시도하세요.")
+            _left = max(rec["until"] - time.time(), _wait_f)
+            st.error(f"너무 많이 틀려서 잠시 막혔어요. {int(_left // 60) + 1}분 뒤에 다시 시도하세요.")
         else:
             with st.form(f"{prefix}_login", clear_on_submit=True, border=False):
                 pw = st.text_input("내 비밀번호", type="password", key=f"{prefix}_pw", placeholder="내 비밀번호")
@@ -694,6 +719,7 @@ def _friend_login_form(prefix: str, after=None) -> None:
                 uid = friends.login(db["data"], pw)
                 if uid:
                     rec.update(n=0)
+                    security.success("friend", ip)
                     enter(uid, "친구 들어가기")
                     st.rerun()
                 msg = fail(rec, "친구 비밀번호")
@@ -4707,9 +4733,14 @@ def _persist_settings(d: dict, stt: dict) -> tuple[bool, str]:
     return True, "이 서버에만 임시로 저장했어요(GitHub 토큰이 없으면 앱을 다시 켤 때 사라질 수 있어요)."
 
 
+PW_MIN_LEN = 10      # (보안 2026.11.29) 4자 → 10자. 숫자만 쓰지 말고 문장처럼 길게!
+
+
 def _pw_ok(pw: str, pw2: str) -> str | None:
-    if len(pw) < 4:
-        return "비밀번호는 4자 이상으로 정해 주세요."
+    if len(pw) < PW_MIN_LEN:
+        return f"비밀번호는 {PW_MIN_LEN}자 이상으로 정해 주세요."
+    if pw.isdigit():
+        return "숫자로만 된 비밀번호는 금방 뚫려요. 글자를 섞어 주세요."
     if pw != pw2:
         return "두 번 넣은 비밀번호가 달라요."
     return None
@@ -4760,20 +4791,20 @@ def _lock_gate(stt: dict) -> bool:
                 st.error("저장된 보유 종목은 있는데 비밀번호 설정이 없어졌어요. 다른 사람이 새 비밀번호를 만들지 못하게, "
                          "Streamlit Secrets에 RESET_KEY = \"아무 문구\"를 넣은 뒤 그 문구로 다시 만들어 주세요.")
                 return False
-            need_key = has_hold and bool(reset_key)
-            pw = st.text_input("새 비밀번호(4자 이상)", type="password", key="lk_new1")
+            # (보안) Secrets에 열쇠가 있으면 처음 만들 때도 반드시 그 열쇠를 확인해요 — 남이 먼저 비밀번호를 만들지 못하게
+            owner_key = _secret("OWNER_KEY")
+            need_key = has_hold or bool(reset_key) or len(owner_key) >= security.OWNER_KEY_MIN
+            pw = st.text_input(f"새 비밀번호({PW_MIN_LEN}자 이상 · 문장처럼 길게 추천)", type="password", key="lk_new1")
             pw2 = st.text_input("한 번 더", type="password", key="lk_new2")
-            hint = st.text_input("비밀번호 힌트(선택 · 잠금 화면에 보여요)", key="lk_hint",
-                                 placeholder="예: 우리 반 번호 + 좋아하는 숫자")
-            q, a = _question_inputs("lk_setq")
-            rk = st.text_input("RESET_KEY(Secrets에 넣은 문구)", type="password", key="lk_rk") if need_key else ""
+            rk = st.text_input("RESET_KEY 또는 비상 열쇠(OWNER_KEY)", type="password", key="lk_rk") if need_key else ""
             if st.button("비밀번호 만들기", type="primary", key="lk_make"):
-                err = _pw_ok(pw, pw2) or (None if a.strip() else "복구 질문의 답을 넣어 주세요.") \
-                    or ("RESET_KEY가 달라요." if need_key and rk != reset_key else None)
+                key_ok = security.same_secret(rk, reset_key) or security.owner_key_ok(rk, owner_key)
+                err = _pw_ok(pw, pw2) or ("열쇠가 달라요." if need_key and not key_ok else None)
                 if err:
                     st.error(err)
                 else:
-                    code = holdings.set_password(cfg, pw, hint, q, a, new_code=True)
+                    # 힌트·복구 질문은 저장하지 않아요(짧은 답은 쉽게 짐작돼서 오히려 뚫리는 길이 돼요)
+                    code = holdings.set_password(cfg, pw, "", None, None, new_code=True)
                     ok, msg = _persist_settings(cfg, stt)
                     if ok:
                         st.session_state.update(hold_unlocked=True, hold_seen=now, lock_new_code=code)
@@ -4786,9 +4817,12 @@ def _lock_gate(stt: dict) -> bool:
         st.markdown('<div class="lk-title">🔒 내 보유 종목은 잠겨 있어요</div>'
                     '<div class="lk-sub">비밀번호를 넣으면 열려요. ' + f'열고 {LOCK_IDLE_MIN}분이 지나거나 창을 새로 열면 다시 잠겨요.</div>',
                     unsafe_allow_html=True)
-        wait = st.session_state.get("lk_until", 0) - now
+        ip = _client_ip()
+        _ok_h, _wait_h, _why_h = security.status("hold", ip)
+        wait = _wait_h if not _ok_h else 0
         if wait > 0:
-            st.error(f"{LOCK_MAX_FAIL}번 틀려서 잠깐 멈췄어요. {int(wait) + 1}초 뒤에 다시 넣어 주세요.")
+            st.error("보안 점검 중이라 잠시 비밀번호를 받지 않아요." if _why_h == "defense"
+                     else f"너무 많이 틀려서 잠깐 멈췄어요. {wait // 60 + 1}분 뒤에 다시 넣어 주세요.")
         c1, c2 = st.columns([3, 1])
         pw = c1.text_input("비밀번호", type="password", key="lk_pw", label_visibility="collapsed",
                            placeholder="비밀번호", disabled=wait > 0)
@@ -4796,17 +4830,17 @@ def _lock_gate(stt: dict) -> bool:
         tried = go or (pw and pw != st.session_state.get("lk_last"))   # 자동 새로고침 때 같은 값으로 다시 세지 않게
         if tried and pw and wait <= 0:
             st.session_state["lk_last"] = pw
-            if holdings.check_password(cfg, pw):
+            if holdings.check_password(cfg, pw) or security.owner_key_ok(pw, _secret("OWNER_KEY")):
+                security.success("hold", ip)
+                _sec_log("내 보유 열기", ip, True)
+                _rehash_if_old(cfg, pw)
                 st.session_state.update(hold_unlocked=True, hold_seen=now, lk_fail=0)
                 _rerun_frag()
             else:
-                n = st.session_state.get("lk_fail", 0) + 1
-                st.session_state["lk_fail"] = n
-                if n >= LOCK_MAX_FAIL:
-                    st.session_state.update(lk_until=now + LOCK_WAIT_SEC, lk_fail=0)
-                st.error(f"비밀번호가 달라요. ({n}/{LOCK_MAX_FAIL})")
-        if lock.get("hint"):
-            st.caption(f"💡 힌트: {lock['hint']}")
+                _sec_log("내 보유 비밀번호", ip, False)
+                msg = security.fail("hold", ip, _alert_hook(), "내 보유 비밀번호")
+                st.error(msg or f"비밀번호가 달라요. ({security.tries('hold', ip)}/{security.PER_KEY_MAX})")
+        # (보안) 힌트는 화면에 띄우지 않아요 — 누구나 이 탭까지는 올 수 있어서요
         # 친구는 이 칸이 아니라 ⭐ 내 종목 탭에서 자기 비밀번호로 들어가요
         st.info("👥 **친구라면 여기가 아니에요.** 이 칸은 앱 주인 전용이에요. "
                 "⭐ 내 종목 탭에서 내 비밀번호를 치면 내 관심종목과 포트폴리오가 나와요.")
@@ -4816,8 +4850,13 @@ def _lock_gate(stt: dict) -> bool:
         # ③ 비밀번호 찾기(다시 정하기)
         with st.expander("🔑 비밀번호를 잊으셨나요?"):
             st.caption("비밀번호는 암호화해서 저장해서 그대로 보여 드릴 수는 없어요. 아래 방법 중 하나로 확인하면 새 비밀번호로 바꿀 수 있어요.")
-            ways = ["복구 질문"] + ["복구 코드"] + (["Secrets의 RESET_KEY"] if reset_key else [])
-            way = st.segmented_control("확인 방법", ways, default="복구 질문", required=True, key="lk_way")
+            # (보안) '복구 질문'은 답이 짧아 짐작으로 뚫릴 수 있어서 뺐어요 — 복구 코드·열쇠만 받아요
+            ways = ["복구 코드"] + (["Secrets의 RESET_KEY"] if reset_key else [])
+            way = st.segmented_control("확인 방법", ways, default="복구 코드", required=True, key="lk_way")
+            _ok_r, _wait_r, _ = security.status("recover", ip)
+            if not _ok_r:
+                st.error(f"확인을 너무 많이 틀려서 잠시 막혔어요. {_wait_r // 60 + 1}분 뒤에 다시 해 주세요.")
+                return False
             if way == "복구 질문":
                 st.markdown(f"**{lock.get('question', '(질문 없음)')}**")
                 proof = st.text_input("답", key="lk_ans")
@@ -4827,8 +4866,15 @@ def _lock_gate(stt: dict) -> bool:
                 ok_proof = holdings.check_code(cfg, proof) if proof else False
             else:
                 proof = st.text_input("RESET_KEY", type="password", key="lk_rk2")
-                ok_proof = bool(proof) and proof == reset_key
+                ok_proof = security.same_secret(proof, reset_key)
             if proof and not ok_proof:
+                if proof != st.session_state.get("lk_proof_last"):           # 같은 값으로 다시 세지 않게
+                    st.session_state["lk_proof_last"] = proof
+                    _sec_log(f"비밀번호 찾기({way})", ip, False)
+                    msg = security.fail("recover", ip, _alert_hook(), f"비밀번호 찾기({way})")
+                    if msg:
+                        st.error(msg)
+                        return False
                 st.error("확인이 안 됐어요. 다시 넣어 주세요.")
             if ok_proof:
                 st.success("확인됐어요. 새 비밀번호를 정해 주세요.")
@@ -4853,6 +4899,18 @@ def _security_panel(stt: dict):
     """🛡️ 보안: 앱 전체 잠금 · 접속 기록 · IP 차단/해제 · 점검표."""
     cfg = holdings.load_settings()
     with st.expander("🛡️ 보안 — 앱 전체 잠금 · 접속 기록 · 차단"):
+        _snap = security.snapshot()
+        _ok_key = len(_secret("OWNER_KEY")) >= security.OWNER_KEY_MIN
+        st.markdown(
+            f"**보안관 상태** — 방어 모드: {'🚨 켜짐(' + str(_snap['defense_left'] // 60 + 1) + '분 남음)' if _snap['defense_left'] else '🟢 꺼짐'}"
+            f" · 최근 10분 실패 {_snap['recent_fails']}번 · 지금 막힌 주소 {len(_snap['locked'])}개"
+            f" · 비상 열쇠 {'✅ 있음' if _ok_key else '⚠️ 없음(Secrets에 OWNER_KEY를 16자 이상으로 넣어 주세요)'}"
+            f" · 경보 {'✅ 디스코드' if _alert_hook() else '⚠️ 없음'}")
+        if _snap["locked"]:
+            st.dataframe(pd.DataFrame(_snap["locked"]), hide_index=True, width="stretch")
+        if _snap["defense_left"] and st.button("방어 모드 끄기", key="sec_end_def"):
+            security.end_defense()
+            st.rerun()
         forced = _secret("APP_LOCK").lower() in ("on", "true", "1", "yes")
         on = bool(cfg.get("app_lock")) or forced
         st.markdown(f"**앱 전체 잠금: {'🔒 켜짐' if on else '🔓 꺼짐'}** — 켜면 첫 화면부터 비밀번호가 있어야 보여요(내 보유 비밀번호와 같아요)."
