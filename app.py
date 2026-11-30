@@ -3114,11 +3114,75 @@ def _fold(key: str, title: str) -> bool:
     return bool(st.session_state[k])
 
 
+HOME_PANELS = [("market", "🏛️ 시장"), ("econ", "📈 경제지표"), ("sector", "🔥 섹터 강세"), ("radar", "🧭 주도섹터")]
+HOME_PANEL_DEFAULT = ("market",)
+HP_CSS = """<style>
+.stApp .st-key-home_panel{background:var(--card);border:1px solid var(--line);border-radius:14px;
+  padding:.45rem .7rem .35rem;margin:.6rem 0 .35rem}
+.stApp .st-key-home_panel .hp-t{font-weight:800;font-size:.98rem;color:#16212B;margin:.1rem 0 .15rem}
+.stApp .st-key-home_panel .hp-t small{font-weight:600;font-size:.74rem;color:#7A8A94;margin-left:.4rem}
+.hp-sec{display:flex;align-items:center;gap:.4rem;margin:1rem 0 .35rem;padding-top:.55rem;border-top:1px dashed #E3E8EB;
+  font-weight:800;font-size:1.02rem;color:#16212B}
+.hp-jump{position:fixed;right:18px;bottom:22px;z-index:999;display:flex;flex-direction:column;gap:6px}
+.hp-jump a{display:block;background:#5B47F5;color:#fff !important;text-decoration:none !important;font-weight:800;
+  font-size:.82rem;padding:.5rem .8rem;border-radius:999px;box-shadow:0 4px 14px rgba(91,71,245,.35);text-align:center}
+.hp-jump a.up{background:#FFFFFF;color:#5B47F5 !important;border:1px solid #D9D4FF;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.hp-jump a:hover{filter:brightness(1.08)}
+@media(max-width:700px){.hp-jump{right:10px;bottom:14px}.hp-jump a{font-size:.76rem;padding:.42rem .65rem}}
+</style>"""
+
+
+def _hp_save() -> None:
+    try:
+        sel = st.session_state.get("home_panel_sel") or []
+        keys = [k for k, lab in HOME_PANELS if lab in sel]
+        if tuple(keys) == HOME_PANEL_DEFAULT:
+            if "hp" in st.query_params:
+                del st.query_params["hp"]
+        else:
+            st.query_params["hp"] = ",".join(keys) or "none"
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def home_panel_pick() -> set:
+    """📂 첫 화면 칸 고르기 — 시장 · 경제지표 · 섹터 강세 · 주도섹터 중 볼 것만 켜요(여러 개 가능, 모두 끄면 바로 탭).
+    꺼 둔 칸은 계산도 안 해서 빨라요. 고른 상태는 주소(?hp=)에 남아 새로고침해도 그대로."""
+    ss = st.session_state
+    labs = [lab for _, lab in HOME_PANELS]
+    if "home_panel_sel" not in ss:
+        try:
+            q = st.query_params.get("hp")
+        except Exception:  # noqa: BLE001
+            q = None
+        if q is None:
+            try:                                  # 예전 ?fold= 주소(접어 둔 칸)도 이어받기
+                closed = {x for x in (st.query_params.get("fold") or "").split(",") if x}
+            except Exception:  # noqa: BLE001
+                closed = set()
+            keys = [k for k in HOME_PANEL_DEFAULT] + [k for k in ("econ", "sector", "radar") if closed and k not in closed]
+        else:
+            keys = [k for k in q.split(",") if k]
+        ss["home_panel_sel"] = [lab for k, lab in HOME_PANELS if k in keys]
+    st.markdown(HP_CSS + '<div class="hp-jump"><a class="up" href="#home-top" target="_self">⬆ 위로</a>'
+                '<a href="#tabs-top" target="_self">⬇ 탭으로</a></div>', unsafe_allow_html=True)
+    with st.container(key="home_panel"):
+        st.markdown('<div class="hp-t">📂 시장 보기<small>볼 칸만 켜세요 · 여러 개 가능 · 모두 끄면 탭이 바로 아래로</small></div>',
+                    unsafe_allow_html=True)
+        st.segmented_control("시장 보기", labs, selection_mode="multi", key="home_panel_sel",
+                             on_change=_hp_save, label_visibility="collapsed")
+    sel = ss.get("home_panel_sel") or []
+    return {k for k, lab in HOME_PANELS if lab in sel}
+
+
+def _hp_title(txt: str) -> None:
+    st.markdown(f'<div class="hp-sec">{txt}</div>', unsafe_allow_html=True)
+
+
 def render_econ():
     """첫 화면: 일일 경제지표 — KOSPI · 원/달러 · 국고채 10년을 한 차트에(각자 축)."""
     st.markdown(ECON_CSS, unsafe_allow_html=True)
-    if not _fold("econ", "📈 일일 경제지표 · KOSPI · 원/달러 · 국고채 10년"):
-        return
+    _hp_title("📈 일일 경제지표 · KOSPI · 원/달러 · 국고채 10년")
     period = st.segmented_control("기간", ["3개월", "6개월", "1년"], default="1년", key="ec_period",
                                   label_visibility="collapsed") or "1년"
     w0 = tab_memo("econ_frame", (len(load_indexes()), id((load_ktb10() or (None,))[0])), _econ_frame)
@@ -3289,8 +3353,7 @@ def _sm_eok(v) -> str:
 
 def render_sector_movers(df: pd.DataFrame, quotes: dict):
     """첫 화면: 오늘 섹터별 강세 카드(순위 · 섹터 등락·거래대금 · 대표 뉴스 · 종목별 등락·거래대금·가로 캔들)."""
-    if not _fold("sector", "🔥 주도 테마 · 오늘 돈이 몰린 섹터"):
-        return
+    _hp_title("🔥 주도 테마 · 오늘 돈이 몰린 섹터")
     with st.container(key="sm_box"):
         c1, c2, c3, c4 = st.columns([1.25, 1.25, 1, 1])
         by_lab = c1.segmented_control("묶기", ["세부 분류", "산업"], default="세부 분류", key="sm_by",
@@ -3298,9 +3361,9 @@ def render_sector_movers(df: pd.DataFrame, quotes: dict):
         sort_lab = c2.segmented_control("정렬", ["돈 몰린 순", "상승률 순"], default="돈 몰린 순", key="sm_sort",
                                         label_visibility="collapsed",
                                         help="돈 몰린 순 = 오늘 오른 종목들의 거래대금 합계가 큰 섹터부터 · 상승률 순 = 거래대금 가중 평균 등락") or "돈 몰린 순"
-        n_cards = c3.selectbox("카드", [4, 8, 12, 16], index=1, key="sm_n", label_visibility="collapsed",
+        n_cards = c3.selectbox("카드", [4, 8, 12, 16], index=0, key="sm_n", label_visibility="collapsed",
                                format_func=lambda n: f"섹터 {n}개")
-        n_rows = c4.selectbox("종목", [5, 8, 10], index=1, key="sm_rows", label_visibility="collapsed",
+        n_rows = c4.selectbox("종목", [5, 8, 10], index=0, key="sm_rows", label_visibility="collapsed",
                               format_func=lambda n: f"먼저 {n}종목")
     by = "group" if by_lab == "세부 분류" else "sector"
     sort = "money" if sort_lab == "돈 몰린 순" else "strength"
@@ -3377,8 +3440,7 @@ def _pctv(r, k) -> float:
 
 
 def render_radar(df: pd.DataFrame):
-    if not _fold("radar", "🧭 주도섹터 레이더"):
-        return
+    _hp_title("🧭 주도섹터 레이더")
     leaders = lead_groups(df)
     if leaders:
         body = "".join(
@@ -12924,6 +12986,7 @@ def main_nav() -> str:
 
 
 def render_board():
+    st.markdown('<div id="home-top" style="scroll-margin-top:70px"></div>', unsafe_allow_html=True)
     _m0 = rss_mb()
     quotes, quote_error = load_quotes(KR_CODES + EXTRA_CODES)
     _m0 = _ph("시세", _m0)
@@ -13009,16 +13072,21 @@ def render_board():
     except Exception as _e:  # noqa: BLE001 — 매매 보드가 실패해도 나머지 보드는 계속
         st.caption(f"매매 보드를 그리지 못했어요({type(_e).__name__}: {_e}).")
         render_buy_alert(df, histories, quotes)
-    render_market(df)
-    try:
-        render_econ()                                   # 📈 일일 경제지표(KOSPI · 원/달러 · 국고채 10년)
-    except Exception as _e:  # noqa: BLE001
-        st.caption(f"경제지표 차트를 그리지 못했어요({type(_e).__name__}).")
-    try:
-        render_sector_movers(df, quotes)
-    except Exception as _e:  # noqa: BLE001 — 첫 화면 카드가 실패해도 나머지 보드는 계속
-        st.caption(f"섹터 강세 카드를 그리지 못했어요({type(_e).__name__}).")
-    render_radar(df[df["code"].map(_mkt) == market])
+    hp = home_panel_pick()                             # 📂 시장 · 경제지표 · 섹터 · 주도섹터 — 켠 칸만 그려요
+    if "market" in hp:
+        render_market(df)
+    if "econ" in hp:
+        try:
+            render_econ()                               # 📈 일일 경제지표(KOSPI · 원/달러 · 국고채 10년)
+        except Exception as _e:  # noqa: BLE001
+            st.caption(f"경제지표 차트를 그리지 못했어요({type(_e).__name__}).")
+    if "sector" in hp:
+        try:
+            render_sector_movers(df, quotes)
+        except Exception as _e:  # noqa: BLE001 — 첫 화면 카드가 실패해도 나머지 보드는 계속
+            st.caption(f"섹터 강세 카드를 그리지 못했어요({type(_e).__name__}).")
+    if "radar" in hp:
+        render_radar(df[df["code"].map(_mkt) == market])
     jobs = {
         "📋 리스트": lambda: render_list(df, histories, quote_error, shares_store, fins_all),
         "⭐ 내 종목": lambda: render_watch_tab(df, quotes, histories),
@@ -13086,6 +13154,7 @@ def render_tab_area():
 
 def _render_tab_area():
     jobs = st.session_state.get("_tab_jobs") or {}
+    st.markdown('<div id="tabs-top" style="scroll-margin-top:70px"></div>', unsafe_allow_html=True)
     cur = main_nav()
     if not jobs:
         st.info("보드를 준비하는 중이에요. 잠시만요…")
