@@ -225,7 +225,7 @@ def candidates(df: pd.DataFrame, scan_today: pd.DataFrame | None, res: pd.DataFr
         t = t.assign(gap_low=np.nan, res_pct=np.nan)
         t = t[pd.to_numeric(t.get("rs"), errors="coerce") >= 80]        # 조정 구간이 없으면 RS 80↑를 강한 종목으로
     num = lambda s: pd.to_numeric(s, errors="coerce")  # noqa: E731
-    t = t[(num(t["rs"]).fillna(rs_min) >= rs_min) & (num(t.get("cap_krw")).fillna(0) / 1e8 >= min_cap_eok)]
+    t = t[(num(t["rs"]).fillna(0) >= rs_min) & (num(t.get("cap_krw")).fillna(0) / 1e8 >= min_cap_eok)]
     if t.empty:
         return pd.DataFrame(columns=cols)
     out = []

@@ -1872,8 +1872,15 @@ def _recent_high(hist, quote, days: int) -> bool:
     """최근 days거래일 안에 52주 신고가를 썼는지(오늘 실시간 고가 포함). hist = 일봉 표 또는 고가 배열."""
     if hist is None or len(hist) < 60:
         return False
-    h = (np.asarray(hist, dtype=float) if isinstance(hist, np.ndarray)
-         else pd.to_numeric(hist["high"], errors="coerce").to_numpy(dtype=float))[-250:]
+    if isinstance(hist, np.ndarray):
+        h = np.asarray(hist, dtype=float)[-250:]
+    else:                                   # 날짜가 있으면 달력 52주(네이버·🏔️ 탭과 같은 기준)
+        h = pd.to_numeric(hist["high"], errors="coerce").to_numpy(dtype=float)
+        if "date" in hist:
+            dd = hist["date"].to_numpy().astype("datetime64[D]")
+            h = h[dd >= dd[-1] - np.timedelta64(364, "D")]
+        else:
+            h = h[-250:]
     hi52 = np.nanmax(h)
     qh = max(float((quote or {}).get("high") or 0), float((quote or {}).get("price") or 0))
     if qh and qh >= hi52 * 0.999:
@@ -1887,7 +1894,8 @@ def _first_high_ago(hist, lookback: int = 20) -> int | None:
     if hist is None or len(hist) < 260:
         return None
     h = pd.to_numeric(hist["high"], errors="coerce").to_numpy(dtype=float)
-    prior = data._rolling_prior_max(h, 250, 200)
+    prior = (data._rolling_prior_max_cal(hist["date"].to_numpy(), h, 200) if "date" in hist
+             else data._rolling_prior_max(h, 250, 200))                    # 직전 달력 52주
     tail = np.arange(len(h) - lookback, len(h))
     hits = [i for i in tail if prior[i] == prior[i] and h[i] > prior[i]]
     return (len(h) - 1 - hits[0]) if hits else None
@@ -3077,7 +3085,9 @@ def _econ_frame() -> pd.DataFrame:
     if k.empty:
         return pd.DataFrame()
     out = pd.concat([k, ser(fx, "원/달러"), ser(ktb, "국고채(10년)")], axis=1, sort=False).sort_index()
-    out[["원/달러", "국고채(10년)"]] = out[["원/달러", "국고채(10년)"]].ffill()   # 휴일이 달라도 이어지게
+    for _c in ("KOSPI", "원/달러", "국고채(10년)"):          # 실제로 값이 나온 날(타일의 등락·날짜는 이 날만 써요)
+        out[f"_real_{_c}"] = out[_c].notna()
+    out[["원/달러", "국고채(10년)"]] = out[["원/달러", "국고채(10년)"]].ffill()   # 휴일이 달라도 차트 선은 이어지게
     out = out[out["KOSPI"].notna()]
     return out.reset_index(names="date")
 
@@ -3219,7 +3229,10 @@ def render_econ():
     w = w0[w0["date"] >= start].reset_index(drop=True)
     kp = []
     for name, col, fmt, unit in ECON_SERIES:
-        s = w[name].dropna()
+        rk = f"_real_{name}"
+        sw = w[w[rk]] if rk in w else w
+        s = sw[name].dropna()          # 앞 값으로 채운 날은 빼요(어제 값이 오늘처럼 '+0.0bp'로 보이지 않게)
+        s_date = pd.Timestamp(sw.loc[s.index[-1], "date"]) if len(s) else None
         if s.empty:
             kp.append(f'<div class="ec-kpi" style="--c:{col}"><span>{name}</span><b>-</b><small>불러오는 중</small></div>')
             continue
@@ -3233,7 +3246,7 @@ def render_econ():
             d1t, dpt = f"{d1:+.2f}%", f"{period} {dp:+.1f}%"
         c1 = UP if d1 > 0 else (DOWN if d1 < 0 else "#51616C")
         kp.append(f'<div class="ec-kpi" style="--c:{col}"><span>{name}</span><b>{fmt.format(last)}{unit}</b>'
-                  f'<em style="color:{c1}">{d1t}</em><small>{dpt}</small></div>')
+                  f'<em style="color:{c1}">{d1t}</em><small>{s_date:%m/%d} 기준 · {dpt}</small></div>')
     st.markdown(f'<div class="ec-kpis">{"".join(kp)}</div>', unsafe_allow_html=True)
     ch = _econ_chart(w)
     if ch is not None:
@@ -7457,6 +7470,8 @@ def _pb_sim_opts() -> dict:
     pick = ss.get("pbs_start", "하반기 첫날(7/1)")
     md = PB_SIM_STARTS.get(pick)
     start = date(y, *md) if md else ss.get("pbs_date", date(y, 7, 1))
+    if start > data.now_kst().date():          # 1~6월엔 '올해 7/1'이 미래라 모의 매매가 멈췄어요 → 작년 같은 날
+        start = date(start.year - 1, start.month, start.day)
     return {"start": start, "seed": int(ss.get("pbs_seed", 10_000_000)), "risk": float(ss.get("pbs_risk", 1.5)),
             "max_pos": int(ss.get("pbs_max", 8)), "rr": float(ss.get("pbs_rr", 3.0)),
             "narr_only": bool(ss.get("pbs_narr", True)), "mkt": bool(ss.get("pbs_mkt", True))}
@@ -7882,18 +7897,28 @@ def _track_rows(items: list[dict], df: pd.DataFrame, histories: dict, quotes: di
     return pd.DataFrame(out)
 
 
+def _earn_season(today: date | None = None) -> tuple[int, str, date]:
+    """지금 가장 최근 실적 시즌: (분기 번호, 'NQyy' 표기, 발표 시작일).
+    1~3월 = 작년 4분기, 4~6월 = 1분기, 7~9월 = 2분기, 10~12월 = 3분기. ('3분기'를 고정해 두면 내년엔 빈 화면이 됐어요)"""
+    t = today or data.now_kst().date()
+    q, yr, start = {1: (4, t.year - 1, 1), 2: (1, t.year, 4), 3: (2, t.year, 7), 4: (3, t.year, 10)}[(t.month - 1) // 3 + 1]
+    return q, f"{q}Q{yr % 100:02d}", date(t.year, start, 1)
+
+
 def render_tracker(df: pd.DataFrame, histories: dict, quotes: dict):
-    _sec_h("📣 실적·지분 추적", "텔레그램(스탁이지·AWAKE) 3분기 어닝 서프라이즈 + DART 대량보유 보고(VC·펀드 지분 확대)를 모아 주가를 따라가요")
-    y = data.now_kst().year
-    view = st.segmented_control("보기", ["🚀 3분기 어닝 서프라이즈", "🏦 VC·펀드 지분 확대"], default="🚀 3분기 어닝 서프라이즈",
-                                key="trk_view", label_visibility="collapsed") or "🚀 3분기 어닝 서프라이즈"
+    q_n, q_key, q_start = _earn_season()
+    q_lab = f"{q_n}분기"
+    _sec_h("📣 실적·지분 추적", f"텔레그램(스탁이지·AWAKE) {q_lab} 어닝 서프라이즈 + DART 대량보유 보고(VC·펀드 지분 확대)를 모아 주가를 따라가요")
+    v_earn = f"🚀 {q_lab} 어닝 서프라이즈"
+    view = st.segmented_control("보기", [v_earn, "🏦 VC·펀드 지분 확대"], default=v_earn,
+                                key="trk_view", label_visibility="collapsed") or v_earn
     store = _track_load()
-    if view == "🚀 3분기 어닝 서프라이즈":
+    if view == v_earn:
         c1, c2, c3, c4 = st.columns([1.2, 1, 1, 1])
-        since = c1.date_input("이날부터 발표", date(y, 10, 1), key="trk_since")
+        since = c1.date_input("이날부터 발표", q_start, key="trk_since")
         beat_min = c2.number_input("컨센 대비 최소(%)", -50.0, 200.0, 10.0, 5.0, key="trk_beat",
                                    help="예상(컨센서스)보다 영업이익이 이만큼 이상 높으면 서프라이즈")
-        only_q3 = c3.toggle("3분기 실적만", value=True, key="trk_q3")
+        only_q3 = c3.toggle(f"{q_lab} 실적만", value=True, key="trk_q3")
         if c4.button("🔄 채널 새로 읽기", key="trk_reload"):
             load_surprises.clear()
         with st.spinner("텔레그램 채널(스탁이지·AWAKE)에서 어닝 서프라이즈 글을 모으는 중…"):
@@ -7910,7 +7935,7 @@ def render_tracker(df: pd.DataFrame, histories: dict, quotes: dict):
             st.caption(f"⚠️ {e}")
         items = [r for r in old.values() if r.get("beat") is not None and r["beat"] >= beat_min
                  and (r.get("date") or "") >= since.isoformat()
-                 and (not only_q3 or str(r.get("quarter") or "").startswith("3Q"))]
+                 and (not only_q3 or str(r.get("quarter") or "") == q_key)]
         if not items:
             st.info("조건에 맞는 어닝 서프라이즈가 아직 없어요. 채널 글을 못 읽었으면 위 경고를 확인하고 '채널 새로 읽기'를 눌러 보세요.")
             return
@@ -7936,7 +7961,7 @@ def render_tracker(df: pd.DataFrame, histories: dict, quotes: dict):
         st.dataframe(sty, hide_index=True, width="stretch", height=480,
                      column_config={"종목": st.column_config.Column(pinned=True),
                                     "원문": st.column_config.LinkColumn("원문", display_text="열기")})
-        st.download_button("📥 CSV", view_t.to_csv(index=False).encode("utf-8-sig"), f"3Q_어닝서프라이즈_{data.now_kst():%Y%m%d}.csv",
+        st.download_button("📥 CSV", view_t.to_csv(index=False).encode("utf-8-sig"), f"{q_key}_어닝서프라이즈_{data.now_kst():%Y%m%d}.csv",
                            "text/csv", key="trk_dl_s")
         st.caption("서프라이즈 = 채널 글의 '예상비/컨센 대비' 숫자(없으면 영업이익 ÷ 컨센 금액으로 계산). 분기 표기가 없으면 발표 시기로 정해요(10~11월 = 3분기). "
                    "발표일 종가 = 그날(장 마감 뒤 발표면 반응은 다음 날부터) · 발표 후 최고 = 그 뒤 최고가 기준. 한 번 찾은 종목은 쌓아 둬서 채널 글이 밀려도 계속 따라가요. "
@@ -11095,7 +11120,7 @@ def _db_bigpicture(df: pd.DataFrame) -> str:
             f'<a class="db-pill b" href="{link}" target="_self">테마 전체 →</a></div><div class="db-bpg">{"".join(cells)}</div></div>')
 
 
-def _tb_holdings(df: pd.DataFrame, phase: str | None) -> tuple[list, str | None, int]:
+def _tb_holdings(df: pd.DataFrame, phase: str | None, histories: dict | None = None) -> tuple[list, str | None, int]:
     """보유 종목 매도·대응 요약(잠금이 풀렸을 때만). (행 [(이모지, 이름, 손익, 할 일)], 안내문, 급한 수)"""
     ss = st.session_state
     try:
@@ -11104,7 +11129,9 @@ def _tb_holdings(df: pd.DataFrame, phase: str | None) -> tuple[list, str | None,
         locked = True
     if locked:
         return [], "🔒 잠겨 있어요 — 💼 내 보유에서 비밀번호로 열면 여기에 손절·익절·본절 신호가 떠요.", 0
-    hs = [h for h in (holdings.load().get("holdings") or []) if h.get("account", "추세") == "추세"]
+    _store = holdings.load()
+    hs = [h for h in (_store.get("holdings") or []) if h.get("account", "추세") == "추세"]
+    ladder = (_store.get("settings") or {}).get("ladder", "원칙")
     if not hs:
         return [], "표시할 보유 종목이 없습니다. 💼 내 보유에 넣으면 여기서 매도 신호를 봐요.", 0
     px = dict(zip(df["code"], pd.to_numeric(df["price"], errors="coerce")))
@@ -11117,15 +11144,23 @@ def _tb_holdings(df: pd.DataFrame, phase: str | None) -> tuple[list, str | None,
             rows.append(("⚪", h["name"], "시세 없음", "보드에 없는 종목 — 💼 내 보유에서 점검"))
             continue
         a = atr.get(h["code"])
-        sp = holdings._f(h.get("stop_pct")) or max(8.0, a if a == a and a else 0.0)
+        bars = ((histories or {}).get(h["code"]) or (None, None, None))[1]
+        # 💼 내 보유와 같은 판정(holdings.judge): 산 날 ATR로 고정한 손절 % + R 사다리(+2R 본전, +4R → +1R …)
+        try:
+            jd = holdings.judge(h, {"price": p, "atr_pct": a if a == a else None}, bars, {"ladder": ladder})
+        except Exception:  # noqa: BLE001
+            jd = {}
+        sp = jd.get("stop_pct") or holdings._f(h.get("stop_pct")) or max(8.0, a if a == a and a else 0.0)
         pnl = (p / avg - 1) * 100
         r = pnl / sp if sp else 0
-        stop, t3 = avg * (1 - sp / 100), avg * (1 + 3 * sp / 100)
+        stop = jd.get("stop_price") or avg * (1 - sp / 100)
+        t3 = avg * (1 + 3 * sp / 100)
         if p <= stop:
-            em, act = "🔴", f"손절선 {stop:,.0f} 이탈 — 원칙대로 정리"
+            em, act = "🔴", (f"사다리 손절선 {stop:,.0f} 이탈 — 원칙대로 정리" if stop >= avg
+                             else f"손절선 {stop:,.0f} 이탈 — 원칙대로 정리")
         elif r >= 3 and not h.get("half_taken"):
             em, act = "🔵", f"3R {t3:,.0f} 도달 — 절반 익절, 나머지는 5일선이 50일선에 닿을 때까지"
-        elif r >= 2:
+        elif r >= 2 and stop < avg:
             em, act = "🟣", f"+{r:.1f}R — 손절선을 본전({avg:,.0f}) 이상으로 올리기"
         elif phase == "ftd_fail" and r < 1:
             em, act = "🔴", "FTD 깨짐 — 쿠션 없는 정찰병은 무조건 매도(스승님: 깨지면 높은 확률로 추가 하락)"
@@ -11212,6 +11247,29 @@ def render_guru_quote():
         '</div></div>', unsafe_allow_html=True)
 
 
+def _principle_gate(rows: pd.DataFrame, df: pd.DataFrame, idx_rs: dict) -> pd.DataFrame:
+    """판단 보드의 선매입·정찰병 후보를 내 원칙으로 한 번 더 걸러요.
+    ① 영업이익(·EPS) 정배열(실적 판정 불가면 제외) ② RS 70↑ ③ 코스피·코스닥 RS보다 위(지수 RS를 모르면 제외)."""
+    if rows is None or len(rows) == 0:
+        return rows
+    known = [v for v in (idx_rs or {}).values() if v is not None]
+    if not idx_rs or len(known) < len(idx_rs):
+        return rows.iloc[0:0]
+    try:
+        fins = load_financials(tuple(rows["code"])) or {}
+    except Exception:  # noqa: BLE001 — 실적을 못 받으면 통과시키지 않아요
+        fins = {}
+    rs_map = dict(zip(df["code"], pd.to_numeric(df["rs"], errors="coerce"))) if "rs" in df else {}
+
+    def ok(code) -> bool:
+        rs = rs_map.get(code)
+        if rs is None or rs != rs or rs < 70 or not all(rs > v for v in known):
+            return False
+        return data.earnings_trend(fins.get(code), 3).get("earn_ok") is True
+
+    return rows[rows["code"].map(ok)].reset_index(drop=True)
+
+
 def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict):
     """🎯 대시보드: 오늘 판정 + 지수·진입 신호 → 준비/살 종목 TOP 6 · 오늘의 매매 판단 → 시장 흐름 · 보유·리스크."""
     try:
@@ -11226,7 +11284,8 @@ def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict):
     low, peak = (m_best or {}).get("low_date"), (m_best or {}).get("peak_date")
     res = tab_memo("scout_res", (str(low), str(peak), len(df)), lambda: scout.resilient(df, histories, low, peak))
     n_res = int(res["resilient"].sum()) if res is not None else None
-    ia_secs = list(sig.get("ia_all") or [])
+    # 원칙: 주도섹터 가능성으로 거른 액션 섹터만(거르기 전 전체 목록을 쓰면 아무 섹터나 통과했어요)
+    ia_secs = list(sig.get("ia_pot") if sig.get("ia_pot") is not None else [])
     cands = tab_memo("scout_cands", (str(low), tuple(ia_secs), len(df)),
                      lambda: scout.candidates(df, sig.get("scan"), res, set(ia_secs)))
     allowed = scout.scout_allowed(phase)
@@ -11245,9 +11304,14 @@ def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict):
     n_main = len(sig.get("signals") or [])
     eb = tab_memo("early_buys", (tuple(ia_secs), len(df)),
                   lambda: scout.early_buys(df, sig.get("scan"), histories, quotes, set(ia_secs)))
+    # 원칙 관문: 선매입·정찰병도 영업이익 증가 + RS 70↑ + 코스피·코스닥 RS보다 위(모르면 통과 아님)
+    _idx_rs = {n: data.index_rs(hist_idx.get(sym, (data.empty_frame(), None))[0], df).get("rs")
+               for n, sym in data.MARKETS.items()}
+    eb = _principle_gate(eb, df, _idx_rs)
+    cands = _principle_gate(cands, df, _idx_rs)
     n_eb = len(eb)
     n_go = int((cands["tier"] == "투입").sum()) if len(cands) else 0
-    hrows, hmsg, urgent = _tb_holdings(df, phase)
+    hrows, hmsg, urgent = _tb_holdings(df, phase, histories)
     d20 = sig.get("d20")
     W = scout.SCOUT_WEIGHT
 
@@ -11270,11 +11334,12 @@ def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict):
           "facts": [f"{n} 60일선 대비 {sm['dist60']:+.1f}% ({'위' if sm.get('above60') else '아래'})" for n, sm in idx_sm.items() if sm.get("dist60") is not None],
           "rule": "내 원칙: 코스피·코스닥 둘 다 60일선 위여야 본매매(유닛). 하나라도 아래면 정찰병 크기만",
           "v": "본매매 가능" if market_ok else ("정찰병 크기만" if market_ok is False else "확인 중")}
-    s3 = {"t": "주도 · 액션 섹터", "ok": bool(n_lead or ia_secs),
+    s3 = {"t": "주도 · 액션 섹터", "ok": bool(n_lead),          # 원칙: 주도섹터(52주 신고가 2종목↑)가 없으면 돌파 매매 안 함
           "facts": [f"주도섹터(5일 안 신고가 2종목↑) {n_lead}개" + (f": {', '.join(lead_names)}" if lead_names else ""),
                     f"오늘 인더스트리 액션 {len(ia_secs)}개" + (f": {', '.join(ia_secs[:3])}" if ia_secs else "")],
           "rule": "내 원칙: 주도섹터가 없으면 돌파매매 안 함 · 스승님: 그날 액션 섹터의 선도주가 1순위",
-          "v": "매수할 섹터 있음" if (n_lead or ia_secs) else "섹터 없음 — 돌파매매 쉼"}
+          "v": "주도섹터 있음" if n_lead else ("주도섹터 없음 — 돌파매매 쉼 (액션 섹터는 지켜보기만)" if ia_secs
+                                               else "섹터 없음 — 돌파매매 쉼")}
     s4 = {"t": "종목 조건", "ok": bool(n_main or n_eb or n_go),
           "facts": [f"원칙 전부 통과(52주 신고가 돌파) {n_main}개",
                     f"선매입(매물대 돌파 + 거래량 1.5배↑ + 액션 섹터) {n_eb}개",
@@ -12414,6 +12479,13 @@ def render_bear_check(df: pd.DataFrame):
         st.info("저장된 점검 자료가 없어요. 위 '새 점검 자료 넣기'로 HTML을 넣어 주세요.")
         return
     st.caption(f"기준일 **{D['base']}** · 대상 {D.get('N', '-')}종목 · 출처: {bear_check.SRC} (copyright by 제주바람)")
+    try:                                    # 자료가 오래되면 지금 시장처럼 보이지 않게 알려요
+        _age = (data.now_kst().date() - pd.Timestamp(str(D["base"])).date()).days
+        if _age > 30:
+            st.warning(f"⏳ 이 점검 자료는 {_age}일 전 것이에요. '지금 고점 대비'만 오늘 시세이고, 나머지 판정은 그날 기준이에요. "
+                       "새 자료를 올리면 바뀌어요.")
+    except Exception:  # noqa: BLE001
+        pass
 
     # 01 시장 위치
     st.markdown("##### 01 시장 위치")
@@ -12689,7 +12761,7 @@ def _kospi_df() -> pd.DataFrame:
     return hist.get("KOSPI", (data.empty_frame(), None))[0]
 
 
-def _views_box(title: str, rows, src: str, expanded: bool = False, head: str | None = None, tail: str | None = None):
+def _views_box_src(title: str, rows, src: str, expanded: bool = False, head: str | None = None, tail: str | None = None):
     with st.expander(title, expanded=expanded):
         if head:
             st.markdown(head)
@@ -12715,7 +12787,7 @@ def render_bottom_fish(df: pd.DataFrame, histories: dict, quotes: dict):
     st.markdown(KT_CSS + '<div class="kt-note">⚠️ <b>추세추종(내 원칙)과 다른 별도 매매예요.</b> 내 원칙은 지수 60일선 아래면 쉬고, 바닥 줍기는 그 구간에만 출동해요. '
                 '손절이 없는 매매라 추세 계좌와 섞지 말고, 한다면 따로 떼어 둔 돈으로. 깡토 결론: 확실한 건 <b>하락장에서 덜 아프게 버티기</b>이고 '
                 '지수를 이긴다는 근거는 약해요(과최적화 · 하루 늦으면 연 +6.5%).</div>', unsafe_allow_html=True)
-    _views_box("📚 깡토 「하락장에서 할 수 있는 매매」 — 10년 백테스트 정리", views.BF_VIEWS, views.BF_SRC,
+    _views_box_src("📚 깡토 「하락장에서 할 수 있는 매매」 — 10년 백테스트 정리", views.BF_VIEWS, views.BF_SRC,
                head="> **남들 하는 대로(물타기·손절 없음) 주웠더니 1,000만 원 → 286만 원. 고친 건 세 가지: 큰 종목만 · 하락장에만 · 짧게.**")
     p = kangto.BF_DEFAULTS
     s = bf_status(df, histories, quotes)
@@ -12908,7 +12980,7 @@ def bo_check_codes(codes, histories: dict, quotes: dict, df: pd.DataFrame, leade
 
 def render_breakout5(df: pd.DataFrame, histories: dict, quotes: dict, leaders: set):
     _sec_h("🚪 돌파 확인 (5강)", "진짜 돌파는 거래량이 말해준다 · 가짜는 손절로 막고 진짜는 놓치지 않는다 · 트리거가 모일 때 비중")
-    _views_box("📚 깡토 5강 — 진입 타점: 돌파매매 (수업 정리)", views.BO_VIEWS, views.BO_SRC,
+    _views_box_src("📚 깡토 5강 — 진입 타점: 돌파매매 (수업 정리)", views.BO_VIEWS, views.BO_SRC,
                head="> **정답 패턴은 없다. 상승 → 조정 → 돌파라는 원리 위에서, 여러 트리거가 같은 방향을 가리킬 때 확률이 높아진다.**",
                tail="**5강에서 꼭 기억할 네 가지** — ① 타점보다 리스크 관리가 먼저 · ② 건전한 조정 = 1차 상승분의 절반 이상을 반납하지 않는 조정 · "
                     "③ 진짜 돌파는 거래량·장대양봉·섹터 동반으로 확인 · ④ 패턴 이름이 아니라 트리거가 한 방향으로 모일 때(베이지안)")
@@ -13010,7 +13082,7 @@ NAV_DESC = {
     "🗺️ 큰 그림": "AI · 비AI · 그외 → 테마별 등락·신고가 확산·대장주", "💰 거래대금": "섹터별 거래대금 쏠림", "🚀 급상승": "섹터 안에서 가장 빠르게 치고 오르는 종목",
     "🔭 차기 주도": "이익·수급·신고가로 본 다음 주도섹터 후보", "🌱 회복 리더": "조정 뒤 먼저 회복하는 종목",
     "🪜 증거 쌓기": "실적 → 섹터 → 글로벌 → 근거, 증거만큼 비중", "🌏 글로벌 피어": "한국 분류 vs 해외 피어·수요처",
-    "🚦 시장 신호": "FTD·분산일로 본 시장 국면 + 견조주", "📉 하락장 점검": "과대낙폭 vs 버티는 종목 — 섹터 점검(제주바람)", "🧭 시나리오": "시장 시나리오별 대응", "📣 실적·지분": "3분기 어닝 서프라이즈 · VC·펀드 지분 확대",
+    "🚦 시장 신호": "FTD·분산일로 본 시장 국면 + 견조주", "📉 하락장 점검": "과대낙폭 vs 버티는 종목 — 섹터 점검(제주바람)", "🧭 시나리오": "시장 시나리오별 대응", "📣 실적·지분": "최근 분기 어닝 서프라이즈 · VC·펀드 지분 확대",
     "💵 현금창출": "저CAPEX·매출 성장·FCF 증가·낮은 부채 — 스스로 번 현금으로 크는 기업",
 }
 _NAV_OF = {t: gi for gi, (_, ts) in enumerate(NAV_GROUPS) for t in ts}
@@ -13225,7 +13297,7 @@ def _prefetch_scan_quotes() -> None:
             codes = tuple(sorted({u["code"] for u in uni}))
             swr(("scan_quotes", codes), 10 ** 9, lambda: data.fetch_quotes(codes)[0], first_wait=False, empty={})
         # 📣 실적·지분 탭 기본값(10월 1일부터)도 미리 모아 둬요(처음 열 때 10초 넘게 걸렸어요)
-        since = date(data.now_kst().year, 10, 1).isoformat()
+        since = _earn_season()[2].isoformat()
         swr(("surprises", since), 10 ** 9, lambda: tracker.collect_surprises(date.fromisoformat(since)),
             first_wait=False, empty=([], []))
     except Exception:  # noqa: BLE001

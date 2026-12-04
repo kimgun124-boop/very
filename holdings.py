@@ -188,6 +188,22 @@ def _f(v):
         return None
 
 
+def _atr_at(bars, buy_date) -> float | None:
+    """매수일까지의 일봉으로 계산한 ATR20%(보드 data._atr_np와 같은 식). 매수일·일봉이 없으면 None."""
+    if bars is None or len(bars) == 0 or not buy_date:
+        return None
+    try:
+        b = bars[pd.to_datetime(bars["date"]) <= pd.Timestamp(buy_date)]
+        if len(b) < 21:
+            return None
+        hi, lo, cl = (pd.to_numeric(b[k], errors="coerce").to_numpy(float)[-21:] for k in ("high", "low", "close"))
+        tr = np.maximum(hi[1:], cl[:-1]) - np.minimum(lo[1:], cl[:-1])
+        v = float(np.nanmean(tr) / cl[-1] * 100) if cl[-1] > 0 else None
+        return v if v is not None and np.isfinite(v) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def judge(h: dict, m: dict, bars: pd.DataFrame | None, ctx: dict) -> dict:
     """보유 종목 하나를 내 원칙으로 점검해요.
     h: 보유 정보(avg, buy_date, stop_pct, half_taken) / m: 지표(price, atr_pct, bo_*, ma5·20·50, rs …)
@@ -201,7 +217,9 @@ def judge(h: dict, m: dict, bars: pd.DataFrame | None, ctx: dict) -> dict:
     if not price or not avg:
         return out
     atr = _f(m.get("atr_pct"))
-    base_stop = _f(h.get("stop_pct")) or max(8.0, atr or 0.0)
+    # 손절 %는 '산 날의 변동성(ATR20)'으로 고정해요. 오늘 ATR을 쓰면 급락장에서 변동성이 커질수록 손절선이 멀어졌어요.
+    atr_buy = _atr_at(bars, h.get("buy_date"))
+    base_stop = _f(h.get("stop_pct")) or max(8.0, (atr_buy if atr_buy is not None else atr) or 0.0)
     pnl = (price / avg - 1) * 100
     # 깡토: 수익 쿠션(1R 이상 수익)이 있으면 추세가 꺾이기 전까지 홀딩, 늦게 산 후발은 타이트하게
     cushion = pnl >= base_stop
@@ -211,13 +229,12 @@ def judge(h: dict, m: dict, bars: pd.DataFrame | None, ctx: dict) -> dict:
     r_now = pnl / stop_pct
     # 매수일 이후 최고가 → 2R·3R 도달 이력
     max_r, hi_since = None, None
-    if bars is not None and not bars.empty:
-        b = bars
-        if h.get("buy_date"):
-            try:
-                b = bars[pd.to_datetime(bars["date"]) >= pd.Timestamp(h["buy_date"])]
-            except (ValueError, TypeError):
-                pass
+    if bars is not None and not bars.empty and h.get("buy_date"):     # 매수일이 없으면 산 날 이후 최고가를 알 수 없어 사다리를 쓰지 않아요
+        b = bars.iloc[0:0]
+        try:
+            b = bars[pd.to_datetime(bars["date"]) >= pd.Timestamp(h["buy_date"])]
+        except (ValueError, TypeError):
+            pass
         if len(b):
             hi_since = float(pd.to_numeric(b["high"], errors="coerce").max())
             max_r = ((hi_since / avg - 1) * 100) / stop_pct

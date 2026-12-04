@@ -215,9 +215,13 @@ def metrics(code: str, rec: dict) -> dict | None:
     capex = [None if (P[y].get("capex_t") is None and P[y].get("capex_i") is None)
              else (P[y].get("capex_t") or 0) + (P[y].get("capex_i") or 0) for y in ys]
     fcf = [None if o is None or c is None else o - c for o, c in zip(ocf, capex)]
-    bkey = max(P)                       # 가장 최근 재무상태(반기·분기 포함)
+    # 가장 최근 재무상태(반기·분기 포함) 중 '값이 실제로 들어 있는' 기간. 최신 분기는 손익만 먼저 나오고 재무상태가
+    # 비어 있을 때가 많아요(그때 부채가 0으로 계산돼 현대차 같은 종목이 재무 ✅로 잘못 나왔어요).
+    _bs = ("cash", "std", "ltd", "bond", "cltd", "equity")
+    bkey = max((k for k in P if sum(P[k].get(x) is not None for x in _bs) >= 3), default=max(P))
     b = P[bkey]
-    cash = (b.get("cash") or 0) + (b.get("stfin") or 0) + (b.get("stfin2") or 0)
+    # 단기금융자산과 단기금융상품은 같은 돈(또는 한쪽이 다른 쪽을 포함)인 경우가 많아 더하지 않고 큰 쪽만 써요
+    cash = (b.get("cash") or 0) + max(b.get("stfin") or 0, b.get("stfin2") or 0)
     debt = sum(b.get(k) or 0 for k in ("std", "ltd", "bond", "cltd"))
     eq = b.get("equity")
     pk = _partial_key(P, ys)

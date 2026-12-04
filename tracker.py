@@ -155,7 +155,8 @@ def parse_surprises(post: dict) -> list[dict]:
             elif qm.group(3):
                 qtr = f"{qm.group(4)}Q{qm.group(3)}"
             elif qm.group(5):
-                qtr = f"{qm.group(5)}Q{(pdate or date.today()).year % 100:02d}"
+                _d = pdate or date.today()          # 1~3월에 나온 '4분기'는 작년 4분기예요
+                qtr = f"{qm.group(5)}Q{(_d.year - (1 if qm.group(5) == '4' and _d.month <= 3 else 0)) % 100:02d}"
         if not qtr and pdate:                       # 분기 표기가 없으면 발표 시기로: 10~11월 = 3분기
             qtr = {1: "4Q", 2: "4Q", 3: "4Q", 4: "1Q", 5: "1Q", 6: "1Q", 7: "2Q", 8: "2Q", 9: "2Q",
                    10: "3Q", 11: "3Q", 12: "3Q"}[pdate.month] + f"{(pdate.year - (1 if pdate.month <= 3 else 0)) % 100:02d}"

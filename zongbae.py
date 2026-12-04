@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import pandas as pd
 
+_KR_CODE = r"\d[0-9A-Z]{5}"   # data.is_kr와 같은 규칙(새 형식 0175C0 등 포함)
+
 ZB_VERSION = "2026-10-29-zb"
 EOK = 1e8
 
@@ -78,7 +80,7 @@ def market_type(overview: dict, df: pd.DataFrame) -> tuple[str, str, list[str]]:
     if not rates:
         return "지수 자료 없음", "지수 자료가 오면 다시 정리해요", []
     upr = up / tot * 100 if tot else None
-    kr = df[df["code"].astype(str).str.fullmatch(r"\d{6}")] if df is not None and len(df) else pd.DataFrame()
+    kr = df[df["code"].astype(str).str.fullmatch(_KR_CODE)] if df is not None and len(df) else pd.DataFrame()
     hot = []
     if len(kr):
         g = kr.assign(_c=pd.to_numeric(kr["change"], errors="coerce")).groupby("group")["_c"].agg(["mean", "size"])
@@ -165,7 +167,7 @@ def candidates(df: pd.DataFrame, min_chg: float = 5.0, min_tv_eok: float = 300) 
     """종배 후보: 국내 · 오늘 +min_chg%↑ 또는 (오름 & 거래대금 1,000억↑), 거래대금 min_tv_eok억↑."""
     if df is None or df.empty:
         return pd.DataFrame()
-    kr = df[df["code"].astype(str).str.fullmatch(r"\d{6}")].copy()
+    kr = df[df["code"].astype(str).str.fullmatch(_KR_CODE)].copy()
     chg = pd.to_numeric(kr["change"], errors="coerce")
     tv = pd.to_numeric(kr["tv_live"], errors="coerce") / EOK
     m = ((chg >= min_chg) | ((chg > 0) & (tv >= 1000))) & (tv >= min_tv_eok)

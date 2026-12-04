@@ -289,7 +289,8 @@ def bo_quality(d, o, h, l, c, v, sector_ok: bool | None = None, market_ok: bool 
     upper = h[-1] - max(o[-1], c[-1])
     chg = (c[-1] / c[-2] - 1) * 100 if c[-2] > 0 else 0.0
     atr = data._atr_np(h[:-1][-41:], l[:-1][-41:], c[:-1][-41:], 20)
-    prior = h[max(0, n - 251):n - 1]
+    pm = data._rolling_prior_max_cal(d, h, 60)           # 그날 전 달력 52주 최고가(네이버·🏔️ 탭과 같은 기준)
+    prior = h[data.win52_start(d, n, 250):n - 1]
     hi52 = float(np.nanmax(prior))
     nh_close = bool(c[-1] > hi52)
     nh_touch = bool(h[-1] > hi52)
@@ -298,8 +299,8 @@ def bo_quality(d, o, h, l, c, v, sector_ok: bool | None = None, market_ok: bool 
     brk_ago = None
     for k_ in range(0, min(p["recent"], n - 252)):
         i = n - 1 - k_
-        ref = np.nanmax(h[i - 250:i])
-        if c[i] > ref and not (c[i - 1] > np.nanmax(h[i - 251:i - 1])):
+        ref, ref_prev = pm[i], pm[i - 1]
+        if ref == ref and c[i] > ref and not (ref_prev == ref_prev and c[i - 1] > ref_prev):
             brk_ago = k_
             break
     bull = bool(c[-1] > o[-1] and rng > 0 and body >= p["body_min"] * rng and dcr >= p["dcr_min"])

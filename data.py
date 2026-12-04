@@ -766,7 +766,7 @@ def compute_metrics(hist: pd.DataFrame, quote: dict | None, today: date | None =
     res["atr_pct"] = _atr_np(hh, ll, cc, ATR_DAYS)
     # 신고가 갱신 흐름: 최근 20·60거래일 중 장중 고가가 직전 52주(250일) 최고가를 넘은 날 수, 최근부터 끊기지 않은 갱신 일수
     if len(hh) >= 120:
-        prior = _rolling_prior_max(hh, 250, min(250, len(hh) - 20))
+        prior = _rolling_prior_max_cal(dts, hh, min(200, len(hh) - 20))       # 직전 달력 52주
         hit = np.nan_to_num(hh > prior, nan=0).astype(bool) & ~np.isnan(prior)
         res["nh_cnt20"], res["nh_cnt60"] = int(hit[-20:].sum()), int(hit[-60:].sum())
         k = 0
@@ -974,14 +974,57 @@ def _rolling_prior_max(high: np.ndarray, lookback: int, minp: int) -> np.ndarray
     return np.where(cnt >= max(int(minp), 1), m, np.nan)
 
 
+def _rolling_prior_max_cal(dts, high: np.ndarray, minp: int = 1) -> np.ndarray:
+    """prior[t] = t 이전 '달력 52주'(d[t]−364일 ~ 전날) 고가의 최고값. 값이 minp개 미만이면 NaN.
+    250봉 고정창(_rolling_prior_max)은 1년+1주를 봐서 네이버·🏔️ 탭과 52주 고가가 달랐어요(예: 알테오젠).
+    희소 표(sparse table)로 한 번에 계산해서 빨라요. 날짜를 못 읽으면 예전 250봉 방식으로 돌아가요."""
+    a = np.asarray(high, dtype=float)
+    n = len(a)
+    try:
+        dd = np.asarray(dts).astype("datetime64[D]")
+        if len(dd) != n:
+            raise ValueError
+    except Exception:  # noqa: BLE001
+        return _rolling_prior_max(a, 250, minp)
+    if n == 0:
+        return np.full(0, np.nan)
+    lo = np.searchsorted(dd, dd - np.timedelta64(364, "D"))      # 창 시작(포함)
+    hi = np.arange(n)                                             # 창 끝(제외) = 그날 전까지
+    fin = np.isfinite(a)
+    cnt = np.concatenate([[0], np.cumsum(fin)])
+    m = np.where(fin, a, -np.inf)
+    table = [m]
+    k = 1
+    while (1 << k) <= n:
+        prev = table[-1]
+        half = 1 << (k - 1)
+        table.append(np.maximum(prev[:-half], prev[half:]))
+        k += 1
+    out = np.full(n, np.nan)
+    length = hi - lo
+    ok = (length > 0) & ((cnt[hi] - cnt[lo]) >= max(1, minp))
+    if ok.any():
+        L = length[ok]
+        kk = np.floor(np.log2(L)).astype(int)
+        l0, h0 = lo[ok], hi[ok]
+        res = np.empty(len(L))
+        for lev in np.unique(kk):
+            sel = kk == lev
+            t = table[lev]
+            res[sel] = np.maximum(t[l0[sel]], t[h0[sel] - (1 << lev)])
+        res[~np.isfinite(res)] = np.nan
+        out[ok] = res
+    return out
+
+
 def _breakout_np(dts: np.ndarray, high: np.ndarray, close: np.ndarray, mode: str = "line",
                  lookback: int = 250) -> dict:
     out = {k: None for k in BO_KEYS}
     n = len(close)
     if n < 60:
         return out
-    minp = lookback if n >= lookback + 20 else 60
-    prior = _rolling_prior_max(high, lookback, minp).tolist()
+    minp = 200 if n >= lookback + 20 else 60
+    prior = _rolling_prior_max_cal(dts, high, minp).tolist()      # 직전 52주 = 달력 1년
     cl = close.tolist()
 
     runs = []          # 유지 구간: 돌파일, 돌파선, 이탈일
@@ -1019,7 +1062,7 @@ def _breakout_np(dts: np.ndarray, high: np.ndarray, close: np.ndarray, mode: str
             bo_vs=(cl[-1] / cur["level"] - 1) * 100 if cur["level"] else None,
         )
     else:                                                 # 지금의 52주 최고가 아래
-        w0 = max(0, n - lookback)
+        w0 = win52_start(dts, n, lookback) if n > 1 else 0     # 오늘 포함 달력 52주
         win = high[w0:]
         ref = float(win[int(np.nanargmax(win))])
         same = np.nonzero(win >= ref)[0]                  # 같은 최고가가 여러 번이면 가장 최근 날
@@ -4221,6 +4264,19 @@ def _live_price(quote: dict | None, nxt: dict | None, today: date) -> tuple[floa
     return price, src, (nx.get("nxt_high") if nt and nt.date() == today else None)
 
 
+def win52_start(d, n: int, lookback: int = 250) -> int:
+    """일봉 날짜 배열 d(앞 n개)에서 '오늘(n-1번째 봉)을 뺀 직전 52주'가 시작하는 위치.
+    52주 = 오늘부터 364일 전까지(달력 기준, compute_metrics·네이버와 같아요). 날짜를 못 읽으면 예전처럼 lookback봉."""
+    lo = max(0, n - 1 - lookback)
+    try:
+        dd = np.asarray(d[:n - 1]).astype("datetime64[D]")
+        t0 = np.datetime64(np.asarray(d)[n - 1], "D") - np.timedelta64(364, "D")
+        lo = max(lo, int(np.searchsorted(dd, t0)))
+    except Exception:  # noqa: BLE001
+        pass
+    return lo
+
+
 def nh_candidate(hist: pd.DataFrame, quote: dict | None, today: date | None = None, lookback: int = 250,
                  spark_n: int = 120, p: dict | None = None, ref_override: float | None = None,
                  nxt: dict | None = None, official_high: float | None = None, monthly: pd.DataFrame | None = None) -> dict:
@@ -4251,13 +4307,14 @@ def nh_candidate(hist: pd.DataFrame, quote: dict | None, today: date | None = No
     lag = False
     if q.get("price") and n >= 3 and d[-1] < last_session_day(today):
         lag = not _near(q["price"], c[-1])        # 빠진 봉을 시세로 못 메웠고 가격도 다름 = 이틀 이상 늦은 일봉
-    prior = h[max(0, n - 1 - lookback):n - 1]
+    lo = win52_start(d, n, lookback)          # 52주 = 달력 1년(네이버·🏔️ 신고가 탭과 같은 기준). 예전 250봉은 1년+1주였어요
+    prior = h[lo:n - 1]
     okp = np.isfinite(prior)
     if not okp.any():
         return out
     pidx = int(np.flatnonzero(okp)[np.argmax(prior[okp])])
     ref = float(prior[pidx])
-    ref_date = d[max(0, n - 1 - lookback) + pidx]
+    ref_date = d[lo + pidx]
     ref_src = "일봉"
     live, live_src, nxt_hi = _live_price(q, nxt, today)
     price = float(live) if live else float(c[-1])
@@ -4326,8 +4383,10 @@ def nh_candidate(hist: pd.DataFrame, quote: dict | None, today: date | None = No
         ath_prior, ath_ok = float(hist_all.max()), True
     if ath_ok and ath_prior:
         ath_prior = max(ath_prior, ref) if ref_src != "일봉" else ath_prior
-        kind = "역사적" if ref >= ath_prior * 0.999 else "52주"
-        ath_gap = (ath_prior / price - 1) * 100
+        # 오늘 역사적 고점을 넘었으면(돌파·터치) 직전 52주 고점이 역사적 고점보다 낮아도 '역사적'이에요
+        kind = ("역사적" if (state in ("돌파", "터치") and hi_now > ath_prior) or ref >= ath_prior * 0.999
+                else "52주")
+        ath_gap = max(0.0, (ath_prior / price - 1) * 100)      # 이미 넘었으면 0(남은 거리 없음)
     else:
         kind, ath_gap = "52주(역사 확인 중)", None
     tv = c * v
@@ -4335,7 +4394,7 @@ def nh_candidate(hist: pd.DataFrame, quote: dict | None, today: date | None = No
     base = base[np.isfinite(base)]
     tv20 = float(base.mean()) if len(base) >= 10 else None
     tv_today = float(tv[-1]) if np.isfinite(tv[-1]) else None
-    pm = _rolling_prior_max(h, lookback, 120)
+    pm = _rolling_prior_max_cal(d, h, 120)
     fd = int(p["fresh_days"])
     seg_h, seg_pm = h[max(0, n - 1 - fd):n - 1], pm[max(0, n - 1 - fd):n - 1]
     ok = np.isfinite(seg_pm)
@@ -4803,7 +4862,7 @@ def ia_stock_days(hist: pd.DataFrame | None, quote: dict | None, today: date | N
         chg = float((c[i] / prev_c - 1) * 100) if prev_c > 0 else None
         rng = h[i] - l[i]
         dcr = float((c[i] - l[i]) / rng * 100) if rng > 0 else (100.0 if chg and chg > 0 else 50.0)
-        ph = h[max(0, i - IA_HIGH_DAYS):i]
+        ph = h[max(win52_start(d, i + 1, IA_HIGH_DAYS), 0):i]            # 그날 전 달력 52주
         ph = ph[np.isfinite(ph)]
         prior_high = float(ph.max()) if len(ph) else None
         out.append({
@@ -4903,7 +4962,7 @@ def ia_candidates(df: pd.DataFrame, scan: pd.DataFrame, day, ia_groups: set, p: 
         rs = num(r.get("rs"))
         if rs is None:
             c["rs"] = (None, "RS 없음")
-        elif not known:          # 지수 RS를 모르면 매수 후보 탭처럼 '모름'(통과 아님)
+        elif not known or len(known) < len(idx_rs or {}):   # 지수 RS를 하나라도 모르면 매수 후보 탭처럼 '모름'(통과 아님)
             c["rs"] = (None, f"RS {rs:.0f} · 지수 RS 모름")
         else:
             beat = all(rs > v for v in known.values())
@@ -5142,10 +5201,12 @@ def ia_buy_signals(df: pd.DataFrame, histories: dict, quotes: dict, idx_hist: di
     out["scan"] = scan[scan["date"] == day].reset_index(drop=True)      # 정찰병 신호(scout.py)가 같이 써요
     secs = industry_action_sectors(scan, day, p)
     out["ia_all"] = list(secs.loc[secs["ia"], "group"])
-    if day != today:          # 오늘 봉이 없으면(주말·휴일·장 전) 신호 없음
-        return out
     leaders = {g for g, _ in leading_groups(df, recent_days, min_count)}
     pot = potential_groups(df, leaders)
+    # 원칙: 인더스트리 액션은 '주도섹터 가능성' 섹터에서만 → 판단 보드·정찰병도 이 거른 목록을 써요
+    out["ia_pot"] = [g for g in out["ia_all"] if g in pot]
+    if day != today:          # 오늘 봉이 없으면(주말·휴일·장 전) 신호 없음
+        return out
     if not scope_all:
         secs = secs[secs["group"].isin(list(pot))]
     ia = secs[secs["ia"]]
@@ -5161,9 +5222,9 @@ def ia_buy_signals(df: pd.DataFrame, histories: dict, quotes: dict, idx_hist: di
         return out
     try:          # 실적은 후보만 받아서 확인(영업이익이 안 느는 종목은 '매수하세요'에서 빼요)
         fins = fetch_financials_many(tuple(pre["code"]))
-    except Exception:  # noqa: BLE001
-        fins = None
-    cand = ia_candidates(df, scan, day, set(ia["group"]), p, idx_rs, fins) if fins is not None else pre
+    except Exception:  # noqa: BLE001 — 실적을 못 받으면 '확인 못 함 = 통과 아님'(영업이익 검사를 건너뛰지 않아요)
+        fins = {}
+    cand = ia_candidates(df, scan, day, set(ia["group"]), p, idx_rs, fins or {})
     bp = dict(BUY_DEFAULTS)
     for r in cand.itertuples():
         plan = position_plan(float(r.close), r.atr_pct, None, bp)
@@ -5255,10 +5316,11 @@ def scan_frame(arrs: dict, quotes: dict, uni: dict, board: pd.DataFrame | None =
         price = float(c[-1])
         if not price > 0:
             continue
-        prior = h[max(0, n - 251):n - 1]
+        w0 = win52_start(d, n, 250)                                    # 달력 52주(네이버·🏔️ 탭과 같은 기준)
+        prior = h[w0:n - 1]
         prior = prior[np.isfinite(prior)]
         hi52 = float(max(prior.max() if len(prior) else 0, h[-1]))
-        hh = h[max(0, n - 250):]
+        hh = h[w0:]
         dsh = int(np.nanargmax(hh[::-1])) if len(hh) and np.isfinite(hh).any() else None   # 마지막 52주 고점이 며칠 전인지
         rets = {}
         for key, k in (("ret_1m", 21), ("ret_3m", 63), ("ret_6m", 126), ("ret_9m", 189), ("ret_12m", 250)):
