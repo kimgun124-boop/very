@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-03 21:03",
+ "updated": "2026-12-05 03:23",
  "source": "한국거래소 KIND",
  "items": [
   {
@@ -769,18 +769,6 @@
    "offer": 8000.0,
    "offer_raw": 8000.0,
    "open1": 12000.0
-  },
-  {
-   "code": "0009K0",
-   "name": "에임드바이오",
-   "market": "코스닥",
-   "list_date": "2025-12-04",
-   "industry": "자연과학 및 공학 연구개발업",
-   "product": "ADC 기반 항암제",
-   "broker": "미래에셋증권 주식회사",
-   "offer": 11000.0,
-   "offer_raw": 11000.0,
-   "open1": 44000.0
   }
  ],
  "upcoming": [
@@ -826,6 +814,17 @@
    "offer": null,
    "amount_mil": null,
    "list_date": "2026-12-22",
+   "broker": "한국투자증권(주)"
+  },
+  {
+   "name": "피지티",
+   "filed": "2026-11-20",
+   "demand": "2026-12-08 ~ 2026-12-14",
+   "sub": "2026-12-17 ~ 2026-12-18",
+   "pay": "2026-12-22",
+   "offer": null,
+   "amount_mil": null,
+   "list_date": "2026-12-29",
    "broker": "한국투자증권(주)"
   },
   {
