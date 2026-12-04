@@ -2476,7 +2476,7 @@ with st.sidebar:
         only_aligned = st.toggle("정배열 종목만", help="현재가 > 20일선 > 60일선 > 120일선")
         only_holding = st.toggle("신고가 돌파 유지 종목만",
                                  help="직전 52주 최고가를 종가로 돌파한 뒤 한 번도 그 아래에서 마감하지 않은 종목만")
-        only_earn = st.toggle("영업이익·EPS 정배열만",
+        only_earn = st.toggle("영업이익 정배열만",
                               help="최근 실적 연도부터 컨센서스(E)까지 영업이익과 EPS가 해마다 모두 증가한 국내 종목만. "
                                    "전망(E)이 없는 종목·적자 종목·해외 종목은 빠져요. 처음 켤 때 종목 수에 따라 30초~1분 걸려요.")
         earn_years = st.radio("실적 정배열 판정: 최근 실적 몇 년부터", [2, 3], index=1, horizontal=True,
@@ -6518,7 +6518,7 @@ def _buy_params() -> dict:
     d = data.BUY_DEFAULTS
     with st.expander("⚙️ 기준 · 계좌 금액"):
         st.caption("고정 원칙: 지수 60일선 위 · 주도섹터의 대장주 · 52주 신고가 돌파(첫 돌파 우선) · RS 70↑ & 지수 RS보다 위 · "
-                   "정배열(강한 종목 면제) · ADX 20↑ · 영업이익·EPS 정배열 · 손절 8%(또는 ATR) · 위험 1.5% · 최대 8종목 · 3R 절반 익절")
+                   "정배열(강한 종목 면제) · ADX 20↑ · 영업이익 정배열 · 손절 8%(또는 ATR) · 위험 1.5% · 최대 8종목 · 3R 절반 익절")
         st.caption("아래 숫자는 원칙에 없어 정해 둔 기본값이에요.")
         c1, c2, c3 = st.columns(3)
         fresh = c1.number_input("돌파 후 며칠 이내", 1, 20, d["fresh_days"], key="buy_fresh",
@@ -9040,9 +9040,9 @@ def render_earnings(code: str, currency: str):
     tr = data.earnings_trend(fin, earn_years)
     mark = {True: "✅ 정배열", False: "❌ 아님", None: "판정 불가(전망 없음/자료 부족)"}
     c1, c2, c3 = st.columns(3)
-    c1.metric("영업이익·EPS 정배열", mark[tr["earn_ok"]], tr["earn_span"], delta_color="off")
+    c1.metric("영업이익 정배열(판정)", mark[tr["earn_ok"]], tr["earn_span"], delta_color="off")
     c2.metric("영업이익", mark[tr["op_ok"]])
-    c3.metric("EPS", mark[tr["eps_ok"]])
+    c3.metric("EPS(참고)", mark[tr["eps_ok"]])
     view = fin.set_index("period")[[c for c in ("sales", "op", "eps") if c in fin]].T
     view.index = [{"sales": "매출액(억원)", "op": "영업이익(억원)", "eps": "EPS(원)"}[i] for i in view.index]
     st.dataframe(view.style.format("{:,.0f}", na_rep="-"))

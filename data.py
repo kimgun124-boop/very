@@ -2874,17 +2874,14 @@ def _earnings_trend_pd(df: pd.DataFrame | None, actual_years: int = 3) -> dict:
         return all(b > a for a, b in zip(vals, vals[1:]))
 
     out["op_ok"], out["eps_ok"] = rising("op"), rising("eps")
-    if out["op_ok"] is None or out["eps_ok"] is None:
-        out["earn_ok"] = None
-    else:
-        out["earn_ok"] = bool(out["op_ok"] and out["eps_ok"])
+    out["earn_ok"] = out["op_ok"]          # 효석 원칙(12/5): 판정은 영업이익 정배열만 — EPS는 참고로만 보여 줘요
     periods = seq["period"].tolist()
     out["earn_span"] = f"{periods[0]}~{periods[-1]}" if periods else None
     return out
 
 
 def earnings_trend(df: pd.DataFrame | None, actual_years: int = 3) -> dict:
-    """영업이익·EPS 정배열 판정(_earnings_trend_pd와 똑같은 규칙). ⚡ pandas 대신 배열로 계산해서 수십 배 빨라요
+    """영업이익 정배열 판정(EPS는 참고 표시, _earnings_trend_pd와 똑같은 규칙). ⚡ pandas 대신 배열로 계산해서 수십 배 빨라요
     (매수 신호·후보 탭이 새로고침마다 수백 종목을 판정해요)."""
     out = {"earn_ok": None, "op_ok": None, "eps_ok": None, "earn_span": None, "n_est": 0}
     if df is None or df.empty or "op" not in df or "eps" not in df:
@@ -2911,7 +2908,7 @@ def earnings_trend(df: pd.DataFrame | None, actual_years: int = 3) -> dict:
         return all(b > x for x, b in zip(vals, vals[1:]))
 
     out["op_ok"], out["eps_ok"] = rising(op), rising(eps)
-    out["earn_ok"] = None if out["op_ok"] is None or out["eps_ok"] is None else bool(out["op_ok"] and out["eps_ok"])
+    out["earn_ok"] = out["op_ok"]          # 효석 원칙(12/5): 판정은 영업이익 정배열만 — EPS는 참고로만 보여 줘요
     periods = [per[i] for i in seq]
     out["earn_span"] = f"{periods[0]}~{periods[-1]}" if periods else None
     return out
@@ -4971,10 +4968,10 @@ def ia_candidates(df: pd.DataFrame, scan: pd.DataFrame, day, ia_groups: set, p: 
         c["cap"] = (None if cap is None else cap / 1e8 >= p["min_cap"], format_krw(cap) + "원" if cap else "시총 모름")
         ext = num(r.get("dist_ma20"))
         c["ext"] = (None if ext is None else ext <= p["max_ext"], f"20일선 {ext:+.1f}%" if ext is not None else "-")
-        # 원칙: 강하게 치고 나가도 영업이익이 늘지 않으면 배제 → 영업이익·EPS 정배열(매수 후보 탭과 같은 판정)
+        # 원칙: 강하게 치고 나가도 영업이익이 늘지 않으면 배제 → 영업이익 정배열(매수 후보 탭과 같은 판정)
         if fins is not None:
             e = earnings_trend(fins.get(r["code"]), int(p.get("earn_years", 3))).get("earn_ok")
-            c["earn"] = (e, {True: "실적 정배열", False: "영업이익·EPS 정배열 아님", None: "실적 판정 불가(전망 없음)"}[e])
+            c["earn"] = (e, {True: "실적 정배열", False: "영업이익 정배열 아님", None: "실적 판정 불가(전망 없음)"}[e])
         fails = [k for k, (ok, _) in c.items() if ok is not True]
         tier = "매수 가능" if not fails else ("1개 미충족" if len(fails) == 1 else "관찰")
         rows.append({"code": r["code"], "group": r["group"], "tier": tier, "fails": fails, "checks": c,
