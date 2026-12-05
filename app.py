@@ -499,8 +499,21 @@ def _blocked_ips(cfg: dict) -> set:
     return sec | {b.get("ip") for b in cfg.get("blocked_ips", []) if b.get("ip")}
 
 
+GUEST_PW_MIN = 10          # 손님 비밀번호(GUEST_PASSWORD)는 이만큼 이상일 때만 받아요(짧으면 무시)
+
+
+def _guest_ok(pw: str) -> bool:
+    """손님 한 명용 비밀번호(Streamlit Secrets의 GUEST_PASSWORD). 저장소에는 절대 안 올라가요."""
+    g = _secret("GUEST_PASSWORD")
+    return len(g) >= GUEST_PW_MIN and security.same_secret(pw, g)
+
+
 def _app_gate():
-    """모든 화면보다 먼저: 차단된 IP는 막고, '앱 전체 잠금'이 켜져 있으면 비밀번호 없이는 아무것도 안 보여요."""
+    """(2026.12.06 완전 비공개) 모든 화면보다 먼저: 비밀번호 없이는 아무것도 안 보여요.
+    - 잠금은 항상 켜져 있어요(설정·Secrets로 끌 수 없음). 비밀번호가 하나도 없으면 아무도 못 들어와요(안전한 쪽으로 닫힘).
+    - 들어올 수 있는 사람: 앱 주인(내 보유 비밀번호 · 비상 열쇠 OWNER_KEY), 손님 한 명(GUEST_PASSWORD).
+    - 손님은 보드만 보고, 💼 내 보유·보안 설정은 따로 주인 비밀번호가 있어야 열려요.
+    - 친구 계정으로 첫 화면을 건너뛰는 길은 막았어요."""
     ip = _client_ip()
     cfg = holdings.load_settings()
     if not st.session_state.get("_visit_logged"):
@@ -509,17 +522,14 @@ def _app_gate():
     if ip in _blocked_ips(cfg):
         st.error("접근이 차단된 주소예요.")
         st.stop()
-    sec_lock = _secret("APP_LOCK").lower()
-    lock_on = (bool(cfg.get("app_lock")) or sec_lock in ("on", "true", "1", "yes")) and sec_lock != "off"
     now = time.time()
     if st.session_state.get("app_unlocked") and now - st.session_state.get("app_seen", now) > APP_UNLOCK_HOURS * 3600:
-        st.session_state.update(app_unlocked=False, hold_unlocked=False)     # 오래 열어 둔 화면은 다시 잠가요
-    if not lock_on or not holdings.has_password(cfg) or st.session_state.get("app_unlocked") \
-            or st.session_state.get("friend_id"):
+        st.session_state.update(app_unlocked=False, hold_unlocked=False, app_role="")   # 오래 열어 둔 화면은 다시 잠가요
+    if st.session_state.get("app_unlocked"):
         return
-    st.markdown('<div class="gate-wrap"><div class="gate-card"><div class="gate-logo">📈</div>'
-                '<div class="gate-title">밸류체인 신고가 보드</div>'
-                '<div class="gate-sub">비공개 앱이에요. 비밀번호를 넣어야 볼 수 있어요.</div></div></div>',
+    st.markdown('<div class="gate-wrap"><div class="gate-card"><div class="gate-logo">🔒</div>'
+                '<div class="gate-title">비공개</div>'
+                '<div class="gate-sub">비밀번호가 있어야 볼 수 있어요.</div></div></div>',
                 unsafe_allow_html=True)
     c = st.columns([1, 1.2, 1])[1]
     with c:
@@ -529,37 +539,34 @@ def _app_gate():
                 st.warning("보안 점검 중이라 잠시 비밀번호를 받지 않아요. 잠시 뒤에 다시 시도해 주세요.")
             else:
                 st.error(f"너무 많이 틀려서 잠시 막혔어요. {wait // 60 + 1}분 뒤에 다시 시도하세요.")
-        pw = st.text_input("비밀번호", type="password", key="gate_pw", label_visibility="collapsed", placeholder="비밀번호")
-        go = st.button("들어가기", type="primary", width="stretch", key="gate_go")
-        tried = go or (pw and pw != st.session_state.get("gate_last"))
-        if tried and pw:
-            st.session_state["gate_last"] = pw
+        with st.form("gate_form", clear_on_submit=True, border=False):
+            pw = st.text_input("비밀번호", type="password", key="gate_pw", label_visibility="collapsed", placeholder="비밀번호")
+            go = st.form_submit_button("들어가기", type="primary", width="stretch")
+        if go and pw:
             if security.owner_key_ok(pw, _secret("OWNER_KEY")):        # 앱 주인 비상 열쇠: 방어 모드·차단과 상관없이
                 security.success("gate", ip)
                 _sec_log("비상 열쇠로 잠금 해제", ip, True)
-                st.session_state.update(app_unlocked=True, hold_unlocked=True, hold_seen=now, app_seen=now)
+                st.session_state.update(app_unlocked=True, hold_unlocked=True, hold_seen=now, app_seen=now, app_role="owner")
                 st.rerun()
             if not ok_try:
                 st.stop()
-            if holdings.check_password(cfg, pw):
+            if holdings.has_password(cfg) and holdings.check_password(cfg, pw):
                 security.success("gate", ip)
-                _sec_log("앱 잠금 해제", ip, True)
+                _sec_log("앱 잠금 해제(주인)", ip, True)
                 _rehash_if_old(cfg, pw)
-                st.session_state.update(app_unlocked=True, hold_unlocked=True, hold_seen=now, app_seen=now)
+                st.session_state.update(app_unlocked=True, hold_unlocked=True, hold_seen=now, app_seen=now, app_role="owner")
+                st.rerun()
+            if _guest_ok(pw):
+                security.success("gate", ip)
+                _sec_log("앱 잠금 해제(손님)", ip, True)
+                st.session_state.update(app_unlocked=True, hold_unlocked=False, app_seen=now, app_role="guest")
                 st.rerun()
             _sec_log("앱 비밀번호", ip, False)
             msg = security.fail("gate", ip, _alert_hook(), "앱 비밀번호")
             if msg:
                 st.error(msg)
                 st.stop()
-            st.error(f"비밀번호가 달라요. ({security.tries('gate', ip)}/{security.PER_KEY_MAX})")
-        if not ok_try:
-            st.stop()
-        # (보안) 힌트는 누구나 보는 첫 화면에 띄우지 않아요
-        st.caption("비밀번호를 잊었으면(앱 주인만): Streamlit Secrets에 넣어 둔 비상 열쇠(OWNER_KEY)를 비밀번호 칸에 넣으세요.")
-        if _friends_key():
-            with st.expander("👥 친구는 내 비밀번호로 들어가기"):
-                _friend_login_form("gate")
+            st.error("비밀번호가 달라요.")
     st.stop()
 
 
@@ -4924,19 +4931,9 @@ def _security_panel(stt: dict):
         if _snap["defense_left"] and st.button("방어 모드 끄기", key="sec_end_def"):
             security.end_defense()
             st.rerun()
-        forced = _secret("APP_LOCK").lower() in ("on", "true", "1", "yes")
-        on = bool(cfg.get("app_lock")) or forced
-        st.markdown(f"**앱 전체 잠금: {'🔒 켜짐' if on else '🔓 꺼짐'}** — 켜면 첫 화면부터 비밀번호가 있어야 보여요(내 보유 비밀번호와 같아요)."
-                    + (" · Secrets의 APP_LOCK으로 켜져 있어요." if forced else ""))
-        cur = st.text_input("지금 비밀번호(확인용)", type="password", key="sec_cur")
-        if not forced and st.button("🔒 앱 전체 잠금 켜기" if not on else "🔓 앱 전체 잠금 끄기", key="sec_toggle"):
-            if not holdings.check_password(cfg, cur):
-                st.error("지금 비밀번호가 달라요.")
-            else:
-                cfg["app_lock"] = not on
-                ok, msg = _persist_settings(cfg, stt)
-                (st.success if ok else st.error)("앱 전체 잠금을 " + ("켰어요." if not on else "껐어요.") + " " + msg)
-                st.session_state["app_unlocked"] = True
+        _g = len(_secret("GUEST_PASSWORD")) >= GUEST_PW_MIN
+        st.markdown("**앱 전체 잠금: 🔒 항상 켜짐** — 주인 비밀번호·비상 열쇠·손님 비밀번호 말고는 첫 화면부터 아무것도 안 보여요."
+                    + f" · 손님 비밀번호 {'✅ 있음' if _g else '⚠️ 없음(Secrets에 GUEST_PASSWORD를 ' + str(GUEST_PW_MIN) + '자 이상으로)'}")
         log = list(reversed(_sec_store()["log"]))
         st.markdown(f"**최근 접속 기록** ({len(log)}건 · 앱을 다시 켜면 비워져요)")
         if log:
