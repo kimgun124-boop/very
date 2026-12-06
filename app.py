@@ -527,6 +527,8 @@ def _app_gate():
         st.session_state.update(app_unlocked=False, hold_unlocked=False, app_role="")   # 오래 열어 둔 화면은 다시 잠가요
     if st.session_state.get("app_unlocked"):
         return
+    if _secret("APP_LOCK").lower() not in ("on", "true", "1", "yes"):     # (12/06) 기본은 누구나 보기 — Secrets에 APP_LOCK = "on"이면 다시 잠가요
+        return
     st.markdown('<div class="gate-wrap"><div class="gate-card"><div class="gate-logo">🔒</div>'
                 '<div class="gate-title">비공개</div>'
                 '<div class="gate-sub">비밀번호가 있어야 볼 수 있어요.</div></div></div>',
@@ -4932,7 +4934,8 @@ def _security_panel(stt: dict):
             security.end_defense()
             st.rerun()
         _g = len(_secret("GUEST_PASSWORD")) >= GUEST_PW_MIN
-        st.markdown("**앱 전체 잠금: 🔒 항상 켜짐** — 주인 비밀번호·비상 열쇠·손님 비밀번호 말고는 첫 화면부터 아무것도 안 보여요."
+        _lk = _secret("APP_LOCK").lower() in ("on", "true", "1", "yes")
+        st.markdown(f"**앱 전체 잠금: {'🔒 켜짐' if _lk else '🔓 꺼짐(누구나 보드를 봐요)'}** — Streamlit Secrets에 APP_LOCK = \"on\"을 넣으면 첫 화면부터 비밀번호가 있어야 보여요."
                     + f" · 손님 비밀번호 {'✅ 있음' if _g else '⚠️ 없음(Secrets에 GUEST_PASSWORD를 ' + str(GUEST_PW_MIN) + '자 이상으로)'}")
         log = list(reversed(_sec_store()["log"]))
         st.markdown(f"**최근 접속 기록** ({len(log)}건 · 앱을 다시 켜면 비워져요)")
