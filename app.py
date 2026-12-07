@@ -3187,8 +3187,8 @@ def _fold(key: str, title: str) -> bool:
     return bool(st.session_state[k])
 
 
-HOME_PANELS = [("market", "🏛️ 시장"), ("econ", "📈 경제지표"), ("sector", "🔥 섹터 강세"), ("radar", "🧭 주도섹터")]
-HOME_PANEL_DEFAULT = ("market",)
+HOME_PANELS = [("market", "🏛️ 시장"), ("econ", "📈 경제지표"), ("flow3", "🧩 테마 쏠림"), ("sector", "🔥 섹터 강세"), ("radar", "🧭 주도섹터")]
+HOME_PANEL_DEFAULT = ("market", "flow3")
 HP_CSS = """<style>
 .stApp .st-key-home_panel{background:var(--card);border:1px solid var(--line);border-radius:14px;
   padding:.45rem .7rem .35rem;margin:.6rem 0 .35rem}
@@ -3502,6 +3502,230 @@ def render_sector_movers(df: pd.DataFrame, quotes: dict):
                 f'<span style="color:{UP};text-decoration:underline">빨간 이름</span> = 오늘 52주 신고가 · '
                 f'<span class="sm-dot"></span> RS 70↑ + 정배열 · ⚠️ 20일선 +30%↑ 과열 · 빨간 거래대금 = 1,000억↑ · '
                 f'막대 = 전일 종가(검은 선) 대비 저가~고가(꼬리)와 시가~현재가(몸통) · 이름을 누르면 차트 · 뉴스 = 섹터 대표(거래대금 1위 상승 종목)</div>',
+                unsafe_allow_html=True)
+
+
+# ─────────────────────────── 🧩 테마 쏠림 3열(첫 화면) ───────────────────────────
+# 상승률 상위 · 거래대금 상위 · 외국인+기관 순매수 상위 — 열마다 '어느 테마에 몰렸나' 막대 + 요약 + 표
+F3_PAL = ["#F28C0F", "#5B7083", "#E0457B", "#7C5CD6", "#159C88", "#2F7BE0"]
+F3_MARKET_IDX = ("005930", "000660")          # 삼성전자·SK하이닉스 = 시장 지표(테마 비중에서 뺌)
+F3_CSS = """<style>
+.f3-wrap{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:.3rem 0 .4rem}
+.f3-col{min-width:0;display:flex;flex-direction:column}
+.f3-ttl{display:flex;align-items:baseline;gap:6px;font-weight:800;font-size:.86rem;color:#1C2430;margin-bottom:6px}
+.f3-ttl small{font-weight:500;font-size:.68rem;color:#8A93A0}
+.f3-chip{display:inline-flex;align-items:center;gap:6px;background:#1C2430;color:#fff;border-radius:7px;padding:3px 10px;
+font-size:.7rem;font-weight:700;margin-bottom:7px;align-self:flex-start}
+.f3-chip b{color:#FFC04D}.f3-chip i{font-style:normal;opacity:.45}
+.f3-bar{display:flex;height:22px;border-radius:7px;overflow:hidden;background:#E3E7EC}
+.f3-bar span{display:flex;align-items:center;justify-content:center;color:#fff;font-size:.68rem;font-weight:800;
+white-space:nowrap;overflow:hidden;min-width:0}
+.f3-bar span.etc{background:#D5DBE2;color:#3A4450}
+.f3-sum{font-size:.7rem;color:#5B6670;margin:5px 0 8px;min-height:1.1em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.f3-sum b{font-weight:800}
+.f3-tbl{background:#fff;border:1px solid #E7E9EE;border-radius:10px;overflow:hidden}
+.f3-h,.f3-r{display:grid;align-items:center;gap:6px;padding:0 10px}
+.f3-tbl.c3 .f3-h,.f3-tbl.c3 .f3-r{grid-template-columns:minmax(0,1fr) 64px 62px}
+.f3-tbl.c4 .f3-h,.f3-tbl.c4 .f3-r{grid-template-columns:minmax(0,1fr) 54px 60px 34px 52px}
+.f3-h{height:28px;font-size:.66rem;color:#8A93A0;font-weight:700;border-bottom:1px solid #EEF0F3;background:#FAFBFC}
+.f3-h span:not(:first-child),.f3-r span.n{text-align:right}
+a.f3-r{height:34px;text-decoration:none;color:#1C2430;border-bottom:1px solid #F2F3F6;border-left:3px solid transparent}
+a.f3-r:hover{filter:brightness(.97)}
+.f3-nm{display:flex;align-items:center;gap:5px;min-width:0}
+.f3-nm b{font-weight:700;font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.f3-nm b.nh{color:#D6333B;text-decoration:underline}
+.f3-dot{width:6px;height:6px;border-radius:50%;background:#2EAD5B;flex:none}.f3-dot.off{background:transparent}
+.f3-tag{margin-left:auto;flex:none;font-size:.62rem;font-weight:700;border-radius:5px;padding:2px 0;width:58px;text-align:center;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.f3-tag.plain{background:#EEF1F4;color:#7A8490}
+.f3-r span.n{font-size:.78rem;font-weight:800;white-space:nowrap}
+.f3-r span.tv{font-size:.74rem;color:#7A8490;font-weight:600}.f3-r span.tv.big{color:#D6333B;font-weight:800}
+.f3-r span.st{font-size:.68rem;color:#8A93A0;font-weight:600}
+.f3-r span.nb{font-size:.72rem;font-weight:700}
+.f3-r.dim b{color:#7A8490;font-weight:600}
+.f3-read{margin-top:8px;border:1px solid #E7E9EE;border-radius:10px;background:#fff;padding:7px 10px;font-size:.66rem;color:#5B6670}
+.f3-read p{margin:0 0 3px;font-weight:700;color:#8A93A0}
+.f3-read div{display:grid;grid-template-columns:62px 1fr;gap:6px;line-height:1.55}
+.f3-read div span:first-child{font-weight:700;color:#1C2430}
+.f3-empty{padding:18px 10px;text-align:center;font-size:.72rem;color:#8A93A0}
+@media (max-width:1000px){.f3-wrap{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:420px){.f3-tbl.c4 .f3-h,.f3-tbl.c4 .f3-r{grid-template-columns:minmax(0,1fr) 46px 54px 0 46px}
+.f3-tbl.c4 span.st{display:none}.f3-tag{width:46px}}
+</style>"""
+
+
+def _f3_frame(df: pd.DataFrame) -> pd.DataFrame:
+    d = df[df["code"].map(data.is_kr) & pd.to_numeric(df["price"], errors="coerce").notna()].copy()
+    if "halted" in d:
+        d = d[d["halted"] != True]  # noqa: E712
+    d = d.drop_duplicates("code")
+    d["chg"] = pd.to_numeric(d["change"], errors="coerce")
+    d["tv"] = pd.to_numeric(d.get("tv_live"), errors="coerce").fillna(0)
+    op = pd.to_numeric(d.get("day_open"), errors="coerce")
+    d["yang"] = (op.isna()) | (pd.to_numeric(d["price"], errors="coerce") >= op)      # 양봉(시가 없으면 통과)
+    d["theme"] = d["group"].fillna("").astype(str)
+    d.loc[d["code"].isin(F3_MARKET_IDX), "theme"] = "시장 지표"
+    return d[d["chg"].notna()]
+
+
+def _f3_share(sub: pd.DataFrame, w: str | None) -> list[tuple[str, float, float]]:
+    """테마별 (이름, 비중, 값) — w=None이면 종목 수, 아니면 그 열의 합. 시장 지표·업종 아닌 칸은 비중에서 빼요."""
+    s = sub[~sub["theme"].isin({"시장 지표", "", *data.NON_SECTOR_GROUPS})]
+    if s.empty:
+        return []
+    v = s.groupby("theme").size() if w is None else s.groupby("theme")[w].sum()
+    v = v[v > 0].sort_values(ascending=False)
+    tot = float(sub["__base"].sum()) if "__base" in sub else float(v.sum())
+    return [(k, float(x) / tot * 100 if tot else 0, float(x)) for k, x in v.items()]
+
+
+def _f3_head(title: str, sub: str, chip: tuple[str, str], shares, cmap: dict, summary: str) -> str:
+    segs, used = [], 0.0
+    for k, p, _ in shares[:3]:
+        if k in cmap and p >= 4:
+            k_ = re.sub(r"\s*\(.*?\)\s*", "", k).strip() or k
+            lab = f"{html.escape(k_)} {p:.0f}%" if p >= 14 else f"{p:.0f}%"
+            segs.append(f'<span style="width:{p:.2f}%;background:{cmap[k]}" title="{html.escape(k)} {p:.1f}%">{lab}</span>')
+            used += p
+    rest = max(0.0, 100 - used)
+    if rest > 0.5:
+        segs.append(f'<span class="etc" style="width:{rest:.2f}%">{"기타 " if rest >= 14 else ""}{rest:.0f}%</span>')
+    return (f'<div class="f3-ttl">▼ {title}<small>{sub}</small></div>'
+            f'<div class="f3-chip"><b>{chip[0]}</b><i>|</i>{chip[1]}</div>'
+            f'<div class="f3-bar">{"".join(segs)}</div><div class="f3-sum">{summary}</div>')
+
+
+def _f3_name(r, cmap: dict) -> tuple[str, str]:
+    """(이름 칸 HTML, 줄 배경 style)."""
+    th = str(r["theme"])
+    col = cmap.get(th)
+    nh = r.get("days_since_high") == 0
+    rs_ok = (r.get("rs") or 0) >= 70 and r.get("aligned") is True
+    hot = (r.get("dist_ma20") or 0) >= 30
+    short = re.sub(r"\s*\(.*?\)\s*", "", th).strip() or th            # '인바운드(카지노·면세…)' → '인바운드'
+    tag = (f'<span class="f3-tag" style="background:{col};color:#fff" title="{html.escape(th)}">{html.escape(short)}</span>' if col else
+           f'<span class="f3-tag plain" title="{html.escape(th)}">{html.escape(short or "-")}</span>')
+    nm = (f'<span class="f3-nm"><b class="{"nh" if nh else ""}">{html.escape(str(r["name"]))}</b>'
+          f'<i class="f3-dot{"" if rs_ok else " off"}"></i>{"⚠️" if hot else ""}{tag}</span>')
+    style = f'background:{col}1A;border-left-color:{col}' if col else ""
+    return nm, style
+
+
+def _f3_chg(c: float) -> str:
+    if c >= 29.5:
+        return f'<span class="n" style="color:{UP}">상한가</span>'
+    col = UP if c > 0 else (DOWN if c < 0 else "#1C2430")
+    return f'<span class="n" style="color:{col}">{c:+.2f}%</span>'
+
+
+def _f3_tv(v) -> str:
+    return f'<span class="n tv{" big" if v >= 1e11 else ""}">{_sm_eok(v)}</span>'
+
+
+def _f3_read(rows: list[tuple[str, str]]) -> str:
+    return '<div class="f3-read"><p>읽는 법</p>' + "".join(f'<div><span>{a}</span><span>{b}</span></div>' for a, b in rows) + '</div>'
+
+
+def render_flow3(df: pd.DataFrame, trends_all: dict | None):
+    """첫 화면: 테마 쏠림 3열 — 오늘 어떤 테마에 '종목 수 · 돈 · 수급'이 몰렸는지 한눈에."""
+    _hp_title("🧩 테마 쏠림 · 상승 확산 · 돈 · 수급")
+    n_top = st.segmented_control("종목 수", [10, 20, 30], default=20, key="f3_n", label_visibility="collapsed",
+                                 format_func=lambda n: f"상위 {n}") or 20
+    d = tab_memo(f"f3_frame_{len(df)}", (), lambda: _f3_frame(df))
+    if d is None or d.empty:
+        st.caption("시세를 아직 못 받았어요.")
+        return
+    # ① 상승률 상위: 9%↑ · 양봉 · 거래대금 30억↑
+    a = d[(d["chg"] >= 9) & d["yang"] & (d["tv"] >= 3e9)].sort_values(["chg", "tv"], ascending=False).head(int(n_top))
+    # ② 거래대금 상위(양봉)
+    b = d[d["yang"] & (d["tv"] > 0)].sort_values("tv", ascending=False).head(int(n_top)).copy()
+    b["__base"] = b["tv"].where(~b["theme"].eq("시장 지표"), 0)
+    # ③ 외국인+기관 순매수 상위(최근 거래일)
+    fl, fdate = [], None
+    for c in d["code"]:
+        t = (trends_all or {}).get(c)
+        if t is None or getattr(t, "empty", True):
+            continue
+        s = data.trend_summary(t)
+        f_, i_ = s.get("flow_외국인"), s.get("flow_기관")
+        if f_ is None and i_ is None:
+            continue
+        fl.append((c, float(f_ or 0), float(i_ or 0)))
+        if s.get("flow_date") is not None and (fdate is None or s["flow_date"] > fdate):
+            fdate = s["flow_date"]
+    c3 = pd.DataFrame()
+    if fl:
+        fd = pd.DataFrame(fl, columns=["code", "f", "i"])
+        fd["net"] = fd["f"] + fd["i"]
+        c3 = d.merge(fd, on="code")
+        c3 = c3[c3["net"] > 0].sort_values("net", ascending=False).head(int(n_top)).copy()
+        c3["__base"] = c3["net"].where(~c3["theme"].eq("시장 지표"), 0)
+    sa, sb_, sc = _f3_share(a, None), _f3_share(b, "tv"), (_f3_share(c3, "net") if len(c3) else [])
+    # 테마 색: 세 열을 합쳐 비중이 큰 테마부터 같은 색(열이 달라도 같은 테마 = 같은 색)
+    score: dict = {}
+    for sh in (sa, sb_, sc):
+        for k, p, _ in sh[:4]:
+            score[k] = score.get(k, 0) + p
+    cmap = {k: F3_PAL[i] for i, k in enumerate(sorted(score, key=lambda k: -score[k])[:len(F3_PAL)])}
+
+    def summ(sh, total_txt, unit):
+        parts = [f'<b style="color:{cmap.get(k, "#1C2430")}">{html.escape(k)} {unit(v)} ({p:.0f}%)</b>' if i == 0 else
+                 f'{html.escape(k)} {unit(v)} ({p:.0f}%)' for i, (k, p, v) in enumerate(sh[:2])]
+        return total_txt + (" 중 " + " · ".join(parts) if parts else "")
+
+    # ① 열
+    rows = []
+    for _, r in a.iterrows():
+        nm, sty = _f3_name(r, cmap)
+        rows.append(f'<a class="f3-r" target="_self" href="?chart={html.escape(str(r["code"]))}" style="{sty}">'
+                    f'{nm}{_f3_chg(r["chg"])}{_f3_tv(r["tv"])}</a>')
+    col1 = (_f3_head("상승률 상위 주요 종목", "9%↑ · 양봉 · 30억↑", ("확산", "종목 수로 잼"), sa, cmap,
+                     summ(sa, f"{len(a)}종목", lambda v: f"{v:.0f}종목"))
+            + '<div class="f3-tbl c3"><div class="f3-h"><span>종목명 + 테마</span><span>상승률</span><span>거래대금</span></div>'
+            + ("".join(rows) or '<div class="f3-empty">조건에 맞는 종목이 아직 없어요</div>') + '</div>'
+            + _f3_read([("재는 것", "조건 맞는 종목 수"), ("뜻", "오른 종목이 한 테마에 몰렸나(확산)"),
+                        ("조건", "등락 9%↑ · 양봉 · 거래대금 30억↑")]))
+    # ② 열
+    rows = []
+    for _, r in b.iterrows():
+        nm, sty = _f3_name(r, cmap)
+        dim = " dim" if r["theme"] == "시장 지표" else ""
+        rows.append(f'<a class="f3-r{dim}" target="_self" href="?chart={html.escape(str(r["code"]))}" style="{sty}">'
+                    f'{nm}{_f3_chg(r["chg"])}{_f3_tv(r["tv"])}</a>')
+    col2 = (_f3_head("거래대금 상위", "양봉", ("자금", "거래대금으로 잼"), sb_, cmap,
+                     summ(sb_, f"전체 {_sm_eok(b['__base'].sum())}", _sm_eok))
+            + '<div class="f3-tbl c3"><div class="f3-h"><span>종목명 + 테마</span><span>상승률</span><span>거래대금</span></div>'
+            + "".join(rows) + '</div>'
+            + _f3_read([("재는 것", "거래대금 합"), ("뜻", "테마에 돈이 쏠렸나"),
+                        ("뺀 것", "시장 지표 2종목(삼성전자 · SK하이닉스)")]))
+    # ③ 열
+    rows = []
+    for _, r in c3.iterrows():
+        nm, sty = _f3_name(r, cmap)
+        net, chg, tv = r["net"], r["chg"], r["tv"]
+        arrow = f'<span style="color:{UP}">▲</span>' if chg > 0 else f'<span style="color:{DOWN}">▽</span>'
+        strength = (net * 1e8 / tv * 100) if tv else None
+        rows.append(f'<a class="f3-r" target="_self" href="?chart={html.escape(str(r["code"]))}" style="{sty}" '
+                    f'title="외국인 {r["f"]:+,.0f}억 · 기관 {r["i"]:+,.0f}억">'
+                    f'{nm}<span class="n nb" style="color:{UP}">+{net:,.0f}억</span>'
+                    f'{_f3_chg(chg)}<span class="n st">{arrow}{"" if strength is None else f" {min(strength, 999):.0f}%"}</span>'
+                    f'{_f3_tv(tv)}</a>')
+    fd_txt = f"{pd.Timestamp(fdate):%m/%d} 기준" if fdate is not None else "불러오는 중"
+    col3 = (_f3_head("외국인+기관 순매수 상위", fd_txt, ("수급", "순매수로 잼"), sc, cmap,
+                     summ(sc, f"순매수 합계 {c3['__base'].sum():,.0f}억" if len(c3) else "수급 자료를 뒤에서 받는 중",
+                          lambda v: f"{v:,.0f}억"))
+            + '<div class="f3-tbl c4"><div class="f3-h"><span>종목명 + 테마</span><span>순매수</span><span>상승률</span>'
+              '<span>강도</span><span>거래대금</span></div>'
+            + ("".join(rows) or '<div class="f3-empty">수급 자료를 받는 중이에요(잠시 뒤 새로고침)</div>') + '</div>'
+            + _f3_read([("재는 것", "외국인+기관 순매수 금액 합(최근 거래일)"), ("뜻", "큰손 돈이 어느 테마로 들어갔나"),
+                        ("▲ 끌어올림", "순매수 + 주가 상승"), ("▽ 받치기", "순매수인데 주가 하락"),
+                        ("강도", "순매수 ÷ 오늘 거래대금 — 덩치 대비 얼마나 진하게")]))
+    st.markdown(F3_CSS + f'<div class="f3-wrap"><div class="f3-col">{col1}</div><div class="f3-col">{col2}</div>'
+                f'<div class="f3-col">{col3}</div></div>'
+                f'<div class="sm-legend">같은 테마 = 세 열 모두 같은 색 · 테마 = 세부 분류 · '
+                f'<span style="color:{UP};text-decoration:underline">빨간 이름</span> = 오늘 52주 신고가 · '
+                f'<span class="sm-dot"></span> RS 70↑ + 정배열 · ⚠️ 20일선 +30%↑ 과열 · 빨간 거래대금 = 1,000억↑ · '
+                f'수급은 네이버 일별 집계(장중엔 전 거래일일 수 있어요) · 이름을 누르면 차트</div>',
                 unsafe_allow_html=True)
 
 
@@ -13270,6 +13494,11 @@ def render_board():
             render_econ()                               # 📈 일일 경제지표(KOSPI · 원/달러 · 국고채 10년)
         except Exception as _e:  # noqa: BLE001
             st.caption(f"경제지표 차트를 그리지 못했어요({type(_e).__name__}).")
+    if "flow3" in hp:
+        try:
+            render_flow3(df, trends_all)                # 🧩 상승 확산 · 거래대금 · 수급이 어느 테마에 몰렸나(3열)
+        except Exception as _e:  # noqa: BLE001
+            st.caption(f"테마 쏠림 보드를 그리지 못했어요({type(_e).__name__}).")
     if "sector" in hp:
         try:
             render_sector_movers(df, quotes)
