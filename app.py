@@ -276,13 +276,41 @@ REQUIRED = ("is_kr", "rs_leader_scan", "kt_rs", "ipo_scan", "market_of", "quote_
             "pullback_screen", "pullback_setup", "PB_DEFAULTS",
             "scan_frame", "bars_to_arr", "merge_arr", "arr_df", "last_session_day", "SCAN_BARS",
             "ia_buy_signals", "market_health", "fetch_deposits", "exposure_for", "IBD_LADDER",
-            "vol52_scan", "V52_DEFAULTS", "v52_reasons", "v52_kind", "leading_report", "LEAD_RULES", "fetch_ktb10")
+            "vol52_scan", "V52_DEFAULTS", "v52_reasons", "v52_kind", "leading_report", "LEAD_RULES", "fetch_ktb10",
+            "_rolling_prior_max", "_rolling_prior_max_cal")
 DATA_VERSION = "2026-11-18-rs4"   # data.py의 DATA_VERSION과 같아야 해요
 
 
 def _data_stale() -> bool:
     return any(not hasattr(data, n) for n in REQUIRED) or getattr(data, "DATA_VERSION", None) != DATA_VERSION
 
+
+def _src_sig(mod):
+    """모듈 파일의 (수정 시각, 크기) — GitHub에서 파일이 바뀌면 달라져요."""
+    try:
+        s_ = os.stat(mod.__file__)
+        return (s_.st_mtime_ns, s_.st_size)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+# (안전장치) 이름 목록에 깜빡 안 넣은 새 함수가 있어도, 파일 자체가 바뀌었으면 무조건 새로 읽어요.
+# data를 먼저 읽어야 kangto 등 data를 쓰는 모듈이 새 함수를 봐요.
+for _alias in ("data", "stock_list", "kangto", "msig", "scout", "bigpicture", "views", "zongbae", "gq",
+               "reports", "holdings", "chart_draw", "recovery", "tracker", "cashflow", "bear_check", "ipo_mod", "warm_mod"):
+    _mod = globals().get(_alias)
+    if _mod is None:
+        continue
+    _sig = _src_sig(_mod)
+    if _sig is not None and getattr(_mod, "_SRC_SIG", None) != _sig:
+        try:
+            # 처음 보는 모듈(서명 없음)은 보통 방금 import된 것 → 그대로 두고 서명만 기록(아래 버전 점검이 예전 파일을 잡아요)
+            if hasattr(_mod, "_SRC_SIG"):
+                _mod = importlib.reload(_mod)
+            globals()[_alias] = _mod
+            _mod._SRC_SIG = _sig
+        except Exception:  # noqa: BLE001
+            pass
 
 if _data_stale():
     # GitHub에서 파일을 바꾼 직후, 서버가 예전 data.py를 기억하고 있는 경우가 있어 한 번 새로 읽어 봅니다.
