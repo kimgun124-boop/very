@@ -3526,7 +3526,7 @@ white-space:nowrap;overflow:hidden;min-width:0}
 .f3-tbl{background:#fff;border:1px solid #E7E9EE;border-radius:10px;overflow:hidden}
 .f3-h,.f3-r{display:grid;align-items:center;gap:6px;padding:0 10px}
 .f3-tbl.c3 .f3-h,.f3-tbl.c3 .f3-r{grid-template-columns:minmax(0,1fr) 70px 58px 56px}
-.f3-tbl.c4 .f3-h,.f3-tbl.c4 .f3-r{grid-template-columns:minmax(0,1fr) 50px 60px 52px 42px;gap:5px;padding:0 8px}
+.f3-tbl.c4 .f3-h,.f3-tbl.c4 .f3-r{grid-template-columns:minmax(0,1fr) 50px 60px 50px 46px;gap:5px;padding:0 8px}
 .f3-tbl.c4 .f3-tag{width:40px}
 .f3-nb2{display:flex;flex-direction:column;align-items:flex-end;line-height:1.15;white-space:nowrap}
 .f3-nb2 b{font-size:.72rem;font-weight:800}.f3-nb2 i{font-style:normal;font-size:.62rem;color:#8A93A0;font-weight:600}
@@ -3639,7 +3639,7 @@ def _f3_px(r) -> str:
 def _f3_bo(r) -> str:
     """52주 신고가 돌파 여부 — 종가(장중엔 현재가) 기준, 직전 52주 최고가와 비교한 사실만.
     돌파 = 오늘 처음 넘음 · 돌파 N일 = 넘은 뒤 그 아래로 마감한 적 없음 · 찍고 밀림 = 오늘 장중엔 넘었는데 지금은 아래 ·
-    -x% = 52주 최고가까지 남은 거리."""
+    -x% = 52주 최고가 대비 지금 위치(괴리율)."""
     get = r.get
     st_, days, nth = get("bo_status"), get("bo_days"), get("bo_nth")
     ath = bool(get("ath_d") == True)  # noqa: E712
@@ -3656,8 +3656,12 @@ def _f3_bo(r) -> str:
     if get("days_since_high") == 0:
         return (f'<span class="f3-bo touch" title="오늘 장중 52주 최고가를 넘었지만 지금 가격은 그 아래 — 아직 돌파 아님">'
                 f'찍고 밀림</span>')
-    if th is not None and th == th:
-        return f'<span class="f3-bo gap" title="52주 최고가 {get("high52") or 0:,.0f}까지 +{th:.1f}% 남음">-{th:.1f}%</span>'
+    gp = get("gap")
+    if gp is not None and gp == gp:
+        hi = get("high52")
+        hi_t = f"52주 최고가 {hi:,.0f} 대비 {gp:+.1f}%" if hi and hi == hi else f"52주 최고가 대비 {gp:+.1f}%"
+        up_t = f" · 신고가까지 +{th:.1f}% 올라야 함" if th is not None and th == th else ""
+        return f'<span class="f3-bo gap" title="{hi_t}{up_t}">{gp:.1f}%</span>'
     return '<span class="f3-bo none" title="상장 1년 안 됐거나 일봉이 모자라 52주 판정 불가">-</span>'
 
 
@@ -3773,7 +3777,7 @@ def render_flow3(df: pd.DataFrame, trends_all: dict | None):
                 f'<span class="f3-bo brk">돌파</span> 오늘 넘음(역대 돌파 = 상장 뒤 최고가도 넘음) · '
                 f'<span class="f3-bo hold">돌파 N일</span> 넘은 뒤 N거래일째, 그 아래로 마감한 적 없음 · '
                 f'<span class="f3-bo touch">찍고 밀림</span> 오늘 장중엔 넘었지만 지금은 아래(아직 돌파 아님) · '
-                f'<b>-x%</b> 52주 최고가까지 남은 거리 · <b>-</b> 상장 1년 미만 등 판정 불가</div>',
+                f'<b>-x%</b> 52주 최고가 대비 지금 위치(괴리율, -50% = 고점의 절반) · <b>-</b> 상장 1년 미만 등 판정 불가</div>',
                 unsafe_allow_html=True)
 
 
