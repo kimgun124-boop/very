@@ -3,3 +3,5 @@ __pycache__/
 .alert_cache/
 .alert_state/
 .friends_local_key
+kakao_sender/kakao_send.log
+kakao_sender/sent_*.txt
