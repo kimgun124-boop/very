@@ -1,0 +1,61 @@
+name: 📸 아침 10시 스냅샷
+
+# 평일 아침 10시(한국 시간) 첫 화면 주요 칸 — 코스피·코스닥 지수 / 테마 쏠림 3열 / 주도 테마 / 주도섹터 레이더 — 을 찍어
+# snapshots 브랜치에 날짜 폴더로 올려요(main에는 안 올려서 앱이 다시 시작되지 않아요). 최근 30일치만 남겨요.
+# GitHub 예약 실행은 5~15분 늦을 수 있어서 9:47에 시작해 앱을 미리 데워 두고, 10:00에 새로 불러와 찍어요.
+on:
+  schedule:
+    - cron: "47 0 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      now:
+        description: "yes = 10시를 기다리지 않고 바로 찍기(시험용)"
+        required: false
+        default: "yes"
+
+concurrency:
+  group: snapshot
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  shoot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: 한글 글꼴
+        run: sudo apt-get install -y -q fonts-noto-cjk fonts-noto-color-emoji >/dev/null
+      - name: 찍기
+        env:
+          SNAP_AT: ${{ (github.event_name == 'workflow_dispatch' && inputs.now == 'yes') && 'now' || '10:00' }}
+        run: |
+          D=$(TZ=Asia/Seoul date +%Y-%m-%d)
+          echo "D=$D" >> "$GITHUB_ENV"
+          python snapshot.py "/tmp/shot/$D"
+      - name: snapshots 브랜치에 올리기(최근 30일)
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir /tmp/s && cd /tmp/s
+          git init -q
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          if git fetch -q --depth 1 origin snapshots; then git checkout -q FETCH_HEAD -- . ; fi
+          git checkout -q --orphan snapshots
+          rm -rf "$D" && cp -r "/tmp/shot/$D" "$D"
+          # 30일 넘은 폴더 지우기
+          CUT=$(TZ=Asia/Seoul date -d '30 days ago' +%Y-%m-%d)
+          for d in 20??-??-??; do [ -d "$d" ] && [[ "$d" < "$CUT" ]] && rm -rf "$d"; done
+          ls -d 20??-??-?? | sort -r > index.txt          # 최신 날짜가 맨 위
+          { echo "# 📸 아침 10시 스냅샷"; echo; while read -r d; do echo "- [$d]($d/README.md)"; done < index.txt; } > README.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "📸 스냅샷 $D"
+          git push -qf origin snapshots

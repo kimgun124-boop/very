@@ -3525,8 +3525,17 @@ white-space:nowrap;overflow:hidden;min-width:0}
 .f3-sum b{font-weight:800}
 .f3-tbl{background:#fff;border:1px solid #E7E9EE;border-radius:10px;overflow:hidden}
 .f3-h,.f3-r{display:grid;align-items:center;gap:6px;padding:0 10px}
-.f3-tbl.c3 .f3-h,.f3-tbl.c3 .f3-r{grid-template-columns:minmax(0,1fr) 64px 62px}
-.f3-tbl.c4 .f3-h,.f3-tbl.c4 .f3-r{grid-template-columns:minmax(0,1fr) 54px 60px 34px 52px}
+.f3-tbl.c3 .f3-h,.f3-tbl.c3 .f3-r{grid-template-columns:minmax(0,1fr) 70px 58px 56px}
+.f3-tbl.c4 .f3-h,.f3-tbl.c4 .f3-r{grid-template-columns:minmax(0,1fr) 50px 60px 52px 42px;gap:5px;padding:0 8px}
+.f3-tbl.c4 .f3-tag{width:40px}
+.f3-nb2{display:flex;flex-direction:column;align-items:flex-end;line-height:1.15;white-space:nowrap}
+.f3-nb2 b{font-size:.72rem;font-weight:800}.f3-nb2 i{font-style:normal;font-size:.62rem;color:#8A93A0;font-weight:600}
+.f3-px{display:flex;flex-direction:column;align-items:flex-end;line-height:1.15;white-space:nowrap}
+.f3-px b{font-size:.76rem;font-weight:800;color:#1C2430}.f3-px i{font-style:normal;font-size:.66rem;font-weight:800}
+.f3-bo{justify-self:end;font-size:.62rem;font-weight:800;border-radius:5px;padding:2px 5px;white-space:nowrap;line-height:1.3}
+.f3-bo.brk{background:#D6333B;color:#fff}.f3-bo.hold{background:#FDE7E8;color:#D6333B}
+.f3-bo.touch{background:#FFF1DC;color:#B26A00}.f3-bo.gap{color:#7A8490;font-weight:700;padding:2px 0}
+.f3-bo.none{color:#B4BBC4;font-weight:600;padding:2px 0}
 .f3-h{height:28px;font-size:.66rem;color:#8A93A0;font-weight:700;border-bottom:1px solid #EEF0F3;background:#FAFBFC}
 .f3-h span:not(:first-child),.f3-r span.n{text-align:right}
 a.f3-r{height:34px;text-decoration:none;color:#1C2430;border-bottom:1px solid #F2F3F6;border-left:3px solid transparent}
@@ -3549,8 +3558,9 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .f3-read div span:first-child{font-weight:700;color:#1C2430}
 .f3-empty{padding:18px 10px;text-align:center;font-size:.72rem;color:#8A93A0}
 @media (max-width:1000px){.f3-wrap{grid-template-columns:minmax(0,1fr)}}
-@media (max-width:420px){.f3-tbl.c4 .f3-h,.f3-tbl.c4 .f3-r{grid-template-columns:minmax(0,1fr) 46px 54px 0 46px}
-.f3-tbl.c4 span.st{display:none}.f3-tag{width:46px}}
+@media (max-width:420px){.f3-tbl.c3 .f3-h,.f3-tbl.c3 .f3-r{grid-template-columns:minmax(0,1fr) 62px 52px 48px}
+.f3-tbl.c4 .f3-h,.f3-tbl.c4 .f3-r{grid-template-columns:minmax(0,1fr) 50px 60px 50px 0}
+.f3-tbl.c4 span.tv,.f3-tbl.c4 .f3-h span.tv{display:none}.f3-tag,.f3-tbl.c4 .f3-tag{width:46px}}
 </style>"""
 
 
@@ -3618,6 +3628,39 @@ def _f3_chg(c: float) -> str:
     return f'<span class="n" style="color:{col}">{c:+.2f}%</span>'
 
 
+def _f3_px(r) -> str:
+    """현재가(위) + 등락률(아래) 한 칸."""
+    c = float(r["chg"])
+    col = UP if c > 0 else (DOWN if c < 0 else "#1C2430")
+    ct = "상한가" if c >= 29.5 else f"{c:+.2f}%"
+    return f'<span class="f3-px"><b>{fmt_price(r.get("price"), "KRW")}</b><i style="color:{col}">{ct}</i></span>'
+
+
+def _f3_bo(r) -> str:
+    """52주 신고가 돌파 여부 — 종가(장중엔 현재가) 기준, 직전 52주 최고가와 비교한 사실만.
+    돌파 = 오늘 처음 넘음 · 돌파 N일 = 넘은 뒤 그 아래로 마감한 적 없음 · 찍고 밀림 = 오늘 장중엔 넘었는데 지금은 아래 ·
+    -x% = 52주 최고가까지 남은 거리."""
+    get = r.get
+    st_, days, nth = get("bo_status"), get("bo_days"), get("bo_nth")
+    ath = bool(get("ath_d") == True)  # noqa: E712
+    tip = ""
+    if st_ == "유지" and days is not None and days == days:
+        d = int(days)
+        lv = get("bo_level")
+        tip = f'직전 52주 최고가 {lv:,.0f} 돌파 · 그 뒤 그 아래 마감 없음' if lv and lv == lv else ""
+        n_txt = f" · 52주 안 {int(nth)}번째 돌파" if nth is not None and nth == nth and int(nth) > 1 else ""
+        if d <= 1:
+            return f'<span class="f3-bo brk" title="오늘 돌파{n_txt} · {tip}">{"역대 돌파" if ath else "돌파"}</span>'
+        return f'<span class="f3-bo hold" title="돌파 {d}거래일째{n_txt} · {tip}">돌파 {d}일</span>'
+    th = get("to_high")
+    if get("days_since_high") == 0:
+        return (f'<span class="f3-bo touch" title="오늘 장중 52주 최고가를 넘었지만 지금 가격은 그 아래 — 아직 돌파 아님">'
+                f'찍고 밀림</span>')
+    if th is not None and th == th:
+        return f'<span class="f3-bo gap" title="52주 최고가 {get("high52") or 0:,.0f}까지 +{th:.1f}% 남음">-{th:.1f}%</span>'
+    return '<span class="f3-bo none" title="상장 1년 안 됐거나 일봉이 모자라 52주 판정 불가">-</span>'
+
+
 def _f3_tv(v) -> str:
     return f'<span class="n tv{" big" if v >= 1e11 else ""}">{_sm_eok(v)}</span>'
 
@@ -3678,10 +3721,10 @@ def render_flow3(df: pd.DataFrame, trends_all: dict | None):
     for _, r in a.iterrows():
         nm, sty = _f3_name(r, cmap)
         rows.append(f'<a class="f3-r" target="_self" href="?chart={html.escape(str(r["code"]))}" style="{sty}">'
-                    f'{nm}{_f3_chg(r["chg"])}{_f3_tv(r["tv"])}</a>')
+                    f'{nm}{_f3_px(r)}{_f3_bo(r)}{_f3_tv(r["tv"])}</a>')
     col1 = (_f3_head("상승률 상위 주요 종목", "9%↑ · 양봉 · 30억↑", ("확산", "종목 수로 잼"), sa, cmap,
                      summ(sa, f"{len(a)}종목", lambda v: f"{v:.0f}종목"))
-            + '<div class="f3-tbl c3"><div class="f3-h"><span>종목명 + 테마</span><span>상승률</span><span>거래대금</span></div>'
+            + '<div class="f3-tbl c3"><div class="f3-h"><span>종목명 + 테마</span><span>현재가</span><span>신고가</span><span>거래대금</span></div>'
             + ("".join(rows) or '<div class="f3-empty">조건에 맞는 종목이 아직 없어요</div>') + '</div>'
             + _f3_read([("재는 것", "조건 맞는 종목 수"), ("뜻", "오른 종목이 한 테마에 몰렸나(확산)"),
                         ("조건", "등락 9%↑ · 양봉 · 거래대금 30억↑")]))
@@ -3691,10 +3734,10 @@ def render_flow3(df: pd.DataFrame, trends_all: dict | None):
         nm, sty = _f3_name(r, cmap)
         dim = " dim" if r["theme"] == "시장 지표" else ""
         rows.append(f'<a class="f3-r{dim}" target="_self" href="?chart={html.escape(str(r["code"]))}" style="{sty}">'
-                    f'{nm}{_f3_chg(r["chg"])}{_f3_tv(r["tv"])}</a>')
+                    f'{nm}{_f3_px(r)}{_f3_bo(r)}{_f3_tv(r["tv"])}</a>')
     col2 = (_f3_head("거래대금 상위", "양봉", ("자금", "거래대금으로 잼"), sb_, cmap,
                      summ(sb_, f"전체 {_sm_eok(b['__base'].sum())}", _sm_eok))
-            + '<div class="f3-tbl c3"><div class="f3-h"><span>종목명 + 테마</span><span>상승률</span><span>거래대금</span></div>'
+            + '<div class="f3-tbl c3"><div class="f3-h"><span>종목명 + 테마</span><span>현재가</span><span>신고가</span><span>거래대금</span></div>'
             + "".join(rows) + '</div>'
             + _f3_read([("재는 것", "거래대금 합"), ("뜻", "테마에 돈이 쏠렸나"),
                         ("뺀 것", "시장 지표 2종목(삼성전자 · SK하이닉스)")]))
@@ -3707,25 +3750,30 @@ def render_flow3(df: pd.DataFrame, trends_all: dict | None):
         strength = (net * 1e8 / tv * 100) if tv else None
         rows.append(f'<a class="f3-r" target="_self" href="?chart={html.escape(str(r["code"]))}" style="{sty}" '
                     f'title="외국인 {r["f"]:+,.0f}억 · 기관 {r["i"]:+,.0f}억">'
-                    f'{nm}<span class="n nb" style="color:{UP}">+{net:,.0f}억</span>'
-                    f'{_f3_chg(chg)}<span class="n st">{arrow}{"" if strength is None else f" {min(strength, 999):.0f}%"}</span>'
-                    f'{_f3_tv(tv)}</a>')
+                    f'{nm}<span class="f3-nb2"><b style="color:{UP}">+{net:,.0f}억</b>'
+                    f'<i>{arrow}{"" if strength is None else f" {min(strength, 999):.0f}%"}</i></span>'
+                    f'{_f3_px(r)}{_f3_bo(r)}{_f3_tv(tv)}</a>')
     fd_txt = f"{pd.Timestamp(fdate):%m/%d} 기준" if fdate is not None else "불러오는 중"
     col3 = (_f3_head("외국인+기관 순매수 상위", fd_txt, ("수급", "순매수로 잼"), sc, cmap,
                      summ(sc, f"순매수 합계 {c3['__base'].sum():,.0f}억" if len(c3) else "수급 자료를 뒤에서 받는 중",
                           lambda v: f"{v:,.0f}억"))
-            + '<div class="f3-tbl c4"><div class="f3-h"><span>종목명 + 테마</span><span>순매수</span><span>상승률</span>'
-              '<span>강도</span><span>거래대금</span></div>'
+            + '<div class="f3-tbl c4"><div class="f3-h"><span>종목명 + 테마</span><span title="위: 순매수 · 아래: ▲끌어올림/▽받치기 + 강도">순매수</span>'
+              '<span>현재가</span><span>신고가</span><span class="tv">거래대금</span></div>'
             + ("".join(rows) or '<div class="f3-empty">수급 자료를 받는 중이에요(잠시 뒤 새로고침)</div>') + '</div>'
             + _f3_read([("재는 것", "외국인+기관 순매수 금액 합(최근 거래일)"), ("뜻", "큰손 돈이 어느 테마로 들어갔나"),
                         ("▲ 끌어올림", "순매수 + 주가 상승"), ("▽ 받치기", "순매수인데 주가 하락"),
-                        ("강도", "순매수 ÷ 오늘 거래대금 — 덩치 대비 얼마나 진하게")]))
+                        ("강도", "순매수 칸 아래 % = 순매수 ÷ 오늘 거래대금 — 덩치 대비 얼마나 진하게")]))
     st.markdown(F3_CSS + f'<div class="f3-wrap"><div class="f3-col">{col1}</div><div class="f3-col">{col2}</div>'
                 f'<div class="f3-col">{col3}</div></div>'
                 f'<div class="sm-legend">같은 테마 = 세 열 모두 같은 색 · 테마 = 세부 분류 · '
                 f'<span style="color:{UP};text-decoration:underline">빨간 이름</span> = 오늘 52주 신고가 · '
                 f'<span class="sm-dot"></span> RS 70↑ + 정배열 · ⚠️ 20일선 +30%↑ 과열 · 빨간 거래대금 = 1,000억↑ · '
-                f'수급은 네이버 일별 집계(장중엔 전 거래일일 수 있어요) · 이름을 누르면 차트</div>',
+                f'수급은 네이버 일별 집계(장중엔 전 거래일일 수 있어요) · 이름을 누르면 차트</div>'
+                f'<div class="sm-legend"><b>신고가 칸</b> — 직전 52주 최고가와 현재가(장 마감 뒤엔 종가) 비교 · '
+                f'<span class="f3-bo brk">돌파</span> 오늘 넘음(역대 돌파 = 상장 뒤 최고가도 넘음) · '
+                f'<span class="f3-bo hold">돌파 N일</span> 넘은 뒤 N거래일째, 그 아래로 마감한 적 없음 · '
+                f'<span class="f3-bo touch">찍고 밀림</span> 오늘 장중엔 넘었지만 지금은 아래(아직 돌파 아님) · '
+                f'<b>-x%</b> 52주 최고가까지 남은 거리 · <b>-</b> 상장 1년 미만 등 판정 불가</div>',
                 unsafe_allow_html=True)
 
 
@@ -13488,7 +13536,8 @@ def render_board():
         render_buy_alert(df, histories, quotes)
     hp = home_panel_pick()                             # 📂 시장 · 경제지표 · 섹터 · 주도섹터 — 켠 칸만 그려요
     if "market" in hp:
-        render_market(df)
+        with st.container(key="snap_market"):          # 📸 아침 10시 스냅샷이 이 칸을 찍어요(snapshot.py)
+            render_market(df)
     if "econ" in hp:
         try:
             render_econ()                               # 📈 일일 경제지표(KOSPI · 원/달러 · 국고채 10년)
@@ -13496,16 +13545,19 @@ def render_board():
             st.caption(f"경제지표 차트를 그리지 못했어요({type(_e).__name__}).")
     if "flow3" in hp:
         try:
-            render_flow3(df, trends_all)                # 🧩 상승 확산 · 거래대금 · 수급이 어느 테마에 몰렸나(3열)
+            with st.container(key="snap_flow3"):
+                render_flow3(df, trends_all)            # 🧩 상승 확산 · 거래대금 · 수급이 어느 테마에 몰렸나(3열)
         except Exception as _e:  # noqa: BLE001
             st.caption(f"테마 쏠림 보드를 그리지 못했어요({type(_e).__name__}).")
     if "sector" in hp:
         try:
-            render_sector_movers(df, quotes)
+            with st.container(key="snap_sector"):
+                render_sector_movers(df, quotes)
         except Exception as _e:  # noqa: BLE001 — 첫 화면 카드가 실패해도 나머지 보드는 계속
             st.caption(f"섹터 강세 카드를 그리지 못했어요({type(_e).__name__}).")
     if "radar" in hp:
-        render_radar(df[df["code"].map(_mkt) == market])
+        with st.container(key="snap_radar"):
+            render_radar(df[df["code"].map(_mkt) == market])
     jobs = {
         "📋 리스트": lambda: render_list(df, histories, quote_error, shares_store, fins_all),
         "⭐ 내 종목": lambda: render_watch_tab(df, quotes, histories),
