@@ -1,6 +1,6 @@
 name: 📸 아침 10시 스냅샷
 
-# 평일 아침 10시(한국 시간) 첫 화면 주요 칸 — 코스피·코스닥 지수 / 테마 쏠림 3열 / 주도 테마 / 주도섹터 레이더 — 을 찍어
+# 평일 아침 10시(한국 시간) 테마 쏠림 3열 / 코스피·코스닥 지수 / 🏭 인더스트리 액션 / 🔊 52주 최대 거래량 을 찍어
 # snapshots 브랜치에 날짜 폴더로 올려요(main에는 안 올려서 앱이 다시 시작되지 않아요). 최근 30일치만 남겨요.
 # GitHub 예약 실행은 5~15분 늦을 수 있어서 9:47에 시작해 앱을 미리 데워 두고, 10:00에 새로 불러와 찍어요.
 on:
@@ -23,7 +23,7 @@ permissions:
 jobs:
   shoot:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
