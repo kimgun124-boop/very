@@ -324,11 +324,11 @@ MARKET_VERSION = "2026-11-02-ftdbreak"
 _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "scout": ("index_phase", "combine", "resilient", "candidates", "pick", "early_buys", "volume_profile", "PLAYBOOK"),
             "bigpicture": ("summary", "bucket_summary", "tag", "BIG"),
-            "views": ("NJ_VIEWS", "KQ_VIEWS", "KF_VIEWS", "ZB_VIEWS", "RS_VIEWS", "BF_VIEWS", "BO_VIEWS", "AI_VIEWS"),
-            "kangto": ("KT5_VERSION", "bf_market", "bf_scan", "bf_sim", "env_sim", "bo_quality", "bo_scan", "bo_reason"),
+            "views": ("NJ_VIEWS", "KQ_VIEWS", "KF_VIEWS", "ZB_VIEWS", "RS_VIEWS", "BF_VIEWS", "BO_VIEWS", "BO2_VIEWS", "AI_VIEWS"),
+            "kangto": ("KT5_VERSION", "bf_market", "bf_scan", "bf_sim", "env_sim", "bo_quality", "bo_scan", "bo_reason", "weekly_trend"),
             "zongbae": ("ZB_VERSION", "VIEWS", "checks", "verdict", "candidates", "market_type", "summary_line"),
             "gq": ("QUOTES_VERSION", "today_quote", "load", "CAT_COLOR")}
-_MOD_VER = {"kangto": ("KT5_VERSION", "2026-11-27-kt5env"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak")}
+_MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak")}
 
 
 def _old_ver(alias, mod) -> bool:
@@ -11685,7 +11685,8 @@ def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict):
         bo5 = bo_check_codes(_c5, histories, quotes, df, {g for g, _ in leaders}) if _c5 else {}
     except Exception:  # noqa: BLE001
         bo5 = {}
-    fake5 = {c for c, q in bo5.items() if q.get("verdict") == "가짜 돌파 의심"}
+    fake5 = {c for c, q in bo5.items() if q.get("verdict") in ("가짜 돌파 의심", "주봉 추세 없음")}
+    _fk_tag = lambda c: "주봉 추세 없음(12/9·대기)" if (bo5.get(c) or {}).get("verdict") == "주봉 추세 없음" else "가짜 돌파 의심(5강·대기)"  # noqa: E731
     for x in sig.get("signals") or []:
         seen.add(x["code"])
         q5, fk = bo5.get(x["code"]), x["code"] in fake5
@@ -11693,17 +11694,18 @@ def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict):
                                      "52주 신고가 돌파" if x["brk"] else f"저항까지 {x['to_res']:.1f}%", "원칙 전부 통과",
                                      kangto.bo_reason(q5) if q5 else None) if t)
         rows.append({"kind": "main" if can_buy and not fk else "watch",
-                     "tag": ("가짜 돌파 의심(5강·대기)" if fk else "원칙 매수") if can_buy else "원칙 통과(대기)", "code": x["code"],
+                     "tag": (_fk_tag(x["code"]) if fk else "원칙 매수") if can_buy else "원칙 통과(대기)", "code": x["code"],
                      "name": x["name"], "group": x["group"], "price": x["price"], "chg": x["chg"], "why": why,
                      "plan": (f"손절 {x['stop']:,.0f} · 3R {x['target']:,.0f} · {size} · 5강: 돌파 때 절반, 종가 유지되면 나머지" if can_buy and not fk
-                              else ("윗꼬리·바닥권 등 가짜 돌파 신호 — 종가로 다시 확인" if fk else None))})
+                              else (("주봉 추세 없이 찍은 신고가 — 추세추종 아님(깡토 12/9)" if _fk_tag(x["code"]).startswith("주봉")
+                                     else "윗꼬리·바닥권·돌파 실패 등 가짜 돌파 신호 — 종가로 다시 확인") if fk else None))})
     for r in eb.head(6).itertuples():
         if r.code in seen:
             continue
         seen.add(r.code)
         q5, fk = bo5.get(r.code), r.code in fake5
         rows.append({"kind": "early" if can_buy and not fk else "watch",
-                     "tag": ("가짜 돌파 의심(5강·대기)" if fk else "선매입") if can_buy else "선매입 후보(대기)", "code": r.code,
+                     "tag": (_fk_tag(r.code) if fk else "선매입") if can_buy else "선매입 후보(대기)", "code": r.code,
                      "name": r.name, "group": r.group, "price": r.price, "chg": r.chg,
                      "why": r.why + (" · " + kangto.bo_reason(q5) if q5 else ""),
                      "plan": (f"손절 {r.stop:,.0f}(-{r.stop_pct:.1f}%, 매물대 아래) · 3R {r.target:,.0f} · {size}" if can_buy and not fk
@@ -13247,7 +13249,8 @@ def render_bottom_fish(df: pd.DataFrame, histories: dict, quotes: dict):
 
 
 BO_STYLE = {"진짜 돌파": ("✅ 진짜 돌파", "#2f9e44"), "애매 — 종가 확인": ("🤔 애매 — 종가 확인", "#7048e8"),
-            "가짜 돌파 의심": ("🚫 가짜 돌파 의심", "#e8590c"), "돌파 전": ("⏳ 돌파 전(3% 안)", "#868e96")}
+            "가짜 돌파 의심": ("🚫 가짜 돌파 의심", "#e8590c"), "주봉 추세 없음": ("🧭 주봉 추세 없음", "#c2255c"),
+            "돌파 전": ("⏳ 돌파 전", "#868e96")}
 
 
 def _bo_market() -> tuple[bool | None, dict]:
@@ -13283,18 +13286,23 @@ def bo_check_codes(codes, histories: dict, quotes: dict, df: pd.DataFrame, leade
 
 
 def render_breakout5(df: pd.DataFrame, histories: dict, quotes: dict, leaders: set):
-    _sec_h("🚪 돌파 확인 (5강)", "진짜 돌파는 거래량이 말해준다 · 가짜는 손절로 막고 진짜는 놓치지 않는다 · 트리거가 모일 때 비중")
+    _sec_h("🚪 돌파 확인 (5강 + 12/9)", "진짜 돌파는 거래량이 말해준다 · 주봉 추세 있는 신고가만 · 돌파 못 하면 −8% 기다리지 않고 줄인다 · 트리거가 모일 때 비중")
     _views_box_src("📚 깡토 5강 — 진입 타점: 돌파매매 (수업 정리)", views.BO_VIEWS, views.BO_SRC,
                head="> **정답 패턴은 없다. 상승 → 조정 → 돌파라는 원리 위에서, 여러 트리거가 같은 방향을 가리킬 때 확률이 높아진다.**",
                tail="**5강에서 꼭 기억할 네 가지** — ① 타점보다 리스크 관리가 먼저 · ② 건전한 조정 = 1차 상승분의 절반 이상을 반납하지 않는 조정 · "
                     "③ 진짜 돌파는 거래량·장대양봉·섹터 동반으로 확인 · ④ 패턴 이름이 아니라 트리거가 한 방향으로 모일 때(베이지안)")
+    _views_box_src("📚 깡토 12/9 — 건전한 신고가 · 돌파 전 매수(포켓피봇·VCP) (수업 정리)", views.BO2_VIEWS, views.BO2_SRC,
+               head="> **신고가 찍은 종목이 다 열 배 가진 않지만, 열 배 간 종목은 반드시 신고가를 거친다. 단, 주봉 추세가 있는 건전한 신고가여야 한다.**",
+               tail="**보드에 반영한 것** — ① 주봉 추세 없는 신고가는 '🧭 주봉 추세 없음'으로 빼고 매수에서 내림 · "
+                    "② 장 마감 뒤 찍고 밀림, 며칠 전 돌파했는데 종가가 다시 그 아래면 '돌파 실패' 가짜 신호(−8% 기다리지 않고 비중 조절) · "
+                    "③ 돌파 전 선진입(VCP·포켓피봇)은 작은 비중 후보로 따로 · ④ 같은 섹터에선 🥇 선도주, 거래대금 작은 종목은 💧 표시")
     st.markdown(KT_CSS, unsafe_allow_html=True)
     m20, sm = _bo_market()
     above60 = [x.get("above60") for x in sm.values()]
     mkt60 = all(a is True for a in above60) if above60 and None not in above60 else (False if False in above60 else None)
     sf, hsrc, q_all, prog = _nh_universe(df, histories, quotes)
     p = kangto.BO_DEFAULTS
-    pre = data.nh_prefilter(sf, {"watch": p["near"] + 2})
+    pre = data.nh_prefilter(sf, {"watch": p["pre_near"]})
     hmap = _nh_hist_for(tuple(sorted(pre)), hsrc)
     now = data.now_kst()
     res = tab_memo("bo5", (now.date(), now.hour * 60 + now.minute, len(pre), len(leaders), m20),
@@ -13311,9 +13319,12 @@ def render_breakout5(df: pd.DataFrame, histories: dict, quotes: dict, leaders: s
              _tile(True if cnt.get("진짜 돌파", 0) else None, "✅ 진짜 돌파", f"{cnt.get('진짜 돌파', 0)}"),
              _tile(None, "🤔 애매", f"{cnt.get('애매 — 종가 확인', 0)}"),
              _tile(False if cnt.get("가짜 돌파 의심", 0) else None, "🚫 가짜 의심", f"{cnt.get('가짜 돌파 의심', 0)}"),
-             _tile(None, "⏳ 돌파 전(3% 안)", f"{cnt.get('돌파 전', 0)}")]
+             _tile(False if cnt.get("주봉 추세 없음", 0) else None, "🧭 주봉 추세 없음", f"{cnt.get('주봉 추세 없음', 0)}"),
+             _tile(True if len(res) and res["pre"].notna().any() else None, "🌱 돌파 전 선진입",
+                   f"{int(res['pre'].notna().sum()) if len(res) else 0}")]
     st.markdown(f'<div class="tiles" style="margin-bottom:.6rem">{"".join(tiles)}</div>', unsafe_allow_html=True)
     real = res[(res["verdict"] == "진짜 돌파") & (pd.to_numeric(res["rs"], errors="coerce").fillna(0) >= 70)] if len(res) else res
+    pre_df = res[res["pre"].notna()] if len(res) else res
     if len(real) and gate_ok:
         top = real.head(4)
         st.markdown(f'<div class="db-buy go"><b>✅ 매수 — {" · ".join(top["name"].astype(str))}</b>'
@@ -13324,11 +13335,24 @@ def render_breakout5(df: pd.DataFrame, histories: dict, quotes: dict, leaders: s
                     f'<span>{html.escape(gate_txt)} · 목록에 넣고 관문이 풀리면 다시</span></div>', unsafe_allow_html=True)
     else:
         st.caption(gate_txt)
+    if len(pre_df):
+        with st.expander(f"🌱 돌파 전 선진입 후보 {len(pre_df)}개 — VCP·포켓피봇 (깡토 12/9 · 작은 비중)", expanded=False):
+            st.caption("돌파가 아직 안 나온 자리라 확률은 정직한 돌파보다 낮아요 — 정찰병 크기로 미리 조금, 돌파 때·종가에 나눠 더. "
+                       "투자 포인트(VCP: 고점 근처 유지 / 포켓피봇: 장대양봉 저점)가 깨지면 −8%를 기다리지 않고 정리.")
+            pv = pre_df.head(40)
+            st.dataframe(pd.DataFrame({
+                "자리": pv["pre"].map(kangto.BO_PRE), "종목": pv["name"],
+                "섹터": pv["group"] + pv["leading"].map(lambda b: " 👑" if b else ""),
+                "52주 고가까지": pv["dist"], "거래량(50일 대비)": pv["vol_x"], "등락률": pv["chg"], "주봉": pv["wk_txt"],
+                "조정 깊이": pv["retr"].map(lambda x: "-" if x is None or x != x else f"{x * 100:.0f}%"), "RS": pv["rs"], "현재가": pv["price"]})
+                .style.format({"52주 고가까지": "+{:.1f}%", "거래량(50일 대비)": "{:.1f}배", "등락률": "{:+.2f}%", "RS": "{:.0f}", "현재가": "{:,.0f}"},
+                              na_rep="-").map(_won_c, subset=["등락률"]),
+                hide_index=True, width="stretch", column_config={"종목": st.column_config.Column(pinned=True)})
     if res.empty:
         st.info("52주 고가 3% 안이거나 최근 5거래일 안에 돌파한 종목이 아직 없어요."
                 + (f" (전 종목 일봉 받는 중 {prog['have']:,}/{prog['total']:,})" if prog and prog["have"] < prog["total"] * 0.97 else ""))
         return
-    shows = st.multiselect("보기", kangto.BO_VERDICTS, default=["진짜 돌파", "애매 — 종가 확인", "가짜 돌파 의심"], key="bo5_show",
+    shows = st.multiselect("보기", kangto.BO_VERDICTS, default=["진짜 돌파", "애매 — 종가 확인", "가짜 돌파 의심", "주봉 추세 없음"], key="bo5_show",
                            format_func=lambda t: BO_STYLE[t][0])
     min_t = st.slider("트리거 최소", 0, 8, 0, key="bo5_min")
     v = res[res["verdict"].isin(shows) & (res["n_trig"] >= min_t)].head(300)
@@ -13337,7 +13361,10 @@ def render_breakout5(df: pd.DataFrame, histories: dict, quotes: dict, leaders: s
         return
     mk = lambda x: "?" if x is None or (isinstance(x, float) and x != x) else ("✓" if x is True else "✕")  # noqa: E731
     view = pd.DataFrame({
-        "판정": v["verdict"].map(lambda t: BO_STYLE[t][0]), "종목": v["name"], "섹터": v["group"] + v["leading"].map(lambda b: " 👑" if b else ""),
+        "판정": v["verdict"].map(lambda t: BO_STYLE[t][0]),
+        "종목": v["name"] + v["sec_lead"].map(lambda b: " 🥇" if b else "") + v["liq_low"].map(lambda b: " 💧" if b else ""),
+        "섹터": v["group"] + v["leading"].map(lambda b: " 👑" if b else ""),
+        "주봉 추세": v["wk_txt"],
         "트리거": v["n_trig"].map(lambda n: f"{'●' * int(n)}{'○' * (8 - int(n))} {int(n)}/8"),
         "거래량(50일 대비)": v["vol_x"], "DCR": v["dcr"], "등락률": v["chg"], "ATR%": v["atr"],
         "신고가": v.apply(lambda r: "종가 돌파" + (f"({int(r['brk_ago'])}일 전)" if r["brk_ago"] and r["brk_ago"] > 0 else "") if r["brk_ago"] is not None or r["nh"]
@@ -13346,8 +13373,8 @@ def render_breakout5(df: pd.DataFrame, histories: dict, quotes: dict, leaders: s
         "조정 깊이": v.apply(lambda r: "-" if r["retr"] is None or r["retr"] != r["retr"] else f"{mk(r['base'])} {r['retr'] * 100:.0f}% · {int(r['base_len'])}일", axis=1),
         "VCP": v["vcp"].map(mk), "ATR↑": v["atr"].combine(v["chg"], lambda a, c: "✓" if a and c >= a else "✕"),
         "가짜 신호": v.apply(lambda r: " · ".join(lbl for k_, lbl in kangto.BO_FAKES if r[k_]) or "-", axis=1),
-        "RS": v["rs"], "현재가": v["price"]})
-    st.dataframe(view.style.format({"거래량(50일 대비)": "{:.1f}배", "DCR": "{:.0f}%", "등락률": "{:+.2f}%", "ATR%": "{:.1f}%", "RS": "{:.0f}",
+        "거래대금(20일 평균)": pd.to_numeric(v["tv20"], errors="coerce") / 1e8, "RS": v["rs"], "현재가": v["price"]})
+    st.dataframe(view.style.format({"거래량(50일 대비)": "{:.1f}배", "거래대금(20일 평균)": "{:,.0f}억", "DCR": "{:.0f}%", "등락률": "{:+.2f}%", "ATR%": "{:.1f}%", "RS": "{:.0f}",
                                     "현재가": "{:,.0f}"}, na_rep="-").map(_won_c, subset=["등락률"]),
                  hide_index=True, width="stretch", height=460, column_config={"종목": st.column_config.Column(pinned=True)})
     with st.expander("읽는 법 · 판정 기준"):
@@ -13355,7 +13382,13 @@ def render_breakout5(df: pd.DataFrame, histories: dict, quotes: dict, leaders: s
             "- **대상** = 코스피·코스닥 전 종목 중 52주 고가 3% 안이거나 최근 5거래일 안에 종가로 52주 고가를 처음 넘은 종목(오늘 못 샀으면 내일 OK, 일주일 뒤는 X).\n"
             "- **✅ 진짜 돌파** = 거래량 1.5배↑(50일 평균, 장중이면 지금까지 시간 비율로 환산) + 장대양봉(몸통 ≥ 하루 폭 55%, DCR 70%↑) + 52주 신고가 종가 돌파 + 가짜 신호 0개.\n"
             "- **🚫 가짜 돌파 의심** = 긴 윗꼬리(DCR 50% 미만이거나 윗꼬리 > 몸통) 또는 바닥권 장대양봉(52주 고가보다 25% 넘게 아래) 또는 가짜 신호 2개↑.\n"
-            "- **가짜 신호** = 거래량 없이 슬쩍(1.2배 미만) · 긴 윗꼬리 · 혼자만 상승(주도섹터가 아니고 같은 섹터에 +3%↑ 종목이 2개 미만) · 바닥권 장대양봉.\n"
+            "- **가짜 신호** = 거래량 없이 슬쩍(1.2배 미만) · 긴 윗꼬리 · 혼자만 상승(주도섹터가 아니고 같은 섹터에 +3%↑ 종목이 2개 미만) · 바닥권 장대양봉 · "
+            "돌파 실패(장 마감 뒤 고가만 찍고 종가는 52주 고가 아래, 또는 며칠 전 종가 돌파했는데 오늘 종가가 그 고가 아래 — 깡토 12/9: −8% 기다리지 말고 비중 조절).\n"
+            "- **🧭 주봉 추세 없음**(깡토 12/9) = 신고가는 찍었지만 주봉 추세가 없음 — 추세 있음 = 주봉 종가 > 30주선 · 10주선 > 30주선 · 30주선이 8주 전보다 1%↑. "
+            "추세추종이 아니라 그냥 52주 신고가 매매라 첫 화면 매수에서도 내려 대기해요. 일봉이 38주보다 짧으면 '판단 못 함'(막지 않음).\n"
+            "- **🌱 돌파 전 선진입**(깡토 12/9, 52주 고가 8% 안 · 주봉 추세 있거나 건전한 조정 안) = 포켓피봇: 장대양봉·DCR 70%↑ + 거래량 1.5배↑ + 섹터 동반 · "
+            "VCP 선진입: 흔들림이 차례로 줄고 최근 10일 거래량이 말랐으며 오늘 거래량도 50일 평균 0.9배 미만. 둘 다 작은 비중.\n"
+            "- **🥇 섹터 선도** = 이 목록 안 같은 섹터에서 가장 먼저 신고가(돌파한 지 가장 오래) → 거래량 배수 큰 순 1등 · **💧** = 20일 평균 거래대금 50억 미만(유동성 작음, 차트 매매엔 불리).\n"
             "- **트리거 8개(베이지안)** = 거래량 폭발 · 장대양봉·DCR · 신고가 종가 돌파 · 섹터 동반 · 건전한 조정(직전 60일 고점 뒤 저점이 1차 상승분(고점 전 120일 저점→고점)의 50% 이내) · "
             "VCP(고점 뒤 베이스를 셋으로 나눠 흔들림이 차례로 줄고, 최근 10일 거래량 < 50일 평균 85%) · 평균 ATR 이상 움직임(등락률 ≥ 20일 ATR%) · 시장 분위기(코스피 20일선 위).\n"
             "- **매수**는 진짜 돌파 + RS 70↑ + 내 원칙 관문(코스피·코스닥 60일선 위 · 주도섹터 있음)일 때만 '매수'라고 말해요. 진입은 5강대로 장중 돌파 때 절반 · 종가 유지되면 나머지.\n"
@@ -13380,7 +13413,7 @@ NAV_DESC = {
     "🔊 52주 최대 거래량": "1년 중 최대 거래량이 터진 종목 — 얼마나·왜(뉴스·섹터 동반)", "💥 거래량 폭발": "조용하다가 거래량이 터진 종목", "🏭 인더스트리 액션": "섹터 동반 거래량 1.5배↑ 매수 후보",
     "🎯 매수 후보": "내 원칙을 모두 통과한 종목", "🎯 초기 매수": "리 태너 — 표준 피벗보다 싸게 사는 자리",
     "🪃 눌림 타점": "지지선까지 쉬어 갈 때 + 1천만원 모의 매매", "🌙 종가배팅": "4인 관점(M·K·C·D) 오늘 후보 자동 점검 + 비교표", "⚖️ 1:2:6 매매": "후지모토 1:2:6 + 모의 계좌",
-    "🚪 돌파 확인": "깡토 5강 — 진짜 돌파 vs 가짜 돌파 · 트리거가 모일 때(베이지안)",
+    "🚪 돌파 확인": "깡토 5강·12/9 — 진짜 돌파 vs 가짜 · 주봉 추세 있는 신고가만 · 돌파 전 선진입(VCP·포켓피봇)",
     "🧺 바닥 줍기": "깡토 하락장 백테스트 — 코스피 -12%↓일 때만 출동, 시총 1조↑ 20일선 -22%↓ 줍기 + 모의 계좌",
     "👑 주도주 찾기": "깡토 4강 RS — 시장(반 평균)보다 강한 종목 · RS·수급·섹터·주간 트리거가 모일 때",
     "🗺️ 큰 그림": "AI · 비AI · 그외 → 테마별 등락·신고가 확산·대장주", "💰 거래대금": "섹터별 거래대금 쏠림", "🚀 급상승": "섹터 안에서 가장 빠르게 치고 오르는 종목",

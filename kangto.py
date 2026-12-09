@@ -14,6 +14,14 @@
    - 건전한 조정 = 1차 상승분의 절반 이상을 반납하지 않는 조정 · VCP = 흔들림·거래량이 줄다가 거래량 실은 돌파
    - 베이지안: 트리거 하나로 들어가지 않고, 여러 트리거가 같은 방향을 가리킬 때 확률(비중)을 올린다 — 리스크는 한도 안에서
    - 진입: 장중 돌파 순간 절반 · 종가까지 유지되면 나머지 절반 · 밀리면 −1R 손절 · 다시 돌파하면 재진입 · 오늘 못 샀으면 내일 OK, 일주일 뒤는 X
+
+③ 🧭 건전한 신고가 · 돌파 전 매수 — 깡토 수업 「건전한 신고가 · 포켓피봇·VCP 선진입」(2026.12.9 학습)
+   - 모든 트리거의 기본값은 '주봉 추세가 있는 종목' — 주봉 추세 없이 찍은 52주 신고가(HMM 예: 1년 넘게 주봉 횡보)는
+     추세추종이 아니라 그냥 52주 신고가 매매 → 판정 '주봉 추세 없음'으로 따로 빼고 매수에서 내림
+   - 돌파한다고 샀는데 돌파를 못 했다(종가로 밀림) = 투자 포인트 훼손 → −8%까지 기다리지 말고 비중 조절 → 가짜 신호 '돌파 실패'
+   - 돌파 전 선진입(작은 비중): VCP — 흔들림과 거래량이 함께 말라 고점 근처 · 포켓피봇 — 돌파 전 자리에서 장대양봉 + 거래량 + 섹터 동반
+     (매물대가 남아 정직한 돌파보다 승률은 낮고, 대신 싸게 산다)
+   - 같은 섹터라면 선도주(먼저 신고가·더 큰 거래량) · 차트 매매는 시총 크고 거래대금 풍부한 종목이 유리
 """
 from __future__ import annotations
 
@@ -24,7 +32,7 @@ import pandas as pd
 
 import data
 
-KT5_VERSION = "2026-11-27-kt5env"
+KT5_VERSION = "2026-12-09-kt6wk"
 
 # ─────────────────────────── ① 🧺 하락장 바닥 줍기 ───────────────────────────
 BF_DEFAULTS = {"arm_dd": 12.0, "gap20": 22.0, "min_cap": 1e12, "min_tv": 10e8, "min_px": 1000.0, "min_bars": 250,
@@ -262,12 +270,42 @@ def bf_sim(df: pd.DataFrame, histories: dict, kospi: pd.DataFrame, start: date, 
 
 # ─────────────────────────── ② 🚪 돌파 확인 — 깡토 5강 ───────────────────────────
 BO_DEFAULTS = {"vol_x": 1.5, "vol_big": 2.0, "dcr_min": 70.0, "dcr_bad": 50.0, "body_min": 0.55, "bottom": 25.0,
-               "retr_max": 0.5, "base_days": 60, "near": 3.0, "recent": 5, "min_trig": 5}
+               "retr_max": 0.5, "base_days": 60, "near": 3.0, "recent": 5, "min_trig": 5,
+               "wk_slope": 1.0, "pre_near": 8.0, "vcp_dry": 0.9, "liq_min": 50e8}
 BO_TRIGGERS = [("vol", "거래량 폭발"), ("bull", "장대양봉·DCR 높음"), ("nh", "52주 신고가 종가 돌파"), ("sector", "섹터 동반"),
                ("base", "건전한 조정(절반 이내)"), ("vcp", "VCP(흔들림·거래량 축소)"), ("atr", "평균 ATR 이상 움직임"),
                ("mkt", "시장 분위기(지수 20일선 위)")]
-BO_FAKES = [("f_vol", "거래량 없이 슬쩍"), ("f_wick", "긴 윗꼬리"), ("f_alone", "혼자만 상승"), ("f_bottom", "바닥권 장대양봉")]
-BO_VERDICTS = ["진짜 돌파", "애매 — 종가 확인", "가짜 돌파 의심", "돌파 전"]
+BO_FAKES = [("f_vol", "거래량 없이 슬쩍"), ("f_wick", "긴 윗꼬리"), ("f_alone", "혼자만 상승"), ("f_bottom", "바닥권 장대양봉"),
+            ("f_fail", "돌파 실패(종가로 밀림)")]
+BO_VERDICTS = ["진짜 돌파", "애매 — 종가 확인", "가짜 돌파 의심", "주봉 추세 없음", "돌파 전"]
+BO_PRE = {"vcp": "VCP 선진입", "pp": "포켓피봇"}
+
+
+def weekly_trend(d, c, slope_min: float = 1.0) -> dict:
+    """주봉 추세(깡토 12/9: 모든 트리거의 기본값은 주봉 추세가 있는 종목).
+    추세 있음 = 주봉 종가 > 30주선 · 10주선 > 30주선 · 30주선이 8주 전보다 slope_min% 넘게 올라감.
+    일봉이 30주선+8주(약 190거래일)보다 짧으면 None(판단 못 함)."""
+    try:
+        s = pd.Series(np.asarray(c, dtype=float), index=pd.to_datetime(np.asarray(d))).dropna()
+        w = s.resample("W-FRI").last().dropna()
+    except Exception:  # noqa: BLE001
+        return {"wk": None, "wk_txt": "주봉 계산 못 함", "wk_slope": None, "wk_range": None}
+    if len(w) < 38:
+        return {"wk": None, "wk_txt": f"주봉 {len(w)}주뿐(38주 필요)", "wk_slope": None, "wk_range": None}
+    m10, m30 = w.rolling(10).mean(), w.rolling(30).mean()
+    slope = (m30.iloc[-1] / m30.iloc[-9] - 1) * 100 if m30.iloc[-9] > 0 else None
+    last52 = w.tail(52)
+    rng = (last52.max() / last52.min() - 1) * 100 if last52.min() > 0 else None
+    above, stack = bool(w.iloc[-1] > m30.iloc[-1]), bool(m10.iloc[-1] > m30.iloc[-1])
+    up = bool(slope is not None and slope > slope_min)
+    ok = above and stack and up
+    if ok:
+        txt = f"추세 있음(30주선 8주 {slope:+.1f}%)"
+    else:
+        why = [t for t, b in (("30주선 아래", not above), ("10주<30주", not stack),
+                              (f"30주선 평평({slope:+.1f}%)" if slope is not None else "30주선 기울기 모름", not up)) if b]
+        txt = "추세 없음 — " + "·".join(why)
+    return {"wk": ok, "wk_txt": txt, "wk_slope": slope, "wk_range": rng}
 
 
 def bo_quality(d, o, h, l, c, v, sector_ok: bool | None = None, market_ok: bool | None = None,
@@ -326,23 +364,43 @@ def bo_quality(d, o, h, l, c, v, sector_ok: bool | None = None, market_ok: bool 
         dry = np.nanmean(v[-11:-1]) < v50 * 0.85 if v50 else False
         vcp = bool(len(rr) == 3 and rr[0] > rr[1] > rr[2] and dry)
     bottom = bool(c[-1] < hi52 * (1 - p["bottom"] / 100))
+    wk = weekly_trend(d, c, p["wk_slope"])
+    # 돌파 실패: 장 마감 뒤 찍고 밀림 · 또는 며칠 전 종가 돌파했는데 오늘 종가가 그 기준(돌파한 52주 고가) 아래
+    lost = False
+    if brk_ago is not None and brk_ago > 0:
+        ref_b = pm[n - 1 - brk_ago]
+        lost = bool(ref_b == ref_b and c[-1] < ref_b)
+    failed = bool(lost or (nh_touch and not nh_close and brk_ago is None and not is_live))
+    tv20 = float(np.nanmean((c * v)[-21:-1])) if n > 21 else None
     t = {"vol": bool(vol_x is not None and vol_x >= p["vol_x"]), "bull": bull, "nh": nh_close, "sector": sector_ok,
          "base": base_ok, "vcp": vcp, "atr": atr_move, "mkt": market_ok}
     f = {"f_vol": bool(vol_x is not None and vol_x < 1.2), "f_wick": bool(rng > 0 and (dcr < p["dcr_bad"] or upper > body)),
-         "f_alone": sector_ok is False, "f_bottom": bool(bottom and c[-1] > o[-1] and body >= p["body_min"] * rng)}
+         "f_alone": sector_ok is False, "f_bottom": bool(bottom and c[-1] > o[-1] and body >= p["body_min"] * rng),
+         "f_fail": failed}
     n_trig = sum(1 for x in t.values() if x is True)
     n_fake = sum(1 for x in f.values() if x)
     if not (nh_touch or brk_ago is not None):
         verdict = "돌파 전"
-    elif f["f_wick"] or f["f_bottom"] or n_fake >= 2:
+    elif f["f_wick"] or f["f_bottom"] or f["f_fail"] or n_fake >= 2:
         verdict = "가짜 돌파 의심"
+    elif wk["wk"] is False:
+        verdict = "주봉 추세 없음"
     elif (t["vol"] and t["bull"] and (nh_close or brk_ago is not None) and n_fake == 0):
         verdict = "진짜 돌파"
     else:
         verdict = "애매 — 종가 확인"
+    # 돌파 전 선진입(작은 비중) — 주봉 추세가 있거나 건전한 조정 안일 때만
+    pre = None
+    if verdict == "돌파 전" and dist <= p["pre_near"] and (wk["wk"] is True or base_ok is True):
+        today_dry = vol_x is not None and vol_x < p["vcp_dry"]
+        if t["bull"] and t["vol"] and sector_ok is True and not f["f_wick"]:
+            pre = "pp"
+        elif vcp is True and today_dry:
+            pre = "vcp"
     return {"vol_x": vol_x, "dcr": dcr, "chg": chg, "atr": atr, "hi52": hi52, "dist": dist, "retr": retr,
             "base_len": base_len, "pivot": piv, "brk_ago": brk_ago, "nh_touch": nh_touch, **t, **f,
-            "n_trig": n_trig, "n_fake": n_fake, "verdict": verdict, "live": bool(is_live)}
+            "n_trig": n_trig, "n_fake": n_fake, "verdict": verdict, "live": bool(is_live),
+            **wk, "pre": pre, "tv20": tv20, "liq_low": bool(tv20 is not None and tv20 < p["liq_min"])}
 
 
 def bo_reason(q: dict) -> str:
@@ -352,6 +410,8 @@ def bo_reason(q: dict) -> str:
     on = [lbl for k_, lbl in BO_TRIGGERS if q.get(k_) is True]
     bad = [lbl for k_, lbl in BO_FAKES if q.get(k_)]
     s = f"5강 트리거 {q['n_trig']}/8"
+    if q.get("wk") is False:
+        s += " · 🧭 주봉 추세 없음"
     if bad:
         s += " · ⚠️ " + "·".join(bad)
     elif on:
@@ -388,7 +448,7 @@ def bo_scan(frame: pd.DataFrame, hist_of, quotes: dict, leaders: set, market_ok:
         mates = mv.get(grp, 0) - (1 if chg >= 3 else 0)
         sec_ok = bool(grp in leaders or mates >= 2) if grp else None
         q = bo_quality(d, o, h, l, c, v, sec_ok, market_ok, p, today)
-        if q is None or q["verdict"] == "돌파 전" and q["dist"] > p["near"]:
+        if q is None or q["verdict"] == "돌파 전" and q["dist"] > p["near"] and not q["pre"]:
             continue
         rows.append({"code": code, "name": r.get("name", code), "group": grp, "price": float(c[-1]),
                      "rs": r.get("rs"), "cap_krw": r.get("cap_krw"), "mates": max(mates, 0), "leading": grp in leaders,
@@ -396,9 +456,18 @@ def bo_scan(frame: pd.DataFrame, hist_of, quotes: dict, leaders: set, market_ok:
     out = pd.DataFrame(rows)
     if out.empty:
         return out
+    # 섹터 선도주(깡토 12/9): 같은 섹터에서 먼저 신고가(돌파한 지 가장 오래) → 거래량 배수 큰 순으로 1등
+    out["_b"] = pd.to_numeric(out["brk_ago"], errors="coerce").fillna(-1)
+    out["_vx"] = pd.to_numeric(out["vol_x"], errors="coerce").fillna(0)
+    out["sec_lead"] = False
+    has = out[(out["group"] != "") & ((out["_b"] >= 0) | out["nh_touch"])]
+    if len(has):
+        top = has.sort_values(["_b", "_vx"], ascending=False).drop_duplicates("group").index
+        out.loc[top, "sec_lead"] = True
     order = {k_: i for i, k_ in enumerate(BO_VERDICTS)}
     out["_o"] = out["verdict"].map(order)
-    return out.sort_values(["_o", "n_trig", "vol_x"], ascending=[True, False, False]).drop(columns="_o").reset_index(drop=True)
+    return out.sort_values(["_o", "n_trig", "sec_lead", "vol_x"], ascending=[True, False, False, False]) \
+              .drop(columns=["_o", "_b", "_vx"]).reset_index(drop=True)
 
 
 # ─────────────────────────── 🧺 비교용: 남들 하는 엔벨로프 하단 매매(깡토 글 0단계) ───────────────────────────
