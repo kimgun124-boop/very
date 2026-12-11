@@ -787,7 +787,18 @@ def compute_metrics(hist: pd.DataFrame, quote: dict | None, today: date | None =
         rets[key] = (price / float(cc[-1 - n]) - 1) * 100 if len(cc) > n else None
     res.update(ret_1m=rets["ret_1m"], ret_3m=rets["ret_3m"], ret_6m=rets["ret_6m"], ret_12m=rets["ret_12m"])
     res["rs_raw"] = rs_raw_score(rets)
-    res.update(_breakout_np(dts, hh, cc, bo_mode))
+    bd, bh, bc = dts, hh, cc
+    if not last_is_today and quote and quote.get("price"):
+        # (12/11 점검) 일봉에 오늘 봉이 아직 없을 때(아침 묶음·일봉 갱신 전 30분) 돌파 판정이 어제 봉으로 돼서
+        # 오늘 52주 최고가를 넘은 종목이 '찍고 밀림'으로 보였어요 → 지금 세션 봉을 붙인 배열로 판정해요
+        try:
+            op_ = hist["open"].to_numpy(dtype=float) if "open" in hist else closes0
+            sd, _so, sh, _sl, sc, _sv = _session_arrays(dts, op_, highs, lows, closes0, vols, quote, today)
+            if len(sd) == len(dts) + 1 or (len(sd) == len(dts) and sc[-1] != closes0[-1]):
+                bd, bh, bc = sd, sh, sc
+        except Exception:  # noqa: BLE001
+            pass
+    res.update(_breakout_np(bd, bh, bc, bo_mode))
     res.update(_newhigh_np(dts, hh, _monthly_arrays(monthly)))
     vv = vols.copy()
     q_vol = quote.get("volume") if quote else None
@@ -3167,7 +3178,7 @@ BUY_RULES = [   # (키, 표시 이름)
     ("volume", "돌파일 거래량"),
     ("dcr", "돌파일 종가 강도(DCR)"),
     ("cap", "시가총액"),
-    ("earn", "실적 정배열(영업이익·EPS)"),
+    ("earn", "실적 정배열(영업이익, EPS는 참고)"),
 ]
 
 
@@ -4711,7 +4722,7 @@ def vol52_max(hist: pd.DataFrame | None, quote: dict | None, today: date | None 
     for i in range(max(60, n - rcn), n):
         if not np.isfinite(v[i]) or v[i] <= 0:
             continue
-        prior = v[max(0, i - lb):i]
+        prior = v[win52_start(d, i + 1, lb):i]          # (12/11 점검) 달력 52주(오늘−364일) — 다른 탭과 같은 기준
         prior = prior[np.isfinite(prior)]
         if len(prior) < 60 or v[i] <= prior.max():
             continue
@@ -4719,7 +4730,7 @@ def vol52_max(hist: pd.DataFrame | None, quote: dict | None, today: date | None 
     if not hits:
         return out
     i = max(hits, key=lambda k: v[k])
-    s0 = max(0, i - lb)
+    s0 = win52_start(d, i + 1, lb)
     prior = np.where(np.isfinite(v[s0:i]), v[s0:i], 0)
     j = s0 + int(np.argmax(prior))
     base20 = v[max(0, i - 20):i]
@@ -5329,7 +5340,8 @@ def scan_frame(arrs: dict, quotes: dict, uni: dict, board: pd.DataFrame | None =
         u = uni.get(code) or {}
         rows.append({
             "code": code, "name": (b["name"] if b is not None else u.get("name")) or code,
-            "group": (b["group"] if b is not None else (u.get("industry") or u.get("market") or "")),
+            # (12/11 점검) 업종을 모를 때 '코스피·코스닥'을 섹터로 쓰면 수백 종목이 한 섹터로 묶여 '섹터 동반'이 늘 켜졌어요 → 빈칸(판정 안 함)
+            "group": (b["group"] if b is not None else (u.get("industry") or "")),
             "sector": (b["sector"] if b is not None else ""), "market": u.get("market") or "",
             "price": price, "change": (price / prev - 1) * 100 if prev else None,
             "high52": hi52, "days_since_high": dsh, "h52_fixed": False,

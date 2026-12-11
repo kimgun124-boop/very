@@ -370,7 +370,9 @@ def bo_quality(d, o, h, l, c, v, sector_ok: bool | None = None, market_ok: bool 
     if brk_ago is not None and brk_ago > 0:
         ref_b = pm[n - 1 - brk_ago]
         lost = bool(ref_b == ref_b and c[-1] < ref_b)
-    failed = bool(lost or (nh_touch and not nh_close and brk_ago is None and not is_live))
+    # (12/11 점검) '장중'은 정규장 15:30까지 — 예전엔 자정까지 장중으로 봐서 그날 저녁엔 찍고 밀림(돌파 실패)이 안 잡혔어요
+    in_session = bool(is_live and data.now_kst().time() < data.time(15, 30))
+    failed = bool(lost or (nh_touch and not nh_close and brk_ago is None and not in_session))
     tv20 = float(np.nanmean((c * v)[-21:-1])) if n > 21 else None
     t = {"vol": bool(vol_x is not None and vol_x >= p["vol_x"]), "bull": bull, "nh": nh_close, "sector": sector_ok,
          "base": base_ok, "vcp": vcp, "atr": atr_move, "mkt": market_ok}
@@ -446,7 +448,7 @@ def bo_scan(frame: pd.DataFrame, hist_of, quotes: dict, leaders: set, market_ok:
         grp = r.get("group") or ""
         chg = (c[-1] / c[-2] - 1) * 100 if len(c) > 1 and c[-2] > 0 else 0
         mates = mv.get(grp, 0) - (1 if chg >= 3 else 0)
-        sec_ok = bool(grp in leaders or mates >= 2) if grp else None
+        sec_ok = bool(grp in leaders or mates >= 2) if data._real_group(grp) and grp not in ("코스피", "코스닥") else None   # 업종 모름 = 판정 안 함
         q = bo_quality(d, o, h, l, c, v, sec_ok, market_ok, p, today)
         if q is None or q["verdict"] == "돌파 전" and q["dist"] > p["near"] and not q["pre"]:
             continue

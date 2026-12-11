@@ -2514,7 +2514,7 @@ with st.sidebar:
         only_holding = st.toggle("신고가 돌파 유지 종목만",
                                  help="직전 52주 최고가를 종가로 돌파한 뒤 한 번도 그 아래에서 마감하지 않은 종목만")
         only_earn = st.toggle("영업이익 정배열만",
-                              help="최근 실적 연도부터 컨센서스(E)까지 영업이익과 EPS가 해마다 모두 증가한 국내 종목만. "
+                              help="최근 실적 연도부터 컨센서스(E)까지 영업이익이 해마다 증가한(정배열) 국내 종목만 — EPS는 참고로만 보여줘요. "
                                    "전망(E)이 없는 종목·적자 종목·해외 종목은 빠져요. 처음 켤 때 종목 수에 따라 30초~1분 걸려요.")
         earn_years = st.radio("실적 정배열 판정: 최근 실적 몇 년부터", [2, 3], index=1, horizontal=True,
                               format_func=lambda n: f"{n}년 + 전망(E)")
@@ -3683,7 +3683,8 @@ def render_flow3(df: pd.DataFrame, trends_all: dict | None):
         st.caption("시세를 아직 못 받았어요.")
         return
     # ① 상승률 상위: 9%↑ · 양봉 · 거래대금 30억↑
-    a = d[(d["chg"] >= 9) & d["yang"] & (d["tv"] >= 3e9)].sort_values(["chg", "tv"], ascending=False).head(int(n_top))
+    a = d[(d["chg"] >= 9) & d["yang"] & (d["tv"] >= 3e9)].sort_values(["chg", "tv"], ascending=False).head(int(n_top)).copy()
+    a["__base"] = (~a["theme"].eq("시장 지표")).astype(float)   # (12/11 점검) ②·③처럼 신규상장·미분류도 분모에 — 예전엔 업종 있는 종목만 세서 %가 부풀었어요
     # ② 거래대금 상위(양봉)
     b = d[d["yang"] & (d["tv"] > 0)].sort_values("tv", ascending=False).head(int(n_top)).copy()
     b["__base"] = b["tv"].where(~b["theme"].eq("시장 지표"), 0)
@@ -3697,12 +3698,16 @@ def render_flow3(df: pd.DataFrame, trends_all: dict | None):
         f_, i_ = s.get("flow_외국인"), s.get("flow_기관")
         if f_ is None and i_ is None:
             continue
-        fl.append((c, float(f_ or 0), float(i_ or 0)))
+        # (12/11 점검) ▲/▽는 수급 날짜의 주가 변화로 — 예전엔 오늘 등락과 섞여 어제 수급에 오늘 화살표가 붙었어요
+        tc = pd.to_numeric(t["close"], errors="coerce") if "close" in t else pd.Series(dtype=float)
+        fchg = (float((tc.iloc[-1] / tc.iloc[-2] - 1) * 100)
+                if len(tc) > 1 and tc.iloc[-2] > 0 and tc.iloc[-1] == tc.iloc[-1] else None)
+        fl.append((c, float(f_ or 0), float(i_ or 0), fchg, s.get("flow_date")))
         if s.get("flow_date") is not None and (fdate is None or s["flow_date"] > fdate):
             fdate = s["flow_date"]
     c3 = pd.DataFrame()
     if fl:
-        fd = pd.DataFrame(fl, columns=["code", "f", "i"])
+        fd = pd.DataFrame(fl, columns=["code", "f", "i", "fchg", "fdate"])
         fd["net"] = fd["f"] + fd["i"]
         c3 = d.merge(fd, on="code")
         c3 = c3[c3["net"] > 0].sort_values("net", ascending=False).head(int(n_top)).copy()
@@ -3746,12 +3751,15 @@ def render_flow3(df: pd.DataFrame, trends_all: dict | None):
             + _f3_read([("재는 것", "거래대금 합"), ("뜻", "테마에 돈이 쏠렸나"),
                         ("뺀 것", "시장 지표 2종목(삼성전자 · SK하이닉스)")]))
     # ③ 열
+    _f3_price_day = pd.Timestamp(data.last_session_day()).date()
     rows = []
     for _, r in c3.iterrows():
         nm, sty = _f3_name(r, cmap)
-        net, chg, tv = r["net"], r["chg"], r["tv"]
-        arrow = f'<span style="color:{UP}">▲</span>' if chg > 0 else f'<span style="color:{DOWN}">▽</span>'
-        strength = (net * 1e8 / tv * 100) if tv else None
+        net, fchg, tv = r["net"], r["fchg"], r["tv"]
+        arrow = ("" if fchg is None or fchg != fchg or fchg == 0 else
+                 f'<span style="color:{UP}">▲</span>' if fchg > 0 else f'<span style="color:{DOWN}">▽</span>')
+        same_day = r["fdate"] is not None and r["fdate"] == r["fdate"] and pd.Timestamp(r["fdate"]).date() == _f3_price_day
+        strength = (net * 1e8 / tv * 100) if tv and same_day else None   # 강도는 수급 날짜 = 오늘 거래대금 날짜일 때만
         rows.append(f'<a class="f3-r" target="_self" href="?chart={html.escape(str(r["code"]))}" style="{sty}" '
                     f'title="외국인 {r["f"]:+,.0f}억 · 기관 {r["i"]:+,.0f}억">'
                     f'{nm}<span class="f3-nb2"><b style="color:{UP}">+{net:,.0f}억</b>'
@@ -3765,8 +3773,8 @@ def render_flow3(df: pd.DataFrame, trends_all: dict | None):
               '<span>현재가</span><span>신고가</span><span class="tv">거래대금</span></div>'
             + ("".join(rows) or '<div class="f3-empty">수급 자료를 받는 중이에요(잠시 뒤 새로고침)</div>') + '</div>'
             + _f3_read([("재는 것", "외국인+기관 순매수 금액 합(최근 거래일)"), ("뜻", "큰손 돈이 어느 테마로 들어갔나"),
-                        ("▲ 끌어올림", "순매수 + 주가 상승"), ("▽ 받치기", "순매수인데 주가 하락"),
-                        ("강도", "순매수 칸 아래 % = 순매수 ÷ 오늘 거래대금 — 덩치 대비 얼마나 진하게")]))
+                        ("▲ 끌어올림", "순매수 + 그날 주가 상승"), ("▽ 받치기", "순매수인데 그날 주가 하락"),
+                        ("강도", "순매수 칸 아래 % = 순매수 ÷ 그날 거래대금 — 수급 날짜가 오늘일 때만 보여요")]))
     st.markdown(F3_CSS + f'<div class="f3-wrap"><div class="f3-col">{col1}</div><div class="f3-col">{col2}</div>'
                 f'<div class="f3-col">{col3}</div></div>'
                 f'<div class="sm-legend">같은 테마 = 세 열 모두 같은 색 · 테마 = 세부 분류 · '
@@ -8184,7 +8192,8 @@ def _track_rows(items: list[dict], df: pd.DataFrame, histories: dict, quotes: di
             base = float(on["close"].iloc[-1]) if len(on) else None
             after = h[dd >= d0]
             hi_after = float(pd.to_numeric(after["high"], errors="coerce").max()) if len(after) else None
-            h52 = float(pd.to_numeric(h["high"], errors="coerce").tail(250).max())
+            hh = pd.to_numeric(h["high"], errors="coerce")
+            h52 = float(hh[dd >= dd.iloc[-1] - pd.Timedelta(days=364)].max())   # 달력 52주(다른 탭과 같은 기준)
         if price and hi_after:
             hi_after = max(hi_after, float(q.get("high") or 0), price)
         if price and h52:
@@ -9897,6 +9906,12 @@ def _nh_universe(df: pd.DataFrame, histories: dict, quotes: dict):
     if not uni:
         return df, histories, quotes, None
     codes = tuple(sorted(uni))
+    try:                                        # (12/11 점검) 목록에 업종이 비었으면 공식 업종 지도로 채워요(아침 묶음 목록은 업종이 비어 있어요)
+        ind = (load_industry_map(codes) or ({},))[0] or {}
+    except Exception:  # noqa: BLE001
+        ind = {}
+    if ind:
+        uni = {c: (u if u.get("industry") or not ind.get(c) else {**u, "industry": ind[c]}) for c, u in uni.items()}
     _scan_bg(codes)
     S = _scan_store()
     with S["lock"]:
@@ -10047,7 +10062,7 @@ def render_nh_candidates(df: pd.DataFrame, histories: dict, quotes: dict):
                 unsafe_allow_html=True)
     with st.expander("읽는 법 · 판정 기준"):
         st.markdown(
-            "- **기준가** = 오늘을 뺀 직전 52주(250거래일) 장중 최고가. 네이버 공식 52주 최고가가 더 높으면(오늘 쓴 값 제외) 공식값을 써요.\n"
+            "- **기준가** = 오늘을 뺀 직전 52주(달력 1년 = 오늘−364일) 장중 최고가. 네이버 공식 52주 최고가가 더 높으면(오늘 쓴 값 제외) 공식값을 써요.\n"
             "- **지금 가격** = KRX 실시간. 장 마감 뒤 넥스트레이드 애프터마켓(15:40~20:00)·개장 전 프리마켓(08:00~08:50) 체결이 "
             "더 최근이면 **넥장 가격**으로 판정해요. 오늘 고가에도 넥장 고가를 넣어요.\n"
             "- **돌파 유지** = 오늘 고가가 기준가를 넘었고 지금 가격도 위. 장 마감 뒤 KRX 종가도 위면 **종가 확정**, 장중이면 **미확정**. "
@@ -10170,7 +10185,7 @@ def render_nh_candidates(df: pd.DataFrame, histories: dict, quotes: dict):
                 unsafe_allow_html=True)
     if len(v) > 150:
         st.caption(f"앞 150개만 보여줘요(전체 {len(v)}개). 상태 필터나 검색으로 좁혀 보세요.")
-    st.caption("기준가 = 오늘을 뺀 직전 250거래일 장중 최고가(돌파 판정선) · 52주 고점 = 오늘 포함 · "
+    st.caption("기준가 = 오늘을 뺀 직전 52주(달력 1년) 장중 최고가(돌파 판정선) · 52주 고점 = 오늘 포함 · "
                "스파크라인은 최근 120거래일 종가, 점선이 기준가 · 등락률은 지금 가격(넥장 포함) 기준")
 
 
@@ -10709,7 +10724,7 @@ def render_vol52(df: pd.DataFrame, histories: dict, quotes: dict):
         _vs_chart(hist, labels[code], int(recent), 60)
     with st.expander("ℹ️ 이 탭을 읽는 법"):
         st.markdown(
-            "- **52주 최대 거래량** = 그날 거래량이 직전 250거래일(약 1년) 중 가장 많던 날보다 많음. 오늘 봉은 장중 누적이라 계속 커져요.\n"
+            "- **52주 최대 거래량** = 그날 거래량이 직전 52주(달력 1년) 중 가장 많던 날보다 많음. 오늘 봉은 장중 누적이라 계속 커져요.\n"
             "- **배수**: 큰 숫자 = 직전 52주 최대 대비 · 20일 평균 대비 = 평소보다 몇 배가 붙었는지.\n"
             "- **왜 터졌나**: 그날 전후 네이버 뉴스 제목에서 실적·수주·M&A·승인·정책·리포트·주주환원·악재 키워드를 찾고, "
             "상한가·52주 신고가 돌파·섹터 동반·외국인/기관 동반 매수 같은 **사실**을 함께 붙여요. 키워드 분류라 기사 본문은 직접 확인하세요.\n"
@@ -11553,7 +11568,7 @@ def render_guru_quote():
 
 def _principle_gate(rows: pd.DataFrame, df: pd.DataFrame, idx_rs: dict) -> pd.DataFrame:
     """판단 보드의 선매입·정찰병 후보를 내 원칙으로 한 번 더 걸러요.
-    ① 영업이익(·EPS) 정배열(실적 판정 불가면 제외) ② RS 70↑ ③ 코스피·코스닥 RS보다 위(지수 RS를 모르면 제외)."""
+    ① 영업이익 정배열(EPS는 참고, 실적 판정 불가면 제외) ② RS 70↑ ③ 코스피·코스닥 RS보다 위(지수 RS를 모르면 제외)."""
     if rows is None or len(rows) == 0:
         return rows
     known = [v for v in (idx_rs or {}).values() if v is not None]
@@ -13324,11 +13339,20 @@ def render_breakout5(df: pd.DataFrame, histories: dict, quotes: dict, leaders: s
                    f"{int(res['pre'].notna().sum()) if len(res) else 0}")]
     st.markdown(f'<div class="tiles" style="margin-bottom:.6rem">{"".join(tiles)}</div>', unsafe_allow_html=True)
     real = res[(res["verdict"] == "진짜 돌파") & (pd.to_numeric(res["rs"], errors="coerce").fillna(0) >= 70)] if len(res) else res
+    if len(real):
+        # (12/11 점검) 원칙: 종목 RS가 코스피·코스닥 RS보다 위 + 영업이익 정배열이어야 '매수' — 예전엔 RS 70만 봤어요.
+        # 지수 RS는 이 탭 RS와 같은 집단(코스피·코스닥 전 종목)에서 재요. 모르면 통과 아님.
+        try:
+            _hi = load_indexes()
+            _irs = {n_: data.index_rs(_hi.get(sym, (data.empty_frame(), None))[0], sf).get("rs") for n_, sym in data.MARKETS.items()}
+        except Exception:  # noqa: BLE001
+            _irs = {}
+        real = _principle_gate(real, real, _irs)
     pre_df = res[res["pre"].notna()] if len(res) else res
     if len(real) and gate_ok:
         top = real.head(4)
         st.markdown(f'<div class="db-buy go"><b>✅ 매수 — {" · ".join(top["name"].astype(str))}</b>'
-                    f'<span>5강 진짜 돌파 + RS 70↑ + 원칙 관문 통과 · 장중 돌파 때 절반, 종가 유지되면 나머지 절반 · 밀리면 -1R 손절 · '
+                    f'<span>5강 진짜 돌파 + RS 70↑·지수 RS 위 + 영업이익 정배열 + 원칙 관문 통과 · 장중 돌파 때 절반, 종가 유지되면 나머지 절반 · 밀리면 -1R 손절 · '
                     f'🎯 매수 후보 탭의 영업이익·주도섹터 조건까지 확인</span></div>', unsafe_allow_html=True)
     elif len(real):
         st.markdown(f'<div class="db-buy stop"><b>⛔ 매수 쉼 — 진짜 돌파 모양 {len(real)}개({", ".join(real["name"].astype(str).head(4))})</b>'
@@ -13367,7 +13391,7 @@ def render_breakout5(df: pd.DataFrame, histories: dict, quotes: dict, leaders: s
         "주봉 추세": v["wk_txt"],
         "트리거": v["n_trig"].map(lambda n: f"{'●' * int(n)}{'○' * (8 - int(n))} {int(n)}/8"),
         "거래량(50일 대비)": v["vol_x"], "DCR": v["dcr"], "등락률": v["chg"], "ATR%": v["atr"],
-        "신고가": v.apply(lambda r: "종가 돌파" + (f"({int(r['brk_ago'])}일 전)" if r["brk_ago"] and r["brk_ago"] > 0 else "") if r["brk_ago"] is not None or r["nh"]
+        "신고가": v.apply(lambda r: "종가 돌파" + (f"({int(r['brk_ago'])}일 전)" if pd.notna(r["brk_ago"]) and r["brk_ago"] > 0 else "") if pd.notna(r["brk_ago"]) or r["nh"]
                           else ("찍고 밀림" if r["nh_touch"] else f"{r['dist']:.1f}% 남음"), axis=1),
         "섹터 동반": v.apply(lambda r: f"{mk(r['sector'])} (+3%↑ {int(r['mates'])}개)", axis=1),
         "조정 깊이": v.apply(lambda r: "-" if r["retr"] is None or r["retr"] != r["retr"] else f"{mk(r['base'])} {r['retr'] * 100:.0f}% · {int(r['base_len'])}일", axis=1),
