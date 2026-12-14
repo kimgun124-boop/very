@@ -1,0 +1,38 @@
+name: 🩺 앱 상태 점검(임시)
+on:
+  push:
+    branches: [claude/diag-app-check]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install playwright && python -m playwright install --with-deps chromium && sudo apt-get install -y -q fonts-noto-cjk >/dev/null
+      - name: 앱 열기
+        run: |
+          python - <<'PY'
+          import time
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              b = p.chromium.launch(); pg = b.new_page(viewport={"width":1400,"height":1000})
+              logs=[]
+              pg.on("console", lambda m: logs.append(f"[{m.type}] {m.text}"))
+              for url in ["https://hyoseok.streamlit.app/", "https://hyoseok.streamlit.app/~/+/"]:
+                  t0=time.time()
+                  try:
+                      r = pg.goto(url, timeout=120000, wait_until="domcontentloaded"); print("HTTP", r.status if r else None, url)
+                  except Exception as e: print("열기 실패", url, e)
+                  time.sleep(100)
+                  for fr in pg.frames:
+                      try:
+                          t = fr.inner_text("body")[:2500]
+                          print("=== frame", fr.url, "\n", t)
+                      except Exception as e: print("frame err", e)
+                  pg.screenshot(path=f"/tmp/shot{int(t0)}.png", full_page=False)
+              print("\n".join(logs[-40:]))
+              b.close()
+          PY
+      - uses: actions/upload-artifact@v4
+        with: {name: shots, path: /tmp/shot*.png}
