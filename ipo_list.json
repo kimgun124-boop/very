@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-18 01:04",
+ "updated": "2026-12-19 00:57",
  "source": "한국거래소 KIND",
  "items": [
   {
@@ -10,9 +10,9 @@
    "industry": "소프트웨어 개발 및 공급업",
    "product": "다출처 데이터 융합 기반 AI데이터 인텔리전스 플랫폼",
    "broker": "대신증권(주)",
-   "offer": null,
-   "offer_raw": null,
-   "open1": null
+   "offer": 10000.0,
+   "offer_raw": 10000.0,
+   "open1": 15130.0
   },
   {
    "code": "0091L0",
@@ -697,18 +697,6 @@
    "offer": 7600.0,
    "offer_raw": 7600.0,
    "open1": 22900.0
-  },
-  {
-   "code": "476830",
-   "name": "알지노믹스",
-   "market": "코스닥",
-   "list_date": "2025-12-18",
-   "industry": "자연과학 및 공학 연구개발업",
-   "product": "인체질환치료제 및 진단제, 진단용 유전자재조합 의약품",
-   "broker": "엔에이치투자증권(주),삼성증권(주)",
-   "offer": 11250.0,
-   "offer_raw": 22500.0,
-   "open1": 45000.0
   }
  ],
  "upcoming": [
@@ -755,17 +743,6 @@
    "amount_mil": null,
    "list_date": "2026-12-29",
    "broker": "한국투자증권(주)"
-  },
-  {
-   "name": "씨아이에스케미칼",
-   "filed": "2026-10-19",
-   "demand": "2027-01-11 ~ 2027-01-15",
-   "sub": "2027-01-21 ~ 2027-01-22",
-   "pay": "2027-01-26",
-   "offer": null,
-   "amount_mil": null,
-   "list_date": "2027-02-03",
-   "broker": "KB증권(주)"
   }
  ],
  "skipped": [
