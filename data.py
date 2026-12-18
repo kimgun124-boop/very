@@ -3267,8 +3267,14 @@ def position_plan(price: float, atr: float | None, equity: float | None, p: dict
             level = min(units, level + 1)
         full = shares
         shares = int(full * level / units)
+        scout_pct = p.get("scout_pct")
+        if scout_pct:
+            # 원칙(12/5): 코스피·코스닥이 60일선 아래면 본매매(유닛)는 쉬고 정찰병 크기(계좌 약 scout_pct%)만
+            shares = min(full, int(equity * float(scout_pct) / 100 // price))
+            level = None
         out.update(shares=shares, amount=shares * price, weight=shares * price / equity * 100,
-                   full_shares=full, full_weight=full * price / equity * 100, unit_level=level, units=units)
+                   full_shares=full, full_weight=full * price / equity * 100, unit_level=level, units=units,
+                   scout=bool(scout_pct))
     return out
 
 
@@ -4706,6 +4712,22 @@ def volume_surges(df: pd.DataFrame, histories: dict, quotes: dict, p: dict | Non
 V52_DEFAULTS = {"recent": 3, "lookback": 250, "min_tv": 30e8, "spark": 120}
 
 
+def _krx_prev_close(quote: dict | None, d, i: int, today: date | None = None) -> float | None:
+    """오늘 세션 봉(i = 마지막, 날짜 = 오늘)의 등락률용 KRX 전일 종가.
+    (12/18 점검) 일봉 종가는 넥스트레이드(넥장) 마감값이 들어 있어 KRX 종가와 1~2% 다를 때가 있어요
+    (예: 12/17 삼성전자 일봉 180,800 vs KRX 종가 179,000). 그래서 오늘 등락률은 시세의 전일 종가(KRX)로 계산해요."""
+    q = quote or {}
+    if i != len(d) - 1 or not q.get("price") or not q.get("prev"):
+        return None
+    if d[i] != np.datetime64(today or now_kst().date(), "D"):
+        return None
+    try:
+        v = float(q["prev"])
+    except (TypeError, ValueError):
+        return None
+    return v if v > 0 else None
+
+
 def vol52_max(hist: pd.DataFrame | None, quote: dict | None, today: date | None = None,
               p: dict | None = None) -> dict:
     """한 종목: 최근 recent거래일 중 52주 최대 거래량을 새로 쓴 날(여러 날이면 거래량이 가장 큰 날)의 수치."""
@@ -4735,7 +4757,7 @@ def vol52_max(hist: pd.DataFrame | None, quote: dict | None, today: date | None 
     j = s0 + int(np.argmax(prior))
     base20 = v[max(0, i - 20):i]
     base20 = base20[np.isfinite(base20) & (base20 > 0)]
-    prev_c = c[i - 1]
+    prev_c = _krx_prev_close(quote, d, i, today) or c[i - 1]
     chg = float((c[i] / prev_c - 1) * 100) if prev_c > 0 else None
     rng = h[i] - l[i]
     ph = h[s0:i]
@@ -4866,7 +4888,7 @@ def ia_stock_days(hist: pd.DataFrame | None, quote: dict | None, today: date | N
             continue
         f = frac if (i == n - 1 and d[i] == t64) else 1.0
         vx = float(v[i] / (base.mean() * f))
-        prev_c = c[i - 1]
+        prev_c = _krx_prev_close(quote, d, i, today) or c[i - 1]
         chg = float((c[i] / prev_c - 1) * 100) if prev_c > 0 else None
         rng = h[i] - l[i]
         dcr = float((c[i] - l[i]) / rng * 100) if rng > 0 else (100.0 if chg and chg > 0 else 50.0)

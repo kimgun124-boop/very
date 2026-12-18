@@ -612,7 +612,12 @@ def masters_view(h: dict, m: dict, bars: pd.DataFrame | None, ctx: dict, flow_df
     price = c[-1]
     # 미너비니 추세 템플릿(2017년 책 기준 8가지)
     rs = _f(m.get("rs"))
-    hi52, lo52 = np.nanmax(hi[-250:]), np.nanmin(lo[-250:])
+    if "date" in bars:            # 52주 = 달력 1년(오늘−364일) — 다른 탭·네이버와 같은 기준
+        _dd = pd.to_datetime(bars["date"]).to_numpy().astype("datetime64[D]")
+        _w = _dd >= _dd[-1] - np.timedelta64(364, "D")
+    else:
+        _w = np.arange(len(hi)) >= len(hi) - 250
+    hi52, lo52 = np.nanmax(hi[_w]), np.nanmin(lo[_w])
     tt = [price > m150[-1] and price > m200[-1], m150[-1] > m200[-1], m200[-1] > m200[-22],
           m50[-1] > m150[-1] and m50[-1] > m200[-1], price > m50[-1], price >= lo52 * 1.25,
           price >= hi52 * 0.75, rs is not None and rs >= 70]

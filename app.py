@@ -8045,7 +8045,8 @@ def render_pullback(df: pd.DataFrame, histories: dict, quotes: dict, fins_all=No
              _tile(None, "△ 손익비 2~3", f"{cnt.get('손익비 2~3', 0)}")]
     st.markdown(f'<div class="tiles" style="margin-bottom:.6rem">{"".join(tiles)}</div>', unsafe_allow_html=True)
     if market_ok is False:
-        st.error("⛔ 코스피·코스닥 중 60일선 아래가 있어요. 원칙상 신규 매수는 쉬는 구간 — 아래는 공부·대기용이에요.")
+        st.error(f"⛔ 코스피·코스닥 중 60일선 아래가 있어요. 원칙상 본매매(유닛)는 쉬는 구간 — "
+                 f"아래 자리에 들어가더라도 정찰병 크기(계좌 약 {scout.SCOUT_WEIGHT:.0f}%)만이에요.")
     if res.empty:
         st.caption("지금은 조건에 맞는 눌림 자리가 없어요. ⚙️ 기준에서 손익비·눌림 폭을 조금 풀어 볼 수 있어요.")
         return
@@ -9135,7 +9136,8 @@ def render_buy(df: pd.DataFrame, quotes: dict):
     ]
     st.markdown(f'<div class="tiles" style="margin-bottom:.6rem">{"".join(tiles)}</div>', unsafe_allow_html=True)
     if market_ok is False:
-        st.error("⛔ 매수 쉬는 구간 — 코스피·코스닥 둘 다 60일선 위일 때만. 아래는 참고용이에요.")
+        st.error(f"⛔ 본매매 쉬는 구간 — 코스피·코스닥 둘 다 60일선 위일 때만 유닛으로 사요. "
+                 f"원칙을 모두 통과한 종목(⛔ 시장 대기)은 정찰병 크기(계좌 약 {scout.SCOUT_WEIGHT:.0f}%)만 — 수량도 그 크기로 보여줘요.")
 
     render_leaders(df, leaders)
     if res.empty:
@@ -9147,7 +9149,8 @@ def render_buy(df: pd.DataFrame, quotes: dict):
     for x in res.itertuples():
         r, c = x.row, x.checks
         mk_up = True if up20 and all(v is True for v in up20.values()) else None     # 코스피·코스닥 둘 다 20일선 위
-        plan = data.position_plan(float(r["price"]), r.get("atr_pct"), p["equity"], {**p, "mkt_up20": mk_up})
+        plan = data.position_plan(float(r["price"]), r.get("atr_pct"), p["equity"],
+                                  {**p, "mkt_up20": mk_up, "scout_pct": scout.SCOUT_WEIGHT if x.tier == "시장 대기" else None})
         sm = data.trend_summary(trends.get(x.code))
         rows.append({
             "상태": f"{BUY_TIER_STYLE[x.tier][1]} {x.tier}", "종목": x.name,
@@ -9155,8 +9158,9 @@ def render_buy(df: pd.DataFrame, quotes: dict):
             "현재가": r["price"], "신고가까지": r.get("to_high"), "돌파": _bo_full(r.to_dict()),
             "손절가": plan["stop_price"], "3R 목표가": plan["target_price"],
             "수량": plan["shares"], "매수금액": plan["amount"],
-            "유닛": (f"{plan.get('unit_level')}/{plan.get('units')}" + (" (시장 +1)" if plan.get("mkt_unit") else ""))
-            if plan.get("unit_level") else ("시장 +1" if plan.get("mkt_unit") else "-"),
+            "유닛": "정찰병" if plan.get("scout") else
+            ((f"{plan.get('unit_level')}/{plan.get('units')}" + (" (시장 +1)" if plan.get("mkt_unit") else ""))
+             if plan.get("unit_level") else ("시장 +1" if plan.get("mkt_unit") else "-")),
             "미충족": ", ".join(labels[k].split("(")[0] for k in x.fails) or "-",
             "등락률": r["change"], "RS": r.get("rs"), "ADX": r.get("adx"), "20일선 이격": r.get("dist_ma20"),
             "돌파일 거래량": r.get("bo_vol_ratio"), "DCR": r.get("bo_dcr"), "손절폭": plan["stop_pct"],
@@ -9193,7 +9197,7 @@ def render_buy(df: pd.DataFrame, quotes: dict):
             if x.tier == "종가 확인":
                 st.caption("오늘 장중 돌파 — 종가가 직전 52주 최고가 위에서 마감하는지 확인.")
     with st.expander("ℹ️ 표 읽는 법"):
-        st.markdown("- ⏳ 종가 확인 = 오늘 장중 돌파 · ⛔ 시장 대기 = 종목은 통과, 시장 미충족 · ⚠️ 1개 미충족 = 관심 종목(매수 대상 아님)\n"
+        st.markdown(f"- ⏳ 종가 확인 = 오늘 장중 돌파 · ⛔ 시장 대기 = 종목은 통과, 지수가 60일선 아래 → 정찰병 크기(계좌 약 {scout.SCOUT_WEIGHT:.0f}%)만 · ⚠️ 1개 미충족 = 관심 종목(매수 대상 아님)\n"
                     "- 손절가 = 현재가 기준 1R(8%, ATR이 8% 이상이면 ATR) · 수량 = 계좌 1.5% 위험 안에서 3유닛 중 지금 단계(코스피·코스닥이 모두 20일선 위면 시장 유닛 +1) · 3R 목표가에서 절반 익절\n"
                     "- 해외 종목은 제외 · 종목별 수급의 연기금·투신은 기관 합계에 포함 · 마지막 확인은 HTS 차트로")
 
@@ -10926,7 +10930,8 @@ def render_industry_action(df: pd.DataFrame, histories: dict, quotes: dict):
     ]
     st.markdown(f'<div class="tiles" style="margin-bottom:.6rem">{"".join(tiles)}</div>', unsafe_allow_html=True)
     if market_ok is False:
-        st.error("⛔ 코스피·코스닥이 60일선 아래 — 원칙상 돌파매매 쉬는 구간이에요. 아래는 참고용.")
+        st.error(f"⛔ 코스피·코스닥이 60일선 아래 — 원칙상 본매매(유닛)는 쉬는 구간이에요. "
+                 f"'매수 가능' 종목도 정찰병 크기(계좌 약 {scout.SCOUT_WEIGHT:.0f}%)만 — 수량도 그 크기로 보여줘요.")
 
     # 섹터 표
     if secs.empty:
@@ -10965,7 +10970,8 @@ def render_industry_action(df: pd.DataFrame, histories: dict, quotes: dict):
         for r in cand.head(60).itertuples():
             tcls = {"매수 가능": "t0", "1개 미충족": "t1"}.get(r.tier, "t2")
             tier = "종가 확인" if (r.tier == "매수 가능" and intraday) else r.tier
-            plan = data.position_plan(float(r.close), r.atr_pct, p["equity"] or None, bp)
+            plan = data.position_plan(float(r.close), r.atr_pct, p["equity"] or None,
+                                      {**bp, "scout_pct": scout.SCOUT_WEIGHT if market_ok is False else None})
             chk = " · ".join((f'<span class="x">✕ {html.escape(t)}</span>' if ok is False else
                               (f'<span class="x">? {html.escape(t)}</span>' if ok is None else html.escape(t)))
                              for ok, t in r.checks.values())
@@ -10987,7 +10993,7 @@ def render_industry_action(df: pd.DataFrame, histories: dict, quotes: dict):
         head = ('<tr><th class="c">판정</th><th class="l">종목</th><th>거래량</th><th>등락</th><th>저항</th>'
                 '<th>손절가</th><th>3R 목표</th><th class="l hide-m">조건</th></tr>')
         st.markdown(f'<div class="nh-tbl-wrap"><table class="nh-tbl">{head}{"".join(rows)}</table></div>', unsafe_allow_html=True)
-        st.caption("손절·3R은 그날 종가 기준(1R = 8%, ATR이 8%↑면 ATR) · 수량은 계좌 1.5% 위험 ÷ 3유닛 중 1유닛 · "
+        st.caption("손절·3R은 그날 종가 기준(1R = 8%, ATR이 8%↑면 ATR) · 수량은 계좌 1.5% 위험 ÷ 3유닛 중 1유닛(지수가 60일선 아래면 정찰병 크기) · "
                    "'종가 확인' = 장중이라 종가까지 액션(양봉·거래량)이 유지되는지 봐야 해요")
         with st.expander("📌 매수 · 관리 순서 (매매 복기에서 정리)"):
             st.markdown(
@@ -13292,7 +13298,8 @@ def bo_check_codes(codes, histories: dict, quotes: dict, df: pd.DataFrame, leade
             continue
         d, o, h, l, cl, v = data._session_bars(hist, quotes.get(c))
         grp = info.loc[c].get("group") or ""
-        chg = (cl[-1] / cl[-2] - 1) * 100 if cl[-2] > 0 else 0
+        _pv = data._krx_prev_close(quotes.get(c), d, len(d) - 1) or cl[-2]     # 오늘 등락률은 KRX 전일 종가 기준
+        chg = (cl[-1] / _pv - 1) * 100 if _pv > 0 else 0
         sec = bool(grp in leaders or mv.get(grp, 0) - (1 if chg >= 3 else 0) >= 2) if grp else None
         q = kangto.bo_quality(d, o, h, l, cl, v, sec, m20)
         if q:
