@@ -35,7 +35,7 @@ try:
 except Exception:  # noqa: BLE001
     pass
 
-VERSION = "2026-12-22d"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
+VERSION = "2026-12-22e"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
 ROOM = os.environ.get("KAKAO_ROOM", "시황 및 정보 전달 카톡방")      # 카톡방 이름(창 제목과 똑같이)
 BASE = "https://raw.githubusercontent.com/kimgun124-boop/very/snapshots"
 APP = "https://hyoseok.streamlit.app"
@@ -231,14 +231,39 @@ def _focus_input(room: int, e: int) -> None:
     time.sleep(0.3)
 
 
+def _paste() -> None:
+    win32api.keybd_event(win32con.VK_CONTROL, 0, 0, 0)            # Ctrl+V
+    win32api.keybd_event(ord("V"), 0, 0, 0)
+    win32api.keybd_event(ord("V"), 0, win32con.KEYEVENTF_KEYUP, 0)
+    win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
+
+
+def _clip_set(fmt: int, data: object) -> None:
+    for _ in range(5):
+        try:
+            win32clipboard.OpenClipboard()
+            break
+        except Exception:  # noqa: BLE001 — 다른 프로그램이 클립보드를 잡고 있으면 잠깐 기다려요
+            time.sleep(0.5)
+    try:
+        win32clipboard.EmptyClipboard()
+        win32clipboard.SetClipboardData(fmt, data)
+    finally:
+        win32clipboard.CloseClipboard()
+
+
 def send_text(room: int, text: str) -> None:
-    """입력칸에 글을 넣고, 입력칸을 클릭한 뒤 진짜 Enter 키로 보내요."""
+    """글은 사진처럼 클립보드에 담아 입력칸에 Ctrl+V로 붙이고 Enter.
+    (입력칸에 글자를 직접 꽂으면 화면엔 보여도 카톡이 '빈 칸'으로 여겨 Enter가 안 먹었어요)"""
     e = chat_input(room)
-    win32api.SendMessage(e, win32con.WM_SETTEXT, 0, text)
-    time.sleep(1.5)                                     # 링크 미리보기가 붙을 시간
+    if _text_len(e):
+        win32api.SendMessage(e, win32con.WM_SETTEXT, 0, "")
+    _clip_set(win32con.CF_UNICODETEXT, text)
     _focus_input(room, e)
-    win32api.keybd_event(win32con.VK_END, 0, 0, 0)      # 글 끝으로(클릭 위치가 글 중간이어도 상관없게)
-    win32api.keybd_event(win32con.VK_END, 0, win32con.KEYEVENTF_KEYUP, 0)
+    _paste()
+    time.sleep(1.5)                                     # 링크 미리보기가 붙을 시간
+    if _text_len(e) == 0:
+        log(f"붙여넣기 뒤에도 입력칸이 비어 있어요(맨 앞 창: {_wininfo(win32gui.GetForegroundWindow())})")
     _key(win32con.VK_RETURN)
     for _ in range(8):
         time.sleep(0.5)
@@ -257,18 +282,7 @@ def _clip_image(png: bytes) -> None:
     im = Image.open(io.BytesIO(png)).convert("RGB")
     buf = io.BytesIO()
     im.save(buf, "BMP")
-    dib = buf.getvalue()[14:]                           # BMP 파일 머리(14바이트)를 뺀 것 = DIB
-    for _ in range(5):
-        try:
-            win32clipboard.OpenClipboard()
-            break
-        except Exception:  # noqa: BLE001 — 다른 프로그램이 클립보드를 잡고 있으면 잠깐 기다려요
-            time.sleep(0.5)
-    try:
-        win32clipboard.EmptyClipboard()
-        win32clipboard.SetClipboardData(win32clipboard.CF_DIB, dib)
-    finally:
-        win32clipboard.CloseClipboard()
+    _clip_set(win32clipboard.CF_DIB, buf.getvalue()[14:])   # BMP 파일 머리(14바이트)를 뺀 것 = DIB
 
 
 def _kakao_windows(pid: int) -> set[int]:
@@ -305,10 +319,7 @@ def send_image(room: int, png: bytes, name: str) -> bool:
         win32api.SendMessage(e, win32con.WM_SETTEXT, 0, "")     # 입력칸에 남은 글이 섞이지 않게
     before = _kakao_windows(_pid(room))
     _focus_input(room, e)
-    win32api.keybd_event(win32con.VK_CONTROL, 0, 0, 0)            # Ctrl+V
-    win32api.keybd_event(ord("V"), 0, 0, 0)
-    win32api.keybd_event(ord("V"), 0, win32con.KEYEVENTF_KEYUP, 0)
-    win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
+    _paste()
     pop = _wait_popup(room, before, 15)                 # 큰 사진은 확인 창이 늦게 떠요
     if pop:
         log(f"{name}: 확인 창 {_wininfo(pop)}")
