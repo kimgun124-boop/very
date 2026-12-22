@@ -1,6 +1,7 @@
-"""📸 아침 10시 스냅샷 — 첫 화면의 주요 칸을 진짜 브라우저(크롬, 화면 없이)로 찍어 PNG로 남겨요.
+"""📸 아침 10시 · 오후 3시 스냅샷 — 첫 화면의 주요 칸을 진짜 브라우저(크롬, 화면 없이)로 찍어 PNG로 남겨요.
 
-찍는 장면(효석이 고른 4장 12/8 + 3장 12/22):
+찍는 장면(효석이 고른 4장 12/8 + 4장 12/22):
+  0_투자명언   = 🕯 오늘의 투자 명언 카드('의미 보기'를 펼쳐서)                              [첫 화면 .gq-card]
   1_테마쏠림   = 🧩 상승 확산 · 거래대금 · 외국인+기관 수급 3열(현재가 · 신고가 돌파 포함)  [첫 화면 .st-key-snap_flow3]
   2_지수       = 🏛️ 시장(코스피·코스닥 카드 · 오늘의 시장)                               [첫 화면 .st-key-snap_market]
   3_인더스트리액션 = 🏭 인더스트리 액션 탭                                                  [?t=탭 → .st-key-main_body]
@@ -9,8 +10,9 @@
   6_거래량폭발 = 💥 거래량 폭발 탭                                                          [?t=탭 → .st-key-main_body]
   7_주도주RS   = 👑 주도주 찾기(RS) 탭(위쪽 표)                                              [?t=탭 → .st-key-main_body]
 
-쓰는 법: python snapshot.py <저장 폴더>   (GitHub Actions .github/workflows/snapshot.yml이 평일 10시에 돌려요)
-환경변수 SNAP_AT=10:00 → 그 시각(한국 시간) 전이면 기다렸다가 새로 불러온 화면을 찍어요(빈 값·now면 바로).
+쓰는 법: python snapshot.py <저장 폴더>   (GitHub Actions .github/workflows/snapshot.yml이 평일 10시·3시에 돌려요)
+환경변수 SNAP_SCOPE=전체 → 열 때마다 사이드바 '종목 범위'를 그 값으로 눌러요(GitHub에서 앱을 직접 띄워 코스피·코스닥 전 종목으로 찍을 때).
+환경변수 SNAP_AT=10:00 / 15:00 → 그 시각(한국 시간) 전이면 기다렸다가 새로 불러온 화면을 찍어요(빈 값·now면 바로).
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ APP = os.environ.get("APP_URL", "https://hyoseok.streamlit.app").rstrip("/")
 APP_PATH = os.environ.get("APP_PATH", "/~/+/")   # Streamlit Cloud: 바깥 틀 없이 앱만
 # (파일 이름, 주소 뒤 ?…, 찍을 칸, 최대 높이 px) — 순서 = 보내는 순서
 SHOTS = [
+    ("0_투자명언", "hp=market,flow3", ".gq-card", 900),
     ("1_테마쏠림", "hp=market,flow3", ".st-key-snap_flow3", 4000),
     ("2_지수", "hp=market,flow3", ".st-key-snap_market", 2000),
     ("3_인더스트리액션", "hp=none&t=🏭 인더스트리 액션", ".st-key-main_body", 2600),
@@ -33,6 +36,7 @@ SHOTS = [
     ("6_거래량폭발", "hp=none&t=💥 거래량 폭발", ".st-key-main_body", 1300),
     ("7_주도주RS", "hp=none&t=👑 주도주 찾기", ".st-key-main_body", 1500),
 ]
+SCOPE = os.environ.get("SNAP_SCOPE", "").strip()
 KST = dt.timezone(dt.timedelta(hours=9))
 LOADING = ("받는 중", "불러오는 중", "못 받았어요",
            "조건에 맞는 종목이 없어요", "아직 없어요")   # 뒤에서 일봉을 다 받기 전엔 '없어요'로 나올 때가 많아서 몇 번 더 기다려 봐요
@@ -58,7 +62,7 @@ def wake(pg) -> None:
             print("깨우기 버튼 확인 실패:", e)
 
 
-def wait_idle(pg, quiet: float = 6, limit: float = 420) -> bool:
+def wait_idle(pg, quiet: float = 4, limit: float = 420) -> bool:
     """스크립트가 다 돌고(오른쪽 위 '실행 중' 표시가 사라지고) quiet초 조용하면 True."""
     t0, calm = time.time(), None
     while time.time() - t0 < limit:
@@ -73,22 +77,45 @@ def wait_idle(pg, quiet: float = 6, limit: float = 420) -> bool:
     return False
 
 
+def set_scope(pg, label: str) -> None:
+    """사이드바 '종목 범위'(내 보드 / 주요500+신고가 / 전체)를 label로 눌러요. 새로 열 때마다 기본값으로 돌아가서 매번 눌러요."""
+    btns = pg.locator(".st-key-sb_scope3 button")
+    for i in range(btns.count()):
+        b = btns.nth(i)
+        if b.inner_text().strip() != label:
+            continue
+        if "Active" in (b.get_attribute("data-testid") or ""):
+            return
+        try:
+            b.click(timeout=5_000)
+        except Exception:  # noqa: BLE001 — 사이드바가 접혀 있으면 클릭 신호만 보내요
+            b.dispatch_event("click")
+        time.sleep(2)
+        wait_idle(pg, limit=900)
+        print(f"종목 범위 → {label}")
+        return
+    print(f"⚠ 종목 범위 '{label}' 버튼을 못 찾았어요(기본 범위로 찍어요)")
+
+
 def open_page(pg, query: str, sel: str) -> None:
     pg.set_viewport_size({"width": 1600, "height": 1000})
     pg.goto(f"{APP}{APP_PATH}?{query}", timeout=180_000, wait_until="domcontentloaded")
     pg.wait_for_selector(sel, timeout=360_000)
     wait_idle(pg)
+    if SCOPE:
+        set_scope(pg, SCOPE)
+        pg.wait_for_selector(sel, timeout=600_000)
 
 
 def settle(pg, sel: str, lab: str) -> None:
-    """뒤에서 자료를 받는 중이면 30초씩 기다렸다 다시 그려요(최대 3번)."""
-    for _ in range(3):
+    """뒤에서 자료를 받는 중이면 15초씩 기다렸다 다시 그려요(최대 6번 — 빨리 끝나면 빨리 찍게 잘게 나눴어요)."""
+    for _ in range(6):
         el = pg.locator(sel)
         txt = el.first.inner_text() if el.count() else ""
         if el.count() and not any(w in txt for w in LOADING):
             return
         print(f"아직 받는 중: {lab}")
-        time.sleep(30)
+        time.sleep(15)
         pg.keyboard.press("r")           # Streamlit 다시 실행
         time.sleep(3)
         wait_idle(pg)
@@ -104,6 +131,12 @@ def shoot(pg, sel: str, path: str, max_h: int) -> bool:
         box = el.first.bounding_box() or {"height": 900}
         pg.set_viewport_size({"width": 1600, "height": int(min(box["height"], max_h) + 300)})
         time.sleep(1.5)
+    if ".gq-card" in sel:
+        el.first.evaluate("e => e.querySelectorAll('details').forEach(d => d.open = true)")
+        time.sleep(0.5)
+        box = el.first.bounding_box() or {"height": 600}
+        pg.set_viewport_size({"width": 1600, "height": int(min(box["height"], max_h) + 300)})
+        time.sleep(1)
     el.first.evaluate("e => e.scrollIntoView({block: 'start'})")   # 칸 맨 위를 화면 맨 위로
     time.sleep(1.5)
     box = el.first.bounding_box()
