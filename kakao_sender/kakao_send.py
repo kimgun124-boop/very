@@ -11,12 +11,14 @@
          python kakao_send.py --test     → 사진 없이 '연결 시험' 글 한 줄만
          python kakao_send.py --force    → 오늘 이미 보냈어도 다시
          python kakao_send.py --each     → 묶지 않고 한 장씩
+         python kakao_send.py --force --day 2026-12-22-test → 그 폴더(시험으로 찍은 것) 사진으로 보내기
 """
 from __future__ import annotations
 
 import ctypes
 import datetime as dt
 import io
+import re
 import struct
 import os
 import subprocess
@@ -37,7 +39,7 @@ try:
 except Exception:  # noqa: BLE001
     pass
 
-VERSION = "2026-12-22g"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
+VERSION = "2026-12-22h"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
 ROOM = os.environ.get("KAKAO_ROOM", "시황 및 정보 전달 카톡방")      # 카톡방 이름(창 제목과 똑같이)
 BASE = "https://raw.githubusercontent.com/kimgun124-boop/very/snapshots"
 APP = "https://hyoseok.streamlit.app"
@@ -427,6 +429,10 @@ def main() -> int:
     args = set(sys.argv[1:])
     log(f"시작 (판 {VERSION})")
     day = dt.datetime.now(KST).strftime("%Y-%m-%d")
+    for i, a in enumerate(sys.argv[1:], 1):              # --day 2026-12-22-test → 그 폴더 사진으로 시험
+        if a == "--day" and i + 1 < len(sys.argv) and re.fullmatch(r"[0-9A-Za-z_-]+", sys.argv[i + 1]):
+            day = sys.argv[i + 1]
+            log(f"시험: {day} 폴더 사진으로 보내요")
     mark = os.path.join(HERE, f"sent_{day}.txt")
     try:
         if "--test" in args:
