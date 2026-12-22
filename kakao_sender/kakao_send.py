@@ -35,7 +35,7 @@ try:
 except Exception:  # noqa: BLE001
     pass
 
-VERSION = "2026-12-22e"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
+VERSION = "2026-12-22f"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
 ROOM = os.environ.get("KAKAO_ROOM", "시황 및 정보 전달 카톡방")      # 카톡방 이름(창 제목과 똑같이)
 BASE = "https://raw.githubusercontent.com/kimgun124-boop/very/snapshots"
 APP = "https://hyoseok.streamlit.app"
@@ -184,6 +184,18 @@ def _key(vk: int) -> None:
     win32api.keybd_event(vk, 0, win32con.KEYEVENTF_KEYUP, 0)
 
 
+def _key_scan(vk: int, scan: int) -> None:
+    win32api.keybd_event(vk, scan, 0, 0)
+    time.sleep(0.05)
+    win32api.keybd_event(vk, scan, win32con.KEYEVENTF_KEYUP, 0)
+
+
+def _combo(mod: int, vk: int) -> None:
+    win32api.keybd_event(mod, 0, 0, 0)
+    _key(vk)
+    win32api.keybd_event(mod, 0, win32con.KEYEVENTF_KEYUP, 0)
+
+
 def _text_len(e: int) -> int:
     return win32api.SendMessage(e, win32con.WM_GETTEXTLENGTH, 0, 0)
 
@@ -262,20 +274,31 @@ def send_text(room: int, text: str) -> None:
     _focus_input(room, e)
     _paste()
     time.sleep(1.5)                                     # 링크 미리보기가 붙을 시간
+    log(f"제목 붙여넣음: 입력칸 {_text_len(e)}자 (보낼 글 {len(text)}자)")
     if _text_len(e) == 0:
         log(f"붙여넣기 뒤에도 입력칸이 비어 있어요(맨 앞 창: {_wininfo(win32gui.GetForegroundWindow())})")
-    _key(win32con.VK_RETURN)
-    for _ in range(8):
-        time.sleep(0.5)
-        if _text_len(e) == 0:
-            time.sleep(1.0)
-            return
-    log(f"Enter 뒤에도 글이 남아 있어요(맨 앞 창: {_wininfo(win32gui.GetForegroundWindow())}) — 다른 방식으로 한 번 더")
-    _enter(e)
-    time.sleep(1.5)
-    if _text_len(e):
-        win32api.SendMessage(e, win32con.WM_SETTEXT, 0, "")
-        raise RuntimeError("글이 입력칸에 남고 안 보내졌어요")
+    tries = [
+        ("Enter(스캔코드)", lambda: _key_scan(win32con.VK_RETURN, 0x1C)),
+        ("Enter(창에 직접)", lambda: _enter(e)),
+        ("Enter(글자)", lambda: win32api.PostMessage(e, win32con.WM_CHAR, 0x0D, 0x001C0001)),
+        ("Ctrl+Enter", lambda: _combo(win32con.VK_CONTROL, win32con.VK_RETURN)),
+    ]
+    trail = []
+    for label, fire in tries:
+        before = _text_len(e)
+        if label != "Enter(스캔코드)":
+            _focus_input(room, e)
+        fire()
+        for _ in range(6):
+            time.sleep(0.5)
+            if _text_len(e) == 0:
+                if trail:
+                    log(f"제목: {label}(으)로 보내짐 (앞의 시도: {', '.join(trail)})")
+                time.sleep(1.0)
+                return
+        trail.append(f"{label} {before}→{_text_len(e)}자")
+    win32api.SendMessage(e, win32con.WM_SETTEXT, 0, "")
+    raise RuntimeError(f"글이 입력칸에 남고 안 보내졌어요 — 시도: {', '.join(trail)} / 맨 앞 창: {_wininfo(win32gui.GetForegroundWindow())}")
 
 
 def _clip_image(png: bytes) -> None:
