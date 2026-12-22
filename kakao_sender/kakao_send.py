@@ -1,7 +1,7 @@
-"""📸 → 💬 아침 10시 스냅샷을 카톡방에 자동으로 보내요 (윈도우 PC 전용).
+"""📸 → 💬 평일 10시 · 3시 스냅샷을 카톡방에 자동으로 보내요 (윈도우 PC 전용).
 
 카카오톡은 단톡방에 글·사진을 올리는 공식 API가 없어서, 이 PC의 카카오톡 앱을 직접 조작해요:
-  1. GitHub snapshots 브랜치에서 오늘 날짜 폴더(files.txt 순서)의 사진을 받아요(아직 없으면 1분마다, 최대 40분 기다림).
+  1. GitHub snapshots 브랜치에서 오늘 날짜 폴더(3시는 날짜-1500, files.txt 순서)의 사진을 받아요(아직 없으면 20초마다, 최대 40분 기다림).
   2. 카톡방 창을 찾거나(없으면 카카오톡 채팅 목록에서 방 이름으로 검색해 열고)
   3. 제목 한 줄 → 사진 전부를 파일로 한꺼번에 붙여넣어 카톡 '묶음 사진' 한 번으로 보내요(안 되면 한 장씩 Ctrl+V → Enter).
 같은 날 두 번 보내지 않게 sent_YYYY-MM-DD.txt를 남겨요. 기록은 kakao_send.log.
@@ -11,6 +11,8 @@
          python kakao_send.py --test     → 사진 없이 '연결 시험' 글 한 줄만
          python kakao_send.py --force    → 오늘 이미 보냈어도 다시
          python kakao_send.py --each     → 묶지 않고 한 장씩
+         python kakao_send.py --install  → 윈도우 작업 스케줄러에 평일 10:02 · 15:02 자동 실행 등록
+14:50 뒤에 돌면 3시 사진(snapshots의 날짜-1500 폴더), 그 전이면 10시 사진을 보내요.
          python kakao_send.py --force --day 2026-12-22-test → 그 폴더(시험으로 찍은 것) 사진으로 보내기
 """
 from __future__ import annotations
@@ -39,7 +41,7 @@ try:
 except Exception:  # noqa: BLE001
     pass
 
-VERSION = "2026-12-22i"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
+VERSION = "2026-12-22j"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
 ROOM = os.environ.get("KAKAO_ROOM", "시황 및 정보 전달 카톡방")      # 카톡방 이름(창 제목과 똑같이)
 BASE = "https://raw.githubusercontent.com/kimgun124-boop/very/snapshots"
 APP = "https://hyoseok.streamlit.app"
@@ -82,9 +84,10 @@ def fetch_today(day: str) -> tuple[str, list[tuple[str, bytes]]]:
             stamp = head[0].lstrip("# ").split("(")[0].replace("📸", "").strip() if head else day
             return stamp, pics
         if time.time() - t0 > WAIT_MIN * 60:
-            raise RuntimeError(f"{WAIT_MIN}분 기다려도 오늘({day}) 사진이 안 올라왔어요(GitHub Actions '📸 아침 10시 스냅샷' 확인)")
-        log("아직 오늘 사진이 없어요 — 1분 뒤 다시")
-        time.sleep(60)
+            raise RuntimeError(f"{WAIT_MIN}분 기다려도 {day} 사진이 안 올라왔어요(GitHub Actions '📸 10시 · 3시 스냅샷' 확인)")
+        if time.time() - t0 < 25:
+            log("아직 사진이 안 올라왔어요 — 20초마다 다시 볼게요")
+        time.sleep(20)
 
 
 # ───────────── 카카오톡 창 다루기 ─────────────
@@ -280,7 +283,7 @@ def send_text(room: int, text: str) -> None:
     _clip_set(win32con.CF_UNICODETEXT, text)
     _focus_input(room, e)
     _paste()
-    time.sleep(1.5)                                     # 링크 미리보기가 붙을 시간
+    time.sleep(0.8)                                     # 링크 미리보기가 붙을 시간
     log(f"제목 붙여넣음: 입력칸 {_text_len(e)}자 (보낼 글 {len(text)}자)")
     if _text_len(e) == 0:
         log(f"붙여넣기 뒤에도 입력칸이 비어 있어요(맨 앞 창: {_wininfo(win32gui.GetForegroundWindow())})")
@@ -410,7 +413,7 @@ def _new_window(pid: int, before: set[int], timeout: float, cls: str | None = No
 def _confirm(pop: int, label: str, total: int) -> bool:
     """카톡 확인 창에서 Enter → 닫히면 True."""
     log(f"묶음({label}): 확인 창 {_wininfo(pop)}")
-    time.sleep(2.0)                                     # 미리보기가 다 그려질 때까지
+    time.sleep(1.0)                                     # 미리보기가 다 그려질 때까지
     if win32gui.GetForegroundWindow() != pop:
         try:
             _front(pop)
@@ -425,7 +428,7 @@ def _confirm(pop: int, label: str, total: int) -> bool:
         _key(win32con.VK_ESCAPE)
         time.sleep(1.5)
         return False
-    time.sleep(6.0 + total / 400_000)                   # 올라가는 시간
+    time.sleep(2.0)                                     # 묶음 뒤엔 보낼 게 없어서 조금만(올리기는 카톡이 이어서 해요)
     return True
 
 
@@ -498,12 +501,12 @@ def _bundle_by_dialog(room: int, folder: str, names: list[str], total: int) -> b
     if pop and pop != dlg:
         return _confirm(pop, "파일 보내기", total)
     log("묶음(파일 보내기): 확인 창 없이 바로 보낸 것 같아요")
-    time.sleep(6.0 + total / 400_000)
+    time.sleep(2.0)
     return True
 
 
 def send_bundle(room: int, pics: list[tuple[str, bytes]]) -> bool:
-    """사진 전부를 카톡 '묶음 사진' 한 번으로. ① 파일 붙여넣기 → ② Ctrl+T 파일 보내기. 둘 다 안 되면 False(한 장씩)."""
+    """사진 전부를 카톡 '묶음 사진' 한 번으로. ① Ctrl+T 파일 보내기 → ② 파일 붙여넣기. 둘 다 안 되면 False(한 장씩)."""
     folder = os.path.join(HERE, "pics")
     os.makedirs(folder, exist_ok=True)
     for old in os.listdir(folder):
@@ -521,18 +524,47 @@ def send_bundle(room: int, pics: list[tuple[str, bytes]]) -> bool:
     e = chat_input(room)
     if _text_len(e):
         win32api.SendMessage(e, win32con.WM_SETTEXT, 0, "")
-    if _bundle_by_paste(room, paths, total):
+    if _bundle_by_dialog(room, folder, [n for n, _ in pics], total):   # 12/22 시험에서 된 길을 먼저(붙여넣기는 반응 없었어요)
         return True
-    if _bundle_by_dialog(room, folder, [n for n, _ in pics], total):
+    if _bundle_by_paste(room, paths, total):
         return True
     log("묶음이 안 돼서 한 장씩 보낼게요")
     return False
 
 
+TASK = "ValueChainBoard_KakaoSend"
+TIMES = ("10:02", "15:02")                                          # 사진은 10:00·15:00에 찍어 3~6분 뒤 올라와요 → 일찍 켜서 20초마다 봐요
+
+
+def install() -> int:
+    """윈도우 작업 스케줄러에 평일 10:02 · 15:02 두 번 등록(이미 있으면 바꿔요). PC가 늦게 켜지면 켜지는 대로 한 번."""
+    exe = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    if not os.path.exists(exe):
+        exe = sys.executable
+    me = os.path.abspath(__file__)
+    trig = ", ".join(f"(New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At {t})" for t in TIMES)
+    ps = (f"$a = New-ScheduledTaskAction -Execute '{exe}' -Argument '\"{me}\"' -WorkingDirectory '{HERE}'; "
+          f"$t = @({trig}); "
+          "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1) "
+          "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; "
+          f"Register-ScheduledTask -TaskName '{TASK}' -Action $a -Trigger $t -Settings $s -Force | Out-Null")
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                       capture_output=True, text=True)
+    if r.returncode:
+        log(f"자동 실행 등록 실패: {(r.stderr or r.stdout).strip()[-300:]}")
+        return 1
+    log(f"자동 실행 등록: 평일 {' · '.join(TIMES)} (작업 이름 {TASK})")
+    return 0
+
+
 def main() -> int:
     args = set(sys.argv[1:])
     log(f"시작 (판 {VERSION})")
-    day = dt.datetime.now(KST).strftime("%Y-%m-%d")
+    if "--install" in args:
+        return install()
+    now_ = dt.datetime.now(KST)
+    # 14:50 뒤에 돌면 3시 사진(날짜-1500 폴더), 그 전이면 10시 사진(PC가 늦게 켜져 10시 몫이 늦게 돌아도 10시 사진)
+    day = now_.strftime("%Y-%m-%d") + ("-1500" if (now_.hour, now_.minute) >= (14, 50) else "")
     for i, a in enumerate(sys.argv[1:], 1):              # --day 2026-12-22-test → 그 폴더 사진으로 시험
         if a == "--day" and i + 1 < len(sys.argv) and re.fullmatch(r"[0-9A-Za-z_-]+", sys.argv[i + 1]):
             day = sys.argv[i + 1]
