@@ -39,7 +39,7 @@ try:
 except Exception:  # noqa: BLE001
     pass
 
-VERSION = "2026-12-22h"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
+VERSION = "2026-12-22i"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
 ROOM = os.environ.get("KAKAO_ROOM", "시황 및 정보 전달 카톡방")      # 카톡방 이름(창 제목과 똑같이)
 BASE = "https://raw.githubusercontent.com/kimgun124-boop/very/snapshots"
 APP = "https://hyoseok.streamlit.app"
@@ -255,7 +255,7 @@ def _paste() -> None:
     win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
 
 
-def _clip_set(fmt: int, data: object) -> None:
+def _clip_set(fmt: int, data: object, extra: dict | None = None) -> None:
     for _ in range(5):
         try:
             win32clipboard.OpenClipboard()
@@ -265,6 +265,8 @@ def _clip_set(fmt: int, data: object) -> None:
     try:
         win32clipboard.EmptyClipboard()
         win32clipboard.SetClipboardData(fmt, data)
+        for f2, d2 in (extra or {}).items():
+            win32clipboard.SetClipboardData(f2, d2)
     finally:
         win32clipboard.CloseClipboard()
 
@@ -296,8 +298,15 @@ def send_text(room: int, text: str) -> None:
         fire()
         for _ in range(6):
             time.sleep(0.5)
-            if _text_len(e) == 0:
-                if trail:
+            left = _text_len(e)
+            if left == 0 or (before >= 20 and left <= before * 0.2):   # 거의 다 사라졌으면 보내진 것(남은 몇 글자는 지워요)
+                if left:
+                    _focus_input(room, e)
+                    _combo(win32con.VK_CONTROL, ord("A"))
+                    _key(win32con.VK_DELETE)
+                    time.sleep(0.5)
+                    log(f"제목: {label}(으)로 보내짐 — 입력칸에 남은 {left}자는 지웠어요")
+                elif trail:
                     log(f"제목: {label}(으)로 보내짐 (앞의 시도: {', '.join(trail)})")
                 time.sleep(1.0)
                 return
@@ -372,15 +381,129 @@ def send_image(room: int, png: bytes, name: str) -> bool:
 
 
 def _clip_files(paths: list[str]) -> None:
-    """탐색기에서 파일 여러 개를 '복사'한 것과 같은 상태(CF_HDROP)로 클립보드에 담아요."""
+    """탐색기에서 파일 여러 개를 '복사'한 것과 같은 상태(CF_HDROP + 복사 표시)로 클립보드에 담아요."""
     head = struct.pack("<IiiII", 20, 0, 0, 0, 1)        # DROPFILES: 이름 시작 위치 20, 좌표 0,0, 유니코드
     body = ("\0".join(paths) + "\0\0").encode("utf-16-le")
-    _clip_set(win32con.CF_HDROP, head + body)
+    effect = win32clipboard.RegisterClipboardFormat("Preferred DropEffect")
+    _clip_set(win32con.CF_HDROP, head + body, {effect: struct.pack("<I", 1)})   # 1 = 복사
+
+
+def _children(h: int) -> list[int]:
+    out: list[int] = []
+    try:
+        win32gui.EnumChildWindows(h, lambda c, _: out.append(c) or True, None)
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def _new_window(pid: int, before: set[int], timeout: float, cls: str | None = None) -> int | None:
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        for h in _kakao_windows(pid) - before:
+            if cls is None or win32gui.GetClassName(h) == cls:
+                return h
+        time.sleep(0.3)
+    return None
+
+
+def _confirm(pop: int, label: str, total: int) -> bool:
+    """카톡 확인 창에서 Enter → 닫히면 True."""
+    log(f"묶음({label}): 확인 창 {_wininfo(pop)}")
+    time.sleep(2.0)                                     # 미리보기가 다 그려질 때까지
+    if win32gui.GetForegroundWindow() != pop:
+        try:
+            _front(pop)
+        except RuntimeError:
+            pass
+    _key(win32con.VK_RETURN)
+    t0 = time.time()
+    while time.time() - t0 < 60 and win32gui.IsWindow(pop) and win32gui.IsWindowVisible(pop):
+        time.sleep(0.5)
+    if win32gui.IsWindow(pop) and win32gui.IsWindowVisible(pop):
+        log(f"묶음({label}): Enter를 눌러도 확인 창이 안 닫혀서 닫아요")
+        _key(win32con.VK_ESCAPE)
+        time.sleep(1.5)
+        return False
+    time.sleep(6.0 + total / 400_000)                   # 올라가는 시간
+    return True
+
+
+def _bundle_by_paste(room: int, paths: list[str], total: int) -> bool:
+    """① 파일 여러 개를 복사한 상태로 카톡방에 Ctrl+V."""
+    _clip_files(paths)
+    e = chat_input(room)
+    before = _kakao_windows(_pid(room))
+    _focus_input(room, e)
+    _paste()
+    pop = _wait_popup(room, before, 12)
+    if not pop:
+        log(f"묶음(붙여넣기): 반응 없음(맨 앞 창: {_wininfo(win32gui.GetForegroundWindow())}, 입력칸 {_text_len(e)}자)")
+        if _text_len(e):
+            win32api.SendMessage(e, win32con.WM_SETTEXT, 0, "")
+        return False
+    return _confirm(pop, "붙여넣기", total)
+
+
+def _bundle_by_dialog(room: int, folder: str, names: list[str], total: int) -> bool:
+    """② 카톡방에서 Ctrl+T(파일 보내기) → 열기 창에 폴더 → 파일 이름들("a.png" "b.png" …)을 넣고 열기."""
+    pid = _pid(room)
+    e = chat_input(room)
+    before = _kakao_windows(pid)
+    _focus_input(room, e)
+    _combo(win32con.VK_CONTROL, ord("T"))
+    dlg = _new_window(pid, before, 8, "#32770")
+    if not dlg:
+        other = [h for h in _kakao_windows(pid) - before]
+        log(f"묶음(파일 보내기): Ctrl+T 뒤 열기 창이 안 떴어요(새 창: {', '.join(_wininfo(h) for h in other) or '없음'})")
+        for _ in other:
+            _key(win32con.VK_ESCAPE)
+        return False
+    log(f"묶음(파일 보내기): 열기 창 {_wininfo(dlg)}")
+    time.sleep(1.0)
+    edit = None
+    for c in _children(dlg):                            # 파일 이름 칸 = ComboBoxEx32 > ComboBox > Edit
+        try:
+            if win32gui.GetClassName(c) == "Edit":
+                par = win32gui.GetParent(c)
+                if win32gui.GetClassName(par) == "ComboBox" and win32gui.GetClassName(win32gui.GetParent(par)) == "ComboBoxEx32":
+                    edit = c
+                    break
+        except Exception:  # noqa: BLE001
+            continue
+    ok_btn = win32gui.GetDlgItem(dlg, 1)                # '열기' 버튼(IDOK)
+    if not edit or not ok_btn:
+        log("묶음(파일 보내기): 열기 창에서 파일 이름 칸·열기 버튼을 못 찾아 닫아요")
+        win32api.PostMessage(dlg, win32con.WM_CLOSE, 0, 0)
+        return False
+    win32api.SendMessage(edit, win32con.WM_SETTEXT, 0, folder)          # 먼저 폴더로 이동
+    time.sleep(0.3)
+    win32api.PostMessage(ok_btn, win32con.BM_CLICK, 0, 0)
+    time.sleep(1.5)
+    if not win32gui.IsWindow(dlg):
+        log("묶음(파일 보내기): 폴더를 넣자 열기 창이 닫혔어요")
+        return False
+    win32api.SendMessage(edit, win32con.WM_SETTEXT, 0, " ".join(f'"{n}"' for n in names))
+    time.sleep(0.3)
+    before2 = _kakao_windows(pid)
+    win32api.PostMessage(ok_btn, win32con.BM_CLICK, 0, 0)
+    t0 = time.time()
+    while time.time() - t0 < 10 and win32gui.IsWindow(dlg) and win32gui.IsWindowVisible(dlg):
+        time.sleep(0.3)
+    if win32gui.IsWindow(dlg) and win32gui.IsWindowVisible(dlg):
+        log("묶음(파일 보내기): 열기를 눌러도 창이 안 닫혀서 닫아요")
+        win32api.PostMessage(dlg, win32con.WM_CLOSE, 0, 0)
+        return False
+    pop = _new_window(pid, before2 - {dlg}, 10)
+    if pop and pop != dlg:
+        return _confirm(pop, "파일 보내기", total)
+    log("묶음(파일 보내기): 확인 창 없이 바로 보낸 것 같아요")
+    time.sleep(6.0 + total / 400_000)
+    return True
 
 
 def send_bundle(room: int, pics: list[tuple[str, bytes]]) -> bool:
-    """사진을 파일로 저장 → 한꺼번에 복사 → 카톡방에 붙여넣기 → 확인 창에서 Enter = 카톡 '묶음 사진' 한 번.
-    확인 창이 안 뜨거나 안 닫히면 False(그러면 한 장씩 보내요)."""
+    """사진 전부를 카톡 '묶음 사진' 한 번으로. ① 파일 붙여넣기 → ② Ctrl+T 파일 보내기. 둘 다 안 되면 False(한 장씩)."""
     folder = os.path.join(HERE, "pics")
     os.makedirs(folder, exist_ok=True)
     for old in os.listdir(folder):
@@ -394,35 +517,16 @@ def send_bundle(room: int, pics: list[tuple[str, bytes]]) -> bool:
         with open(path, "wb") as f:
             f.write(b)
         paths.append(path)
-    _clip_files(paths)
+    total = sum(len(b) for _, b in pics)
     e = chat_input(room)
     if _text_len(e):
         win32api.SendMessage(e, win32con.WM_SETTEXT, 0, "")
-    before = _kakao_windows(_pid(room))
-    _focus_input(room, e)
-    _paste()
-    pop = _wait_popup(room, before, 20)
-    if not pop:
-        log(f"묶음: 붙여넣기 뒤 확인 창을 못 찾았어요(맨 앞 창: {_wininfo(win32gui.GetForegroundWindow())}) — 한 장씩 보낼게요")
-        return False
-    log(f"묶음: 확인 창 {_wininfo(pop)}")
-    time.sleep(2.0)                                     # 미리보기가 다 그려질 때까지
-    if win32gui.GetForegroundWindow() != pop:
-        try:
-            _front(pop)
-        except RuntimeError:
-            pass
-    _key(win32con.VK_RETURN)
-    t0 = time.time()
-    while time.time() - t0 < 60 and win32gui.IsWindow(pop) and win32gui.IsWindowVisible(pop):
-        time.sleep(0.5)
-    if win32gui.IsWindow(pop) and win32gui.IsWindowVisible(pop):
-        log("묶음: Enter를 눌러도 확인 창이 안 닫혀서 닫고 한 장씩 보낼게요")
-        _key(win32con.VK_ESCAPE)
-        time.sleep(1.5)
-        return False
-    time.sleep(6.0 + sum(len(b) for _, b in pics) / 400_000)   # 올라가는 시간
-    return True
+    if _bundle_by_paste(room, paths, total):
+        return True
+    if _bundle_by_dialog(room, folder, [n for n, _ in pics], total):
+        return True
+    log("묶음이 안 돼서 한 장씩 보낼게요")
+    return False
 
 
 def main() -> int:
