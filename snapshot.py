@@ -84,9 +84,9 @@ def set_scope(pg, label: str) -> None:
     btns = pg.locator(".st-key-sb_scope3 button")
     for i in range(btns.count()):
         b = btns.nth(i)
-        if b.inner_text().strip() != label:
+        if _norm(b.inner_text()) != _norm(label):
             continue
-        if "Active" in (b.get_attribute("data-testid") or ""):
+        if _on(b):
             return
         try:
             b.click(timeout=5_000)
@@ -99,14 +99,22 @@ def set_scope(pg, label: str) -> None:
     print(f"⚠ 종목 범위 '{label}' 버튼을 못 찾았어요(기본 범위로 찍어요)")
 
 
+def _norm(t: str) -> str:
+    return "".join((t or "").split())                     # 버튼 글자는 '🏭\n\n인더스트리 액션'처럼 줄바꿈이 섞여 있어서 빈칸을 다 빼고 비교
+
+
+def _on(b) -> bool:
+    return b.get_attribute("aria-checked") == "true" or "Active" in (b.get_attribute("data-testid") or "")
+
+
 def _click_exact(pg, scope_sel: str, text: str) -> bool:
     """scope_sel 안에서 글자가 정확히 text인 버튼을 눌러요(이미 눌려 있으면 그대로). 찾으면 True."""
     btns = pg.locator(f"{scope_sel} button")
     for i in range(btns.count()):
         b = btns.nth(i)
-        if b.inner_text().strip() != text:
+        if _norm(b.inner_text()) != _norm(text):
             continue
-        if "Active" not in (b.get_attribute("data-testid") or ""):
+        if not _on(b):
             try:
                 b.click(timeout=10_000)
             except Exception:  # noqa: BLE001
@@ -123,10 +131,10 @@ def goto_tab(pg, tab: str, sel: str) -> bool:
     if not pg.locator(nav).count():
         return False
     if not _click_exact(pg, nav, tab):
-        groups = pg.locator(f"{nav} .st-key-nav_group button")
+        groups = pg.locator(".st-key-nav_group button")
         names = [groups.nth(i).inner_text().strip() for i in range(groups.count())]
         for g in names:                                  # 다른 묶음에 있으면 묶음을 차례로 눌러 찾기
-            _click_exact(pg, f"{nav} .st-key-nav_group", g)
+            _click_exact(pg, ".st-key-nav_group", g)
             if _click_exact(pg, nav, tab):
                 break
         else:
