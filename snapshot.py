@@ -27,10 +27,11 @@ APP = os.environ.get("APP_URL", "https://hyoseok.streamlit.app").rstrip("/")
 APP_PATH = os.environ.get("APP_PATH", "/~/+/")   # Streamlit Cloud: 바깥 틀 없이 앱만
 # (파일 이름, 주소 뒤 ?…, 찍을 칸, 최대 높이 px) — 순서 = 보내는 순서
 SHOTS = [
-    ("0_투자명언", "hp=market,flow3", ".gq-card", 900),
-    ("1_테마쏠림", "hp=market,flow3", ".st-key-snap_flow3", 4000),
-    ("2_지수", "hp=market,flow3", ".st-key-snap_market", 2000),
-    ("3_인더스트리액션", "hp=none&t=🏭 인더스트리 액션", ".st-key-main_body", 2600),
+    # ⚡ 첫 네 장은 한 화면(첫 화면 칸 + 인더스트리 액션 탭)에서, 나머지는 같은 화면에서 탭 버튼만 눌러 찍어요
+    ("0_투자명언", "hp=market,flow3&t=🏭 인더스트리 액션", ".gq-card", 900),
+    ("1_테마쏠림", "hp=market,flow3&t=🏭 인더스트리 액션", ".st-key-snap_flow3", 4000),
+    ("2_지수", "hp=market,flow3&t=🏭 인더스트리 액션", ".st-key-snap_market", 2000),
+    ("3_인더스트리액션", "hp=market,flow3&t=🏭 인더스트리 액션", ".st-key-main_body", 2600),
     ("4_52주최대거래량", "hp=none&t=🔊 52주 최대 거래량", ".st-key-main_body", 2000),
     ("5_신고가후보", "hp=none&t=🏁 신고가 후보", ".st-key-main_body", 1500),
     ("6_거래량폭발", "hp=none&t=💥 거래량 폭발", ".st-key-main_body", 1300),
@@ -146,7 +147,7 @@ def goto_tab(pg, tab: str, sel: str) -> bool:
 
 def visit(pg, query: str, sel: str, last_q: str | None) -> None:
     """탭끼리는 버튼으로 옮기고, 아니면 새로 열어요."""
-    if last_q and last_q.startswith("hp=none&t=") and query.startswith("hp=none&t="):
+    if last_q and "t=" in last_q and "t=" in query:
         if goto_tab(pg, query.split("t=", 1)[1], sel):
             return
         print("탭 버튼으로 못 옮겨서 새로 열어요")

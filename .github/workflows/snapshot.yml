@@ -73,10 +73,7 @@ jobs:
           sudo apt-get install -y -q fonts-noto-cjk fonts-noto-color-emoji >/dev/null
       - name: 앱 직접 띄우기(전 종목)
         if: env.SKIP != '1' && inputs.local != 'no'
-        env:
-          MEM_SOFT_MB: "7000"
-          MEM_HARD_MB: "11000"
-        run: |
+        run: |   # 메모리 한도는 앱이 이 컴퓨터(16GB)에서 스스로 읽어요. 기본 범위는 가벼운 '내 보드' → 바로 '전체'를 눌러요
           nohup python -m streamlit run app.py --server.headless true --server.port 8501 \
             --browser.gatherUsageStats false > /tmp/app.log 2>&1 &
           for i in $(seq 1 90); do
