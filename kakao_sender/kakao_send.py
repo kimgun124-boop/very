@@ -29,6 +29,7 @@ import win32gui
 import win32process
 from PIL import Image
 
+VERSION = "2026-12-22c"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
 ROOM = os.environ.get("KAKAO_ROOM", "시황 및 정보 전달 카톡방")      # 카톡방 이름(창 제목과 똑같이)
 BASE = "https://raw.githubusercontent.com/kimgun124-boop/very/snapshots"
 APP = "https://hyoseok.streamlit.app"
@@ -77,14 +78,42 @@ def fetch_today(day: str) -> tuple[str, list[tuple[str, bytes]]]:
 
 # ───────────── 카카오톡 창 다루기 ─────────────
 def _front(hwnd: int) -> None:
+    """카톡방 창을 맨 앞으로. 윈도우가 거절하면(오류 183 등) 다른 방법으로 다시, 실제로 앞에 왔는지 확인해요."""
     if win32gui.IsIconic(hwnd):
         win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-    try:
-        win32api.keybd_event(win32con.VK_MENU, 0, 0, 0)            # Alt를 살짝 눌러야 앞으로 가져오기가 허용돼요
-        win32gui.SetForegroundWindow(hwnd)
-    finally:
-        win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
-    time.sleep(0.6)
+    for _ in range(3):
+        try:
+            win32api.keybd_event(win32con.VK_MENU, 0, 0, 0)        # Alt를 살짝 눌러야 앞으로 가져오기가 허용돼요
+            win32gui.SetForegroundWindow(hwnd)
+        except Exception:  # noqa: BLE001 — 거절돼도 아래 방법으로 한 번 더
+            pass
+        finally:
+            win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
+        time.sleep(0.5)
+        if win32gui.GetForegroundWindow() == hwnd:
+            time.sleep(0.3)
+            return
+        fg = win32gui.GetForegroundWindow()                 # 지금 맨 앞 창의 입력에 잠깐 붙어서 넘겨받기
+        me = win32api.GetCurrentThreadId()
+        other = win32process.GetWindowThreadProcessId(fg)[0] if fg else 0
+        attached = False
+        try:
+            if other and other != me:
+                win32process.AttachThreadInput(me, other, True)
+                attached = True
+            win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
+            win32gui.BringWindowToTop(hwnd)
+            win32gui.SetForegroundWindow(hwnd)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            if attached:
+                win32process.AttachThreadInput(me, other, False)
+        time.sleep(0.5)
+        if win32gui.GetForegroundWindow() == hwnd:
+            time.sleep(0.3)
+            return
+    raise RuntimeError("카톡방 창을 맨 앞으로 못 가져왔어요 — 보내는 동안 마우스·키보드를 건드리지 말아 주세요")
 
 
 def _enter(hwnd: int) -> None:
@@ -233,6 +262,7 @@ def send_image(room: int, png: bytes, name: str) -> None:
 
 def main() -> int:
     args = set(sys.argv[1:])
+    log(f"시작 (판 {VERSION})")
     day = dt.datetime.now(KST).strftime("%Y-%m-%d")
     mark = os.path.join(HERE, f"sent_{day}.txt")
     try:
