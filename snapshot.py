@@ -38,7 +38,7 @@ SHOTS = [
 ]
 SCOPE = os.environ.get("SNAP_SCOPE", "").strip()
 KST = dt.timezone(dt.timedelta(hours=9))
-LOADING = ("받는 중", "불러오는 중", "못 받았어요",
+LOADING = ("받는 중이에요", "일봉 받는 중", "불러오는 중", "못 받았어요",   # '개인이 받는 중'(수급 설명)은 빼려고 '받는 중'만으론 안 봐요
            "조건에 맞는 종목이 없어요", "아직 없어요")   # 뒤에서 일봉을 다 받기 전엔 '없어요'로 나올 때가 많아서 몇 번 더 기다려 봐요
 
 
@@ -97,6 +97,52 @@ def set_scope(pg, label: str) -> None:
         print(f"종목 범위 → {label}")
         return
     print(f"⚠ 종목 범위 '{label}' 버튼을 못 찾았어요(기본 범위로 찍어요)")
+
+
+def _click_exact(pg, scope_sel: str, text: str) -> bool:
+    """scope_sel 안에서 글자가 정확히 text인 버튼을 눌러요(이미 눌려 있으면 그대로). 찾으면 True."""
+    btns = pg.locator(f"{scope_sel} button")
+    for i in range(btns.count()):
+        b = btns.nth(i)
+        if b.inner_text().strip() != text:
+            continue
+        if "Active" not in (b.get_attribute("data-testid") or ""):
+            try:
+                b.click(timeout=10_000)
+            except Exception:  # noqa: BLE001
+                b.dispatch_event("click")
+            time.sleep(1)
+            wait_idle(pg, limit=600)
+        return True
+    return False
+
+
+def goto_tab(pg, tab: str, sel: str) -> bool:
+    """⚡ 새로 열지 않고 같은 화면에서 탭 버튼만 눌러 옮겨요(새로 열면 범위가 기본으로 돌아가 '전체'를 다시 계산해서 느려요)."""
+    nav = ".st-key-main_nav"
+    if not pg.locator(nav).count():
+        return False
+    if not _click_exact(pg, nav, tab):
+        groups = pg.locator(f"{nav} .st-key-nav_group button")
+        names = [groups.nth(i).inner_text().strip() for i in range(groups.count())]
+        for g in names:                                  # 다른 묶음에 있으면 묶음을 차례로 눌러 찾기
+            _click_exact(pg, f"{nav} .st-key-nav_group", g)
+            if _click_exact(pg, nav, tab):
+                break
+        else:
+            return False
+    pg.wait_for_selector(sel, timeout=600_000)
+    wait_idle(pg)
+    return True
+
+
+def visit(pg, query: str, sel: str, last_q: str | None) -> None:
+    """탭끼리는 버튼으로 옮기고, 아니면 새로 열어요."""
+    if last_q and last_q.startswith("hp=none&t=") and query.startswith("hp=none&t="):
+        if goto_tab(pg, query.split("t=", 1)[1], sel):
+            return
+        print("탭 버튼으로 못 옮겨서 새로 열어요")
+    open_page(pg, query, sel)
 
 
 def open_page(pg, query: str, sel: str) -> None:
@@ -178,16 +224,18 @@ def main(out: str) -> int:
             target = now().replace(hour=hh, minute=mm, second=0, microsecond=0)
             wait = (target - now()).total_seconds()
             if wait > 0:                                 # 기다리는 동안 탭을 한 바퀴 돌며 서버가 전 종목 자료를 미리 받아 두게 해요
-                seen = {SHOTS[0][1]}
+                last = SHOTS[0][1]
                 for lab, query, sel, _ in SHOTS:
-                    if query in seen or (target - now()).total_seconds() < 150:
+                    if query == last or (target - now()).total_seconds() < 90:
                         continue
-                    seen.add(query)
                     try:
-                        open_page(pg, query, sel)
-                        print(f"미리 열어 둠: {lab}")
+                        t1 = time.time()
+                        visit(pg, query, sel, last)
+                        last = query
+                        print(f"미리 열어 둠: {lab} ({time.time() - t1:.0f}초)")
                     except Exception as e:  # noqa: BLE001
                         print(f"미리 열기 실패: {lab}: {e}")
+                        last = None
                 open_page(pg, SHOTS[0][1], SHOTS[0][2])
                 wait = (target - now()).total_seconds()
                 if wait > 0:
@@ -197,9 +245,11 @@ def main(out: str) -> int:
         shot, last_q = 0, None
         for lab, query, sel, max_h in SHOTS:
             try:
-                if query != last_q:                     # 같은 주소면 다시 안 불러요(첫 화면 두 칸)
-                    open_page(pg, query, sel)
+                if query != last_q:                     # 같은 주소면 다시 안 불러요(첫 화면 세 칸)
+                    t1 = time.time()
+                    visit(pg, query, sel, last_q)
                     last_q = query
+                    print(f"열기 {time.time() - t1:.0f}초: {lab}")
                 settle(pg, sel, lab)
                 if shoot(pg, sel, os.path.join(out, f"{lab}.png"), max_h):
                     shot += 1
