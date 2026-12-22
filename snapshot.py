@@ -66,7 +66,9 @@ def wait_idle(pg, quiet: float = 4, limit: float = 420) -> bool:
     """스크립트가 다 돌고(오른쪽 위 '실행 중' 표시가 사라지고) quiet초 조용하면 True."""
     t0, calm = time.time(), None
     while time.time() - t0 < limit:
-        running = pg.locator('[data-testid="stStatusWidget"]').count() > 0
+        running = (pg.locator('[data-testid="stStatusWidget"]').count() > 0          # 오른쪽 위 '실행 중'
+                   or pg.locator('[data-test-script-state="running"]').count() > 0  # 앱이 아직 계산 중
+                   or pg.locator('[data-stale="true"]').count() > 0)                # 흐리게 남은 예전 화면
         if running:
             calm = None
         elif calm is None:
@@ -112,9 +114,11 @@ def settle(pg, sel: str, lab: str) -> None:
     for _ in range(6):
         el = pg.locator(sel)
         txt = el.first.inner_text() if el.count() else ""
-        if el.count() and not any(w in txt for w in LOADING):
+        hit = next((w for w in LOADING if w in txt), None)
+        if el.count() and not hit:
             return
-        print(f"아직 받는 중: {lab}")
+        line = next((ln for ln in txt.splitlines() if hit and hit in ln), "")[:80]
+        print(f"아직 받는 중: {lab} — {line}")
         time.sleep(15)
         pg.keyboard.press("r")           # Streamlit 다시 실행
         time.sleep(3)
@@ -173,9 +177,22 @@ def main(out: str) -> int:
             hh, mm = (int(x) for x in at.split(":"))
             target = now().replace(hour=hh, minute=mm, second=0, microsecond=0)
             wait = (target - now()).total_seconds()
-            if wait > 0:
-                print(f"{at}까지 {wait / 60:.1f}분 기다려요")
-                time.sleep(wait)
+            if wait > 0:                                 # 기다리는 동안 탭을 한 바퀴 돌며 서버가 전 종목 자료를 미리 받아 두게 해요
+                seen = {SHOTS[0][1]}
+                for lab, query, sel, _ in SHOTS:
+                    if query in seen or (target - now()).total_seconds() < 150:
+                        continue
+                    seen.add(query)
+                    try:
+                        open_page(pg, query, sel)
+                        print(f"미리 열어 둠: {lab}")
+                    except Exception as e:  # noqa: BLE001
+                        print(f"미리 열기 실패: {lab}: {e}")
+                open_page(pg, SHOTS[0][1], SHOTS[0][2])
+                wait = (target - now()).total_seconds()
+                if wait > 0:
+                    print(f"{at}까지 {wait / 60:.1f}분 기다려요")
+                    time.sleep(wait)
         stamp = now().strftime("%Y-%m-%d %H:%M")
         shot, last_q = 0, None
         for lab, query, sel, max_h in SHOTS:
