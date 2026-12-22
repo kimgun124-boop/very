@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import ctypes
 import datetime as dt
 import io
 import os
@@ -29,7 +30,12 @@ import win32gui
 import win32process
 from PIL import Image
 
-VERSION = "2026-12-22c"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
+try:
+    ctypes.windll.user32.SetProcessDPIAware()                       # 화면 배율(125%·150%)이어도 클릭 좌표가 맞게
+except Exception:  # noqa: BLE001
+    pass
+
+VERSION = "2026-12-22d"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
 ROOM = os.environ.get("KAKAO_ROOM", "시황 및 정보 전달 카톡방")      # 카톡방 이름(창 제목과 똑같이)
 BASE = "https://raw.githubusercontent.com/kimgun124-boop/very/snapshots"
 APP = "https://hyoseok.streamlit.app"
@@ -82,13 +88,11 @@ def _front(hwnd: int) -> None:
     if win32gui.IsIconic(hwnd):
         win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
     for _ in range(3):
+        _key(win32con.VK_SHIFT)                             # 키를 하나 눌러 둬야 앞으로 가져오기가 허용돼요(Alt는 메뉴 모드가 돼서 X)
         try:
-            win32api.keybd_event(win32con.VK_MENU, 0, 0, 0)        # Alt를 살짝 눌러야 앞으로 가져오기가 허용돼요
             win32gui.SetForegroundWindow(hwnd)
         except Exception:  # noqa: BLE001 — 거절돼도 아래 방법으로 한 번 더
             pass
-        finally:
-            win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
         time.sleep(0.5)
         if win32gui.GetForegroundWindow() == hwnd:
             time.sleep(0.3)
@@ -117,9 +121,9 @@ def _front(hwnd: int) -> None:
 
 
 def _enter(hwnd: int) -> None:
-    win32api.PostMessage(hwnd, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0)
+    win32api.PostMessage(hwnd, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0x001C0001)   # 0x1C = Enter 키 스캔 코드
     time.sleep(0.05)
-    win32api.PostMessage(hwnd, win32con.WM_KEYUP, win32con.VK_RETURN, 0)
+    win32api.PostMessage(hwnd, win32con.WM_KEYUP, win32con.VK_RETURN, 0xC01C0001)
 
 
 def kakao_main() -> int:
@@ -188,19 +192,61 @@ def _pid(h: int) -> int:
     return win32process.GetWindowThreadProcessId(h)[1]
 
 
+def _wininfo(h: int) -> str:
+    if not h:
+        return "없음"
+    try:
+        return f"{win32gui.GetClassName(h)} '{win32gui.GetWindowText(h)[:30]}'"
+    except Exception:  # noqa: BLE001
+        return str(h)
+
+
+def _focus_input(room: int, e: int) -> None:
+    """카톡방을 맨 앞으로 + 입력칸을 직접 클릭해서 키보드가 입력칸에 가게 해요."""
+    _front(room)
+    l, t, r, b = win32gui.GetWindowRect(e)
+    x, y = (l + r) // 2, (t + b) // 2
+    hit = win32gui.WindowFromPoint((x, y))
+    if hit == e or hit == room or win32gui.IsChild(room, hit):
+        old = win32api.GetCursorPos()
+        win32api.SetCursorPos((x, y))
+        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+        time.sleep(0.3)
+        win32api.SetCursorPos(old)
+    else:                                               # 입력칸이 다른 창에 가려져 있으면 클릭 대신 포커스만
+        log(f"입력칸 위에 다른 창이 있어요({_wininfo(hit)}) — 클릭 대신 포커스로")
+        me = win32api.GetCurrentThreadId()
+        other = win32process.GetWindowThreadProcessId(room)[0]
+        try:
+            win32process.AttachThreadInput(me, other, True)
+            win32gui.SetFocus(e)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            try:
+                win32process.AttachThreadInput(me, other, False)
+            except Exception:  # noqa: BLE001
+                pass
+    time.sleep(0.3)
+
+
 def send_text(room: int, text: str) -> None:
-    """입력칸에 글을 넣고 '진짜' Enter 키로 보내요(창에 Enter 신호만 던지면 새 카톡은 무시해요)."""
+    """입력칸에 글을 넣고, 입력칸을 클릭한 뒤 진짜 Enter 키로 보내요."""
     e = chat_input(room)
     win32api.SendMessage(e, win32con.WM_SETTEXT, 0, text)
     time.sleep(1.5)                                     # 링크 미리보기가 붙을 시간
-    _front(room)
+    _focus_input(room, e)
+    win32api.keybd_event(win32con.VK_END, 0, 0, 0)      # 글 끝으로(클릭 위치가 글 중간이어도 상관없게)
+    win32api.keybd_event(win32con.VK_END, 0, win32con.KEYEVENTF_KEYUP, 0)
     _key(win32con.VK_RETURN)
-    for _ in range(10):
+    for _ in range(8):
         time.sleep(0.5)
         if _text_len(e) == 0:
             time.sleep(1.0)
             return
-    _enter(e)                                           # 예전 방식으로 한 번 더
+    log(f"Enter 뒤에도 글이 남아 있어요(맨 앞 창: {_wininfo(win32gui.GetForegroundWindow())}) — 다른 방식으로 한 번 더")
+    _enter(e)
     time.sleep(1.5)
     if _text_len(e):
         win32api.SendMessage(e, win32con.WM_SETTEXT, 0, "")
@@ -225,39 +271,65 @@ def _clip_image(png: bytes) -> None:
         win32clipboard.CloseClipboard()
 
 
-def _wait_popup(room: int, timeout: float) -> int | None:
-    """붙여넣기 뒤 뜨는 카톡 '사진 보내기' 확인 창(카톡 프로그램의 다른 앞쪽 창)을 기다려요."""
+def _kakao_windows(pid: int) -> set[int]:
+    found: set[int] = set()
+
+    def cb(h: int, _: object) -> bool:
+        if win32gui.IsWindowVisible(h) and _pid(h) == pid:
+            found.add(h)
+        return True
+
+    win32gui.EnumWindows(cb, None)
+    return found
+
+
+def _wait_popup(room: int, before: set[int], timeout: float) -> int | None:
+    """붙여넣기 뒤 새로 뜬 카톡 창(사진 보내기 확인 창)을 기다려요. 맨 앞이 아니어도 찾아요."""
     pid, t0 = _pid(room), time.time()
     while time.time() - t0 < timeout:
         fg = win32gui.GetForegroundWindow()
-        if fg and fg != room and win32gui.IsWindowVisible(fg) and _pid(fg) == pid:
+        if fg and fg != room and fg not in before and win32gui.IsWindowVisible(fg) and _pid(fg) == pid:
             return fg
+        new = [h for h in _kakao_windows(pid) - before if h != room]
+        if new:
+            return new[0]
         time.sleep(0.3)
     return None
 
 
-def send_image(room: int, png: bytes, name: str) -> None:
-    """사진 한 장: 확인 창이 실제로 뜬 걸 보고 Enter, 창이 닫히고 올라갈 때까지 기다린 뒤 다음 장으로."""
+def send_image(room: int, png: bytes, name: str) -> bool:
+    """사진 한 장. 확인 창을 찾으면 거기서 Enter, 못 찾으면 입력칸에서 Enter. 확인 창을 봤으면 True."""
     _clip_image(png)
     e = chat_input(room)
     if _text_len(e):
         win32api.SendMessage(e, win32con.WM_SETTEXT, 0, "")     # 입력칸에 남은 글이 섞이지 않게
-    _front(room)
+    before = _kakao_windows(_pid(room))
+    _focus_input(room, e)
     win32api.keybd_event(win32con.VK_CONTROL, 0, 0, 0)            # Ctrl+V
     win32api.keybd_event(ord("V"), 0, 0, 0)
     win32api.keybd_event(ord("V"), 0, win32con.KEYEVENTF_KEYUP, 0)
     win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
-    pop = _wait_popup(room, 20)                         # 큰 사진은 확인 창이 늦게 떠요
-    if not pop:
-        raise RuntimeError(f"{name}: 붙여넣기 뒤 확인 창이 20초 안에 안 떴어요")
-    time.sleep(0.8)
-    _key(win32con.VK_RETURN)                            # 확인 창에서 Enter = 전송
-    t0 = time.time()
-    while time.time() - t0 < 30 and win32gui.IsWindow(pop) and win32gui.IsWindowVisible(pop):
-        time.sleep(0.3)
-    if win32gui.IsWindow(pop) and win32gui.IsWindowVisible(pop):
-        raise RuntimeError(f"{name}: Enter를 눌러도 확인 창이 안 닫혔어요")
+    pop = _wait_popup(room, before, 15)                 # 큰 사진은 확인 창이 늦게 떠요
+    if pop:
+        log(f"{name}: 확인 창 {_wininfo(pop)}")
+        time.sleep(0.8)
+        if win32gui.GetForegroundWindow() != pop:
+            try:
+                _front(pop)
+            except RuntimeError:
+                pass
+        _key(win32con.VK_RETURN)                        # 확인 창에서 Enter = 전송
+        t0 = time.time()
+        while time.time() - t0 < 30 and win32gui.IsWindow(pop) and win32gui.IsWindowVisible(pop):
+            time.sleep(0.3)
+        if win32gui.IsWindow(pop) and win32gui.IsWindowVisible(pop):
+            log(f"{name}: Enter를 눌러도 확인 창이 안 닫혔어요")
+    else:                                               # 확인 창 없이 입력칸에 붙는 판일 수도 있어요
+        log(f"{name}: 확인 창을 못 찾음(맨 앞 창: {_wininfo(win32gui.GetForegroundWindow())}, 입력칸 글자 {_text_len(e)}) — 입력칸에서 Enter")
+        _focus_input(room, e)
+        _key(win32con.VK_RETURN)
     time.sleep(4.0 + len(png) / 400_000)                # 올라가는 시간(큰 사진일수록 길게)
+    return bool(pop)
 
 
 def main() -> int:
@@ -286,9 +358,11 @@ def main() -> int:
             log("제목 보냄")
         except RuntimeError as e:                       # 제목이 안 가도 사진은 보내요
             log(f"제목 실패(사진은 계속): {e}")
+        unsure = 0
         for n, b in pics:
-            send_image(room, b, n)
-            log(f"보냄: {n}")
+            ok = send_image(room, b, n)
+            unsure += not ok
+            log(f"보냄: {n}" + ("" if ok else " (확인 창은 못 봄 — 방에 올라갔는지 봐 주세요)"))
         with open(mark, "w", encoding="utf-8") as f:
             f.write(stamp)
         for old in os.listdir(HERE):                    # 오래된 표시 파일 정리
@@ -297,7 +371,7 @@ def main() -> int:
                     os.remove(os.path.join(HERE, old))
                 except OSError:
                     pass
-        log(f"완료 {len(pics)}장")
+        log(f"완료 {len(pics)}장" + (f" (그중 {unsure}장은 확인 창을 못 봤어요)" if unsure else ""))
         return 0
     except Exception as e:  # noqa: BLE001
         log(f"실패: {type(e).__name__}: {e}")
