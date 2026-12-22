@@ -26,6 +26,7 @@ import win32api
 import win32clipboard
 import win32con
 import win32gui
+import win32process
 from PIL import Image
 
 ROOM = os.environ.get("KAKAO_ROOM", "시황 및 정보 전달 카톡방")      # 카톡방 이름(창 제목과 똑같이)
@@ -144,12 +145,37 @@ def chat_input(room: int) -> int:
     return e
 
 
+def _key(vk: int) -> None:
+    win32api.keybd_event(vk, 0, 0, 0)
+    time.sleep(0.05)
+    win32api.keybd_event(vk, 0, win32con.KEYEVENTF_KEYUP, 0)
+
+
+def _text_len(e: int) -> int:
+    return win32api.SendMessage(e, win32con.WM_GETTEXTLENGTH, 0, 0)
+
+
+def _pid(h: int) -> int:
+    return win32process.GetWindowThreadProcessId(h)[1]
+
+
 def send_text(room: int, text: str) -> None:
+    """입력칸에 글을 넣고 '진짜' Enter 키로 보내요(창에 Enter 신호만 던지면 새 카톡은 무시해요)."""
     e = chat_input(room)
     win32api.SendMessage(e, win32con.WM_SETTEXT, 0, text)
-    time.sleep(0.4)
-    _enter(e)
-    time.sleep(1.2)
+    time.sleep(1.5)                                     # 링크 미리보기가 붙을 시간
+    _front(room)
+    _key(win32con.VK_RETURN)
+    for _ in range(10):
+        time.sleep(0.5)
+        if _text_len(e) == 0:
+            time.sleep(1.0)
+            return
+    _enter(e)                                           # 예전 방식으로 한 번 더
+    time.sleep(1.5)
+    if _text_len(e):
+        win32api.SendMessage(e, win32con.WM_SETTEXT, 0, "")
+        raise RuntimeError("글이 입력칸에 남고 안 보내졌어요")
 
 
 def _clip_image(png: bytes) -> None:
@@ -170,18 +196,39 @@ def _clip_image(png: bytes) -> None:
         win32clipboard.CloseClipboard()
 
 
-def send_image(room: int, png: bytes) -> None:
+def _wait_popup(room: int, timeout: float) -> int | None:
+    """붙여넣기 뒤 뜨는 카톡 '사진 보내기' 확인 창(카톡 프로그램의 다른 앞쪽 창)을 기다려요."""
+    pid, t0 = _pid(room), time.time()
+    while time.time() - t0 < timeout:
+        fg = win32gui.GetForegroundWindow()
+        if fg and fg != room and win32gui.IsWindowVisible(fg) and _pid(fg) == pid:
+            return fg
+        time.sleep(0.3)
+    return None
+
+
+def send_image(room: int, png: bytes, name: str) -> None:
+    """사진 한 장: 확인 창이 실제로 뜬 걸 보고 Enter, 창이 닫히고 올라갈 때까지 기다린 뒤 다음 장으로."""
     _clip_image(png)
     e = chat_input(room)
+    if _text_len(e):
+        win32api.SendMessage(e, win32con.WM_SETTEXT, 0, "")     # 입력칸에 남은 글이 섞이지 않게
     _front(room)
     win32api.keybd_event(win32con.VK_CONTROL, 0, 0, 0)            # Ctrl+V
     win32api.keybd_event(ord("V"), 0, 0, 0)
     win32api.keybd_event(ord("V"), 0, win32con.KEYEVENTF_KEYUP, 0)
     win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
-    time.sleep(2.0)                                     # '사진 보내기' 확인 창이 뜰 때까지
-    win32api.keybd_event(win32con.VK_RETURN, 0, 0, 0)  # 확인 창에서 Enter = 전송
-    win32api.keybd_event(win32con.VK_RETURN, 0, win32con.KEYEVENTF_KEYUP, 0)
-    time.sleep(3.0)                                     # 올라가는 시간
+    pop = _wait_popup(room, 20)                         # 큰 사진은 확인 창이 늦게 떠요
+    if not pop:
+        raise RuntimeError(f"{name}: 붙여넣기 뒤 확인 창이 20초 안에 안 떴어요")
+    time.sleep(0.8)
+    _key(win32con.VK_RETURN)                            # 확인 창에서 Enter = 전송
+    t0 = time.time()
+    while time.time() - t0 < 30 and win32gui.IsWindow(pop) and win32gui.IsWindowVisible(pop):
+        time.sleep(0.3)
+    if win32gui.IsWindow(pop) and win32gui.IsWindowVisible(pop):
+        raise RuntimeError(f"{name}: Enter를 눌러도 확인 창이 안 닫혔어요")
+    time.sleep(4.0 + len(png) / 400_000)                # 올라가는 시간(큰 사진일수록 길게)
 
 
 def main() -> int:
@@ -204,9 +251,13 @@ def main() -> int:
         if not pics:
             raise RuntimeError("사진 목록은 있는데 받은 사진이 0장이에요")
         room = open_room(ROOM)
-        send_text(room, f"📸 {stamp} 신고가 보드 {len(pics)}장 — 테마 쏠림 · 지수 · 인더스트리 액션 · 52주 최대 거래량 · {APP}")
+        try:
+            send_text(room, f"📸 {stamp} 신고가 보드 {len(pics)}장 — 테마 쏠림 · 지수 · 인더스트리 액션 · 52주 최대 거래량 · {APP}")
+            log("제목 보냄")
+        except RuntimeError as e:                       # 제목이 안 가도 사진은 보내요
+            log(f"제목 실패(사진은 계속): {e}")
         for n, b in pics:
-            send_image(room, b)
+            send_image(room, b, n)
             log(f"보냄: {n}")
         with open(mark, "w", encoding="utf-8") as f:
             f.write(stamp)
