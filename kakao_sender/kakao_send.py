@@ -3,19 +3,21 @@
 카카오톡은 단톡방에 글·사진을 올리는 공식 API가 없어서, 이 PC의 카카오톡 앱을 직접 조작해요:
   1. GitHub snapshots 브랜치에서 오늘 날짜 폴더(files.txt 순서)의 사진을 받아요(아직 없으면 1분마다, 최대 40분 기다림).
   2. 카톡방 창을 찾거나(없으면 카카오톡 채팅 목록에서 방 이름으로 검색해 열고)
-  3. 제목 한 줄 → 사진을 한 장씩 붙여넣기(Ctrl+V) → Enter 로 보내요.
+  3. 제목 한 줄 → 사진 전부를 파일로 한꺼번에 붙여넣어 카톡 '묶음 사진' 한 번으로 보내요(안 되면 한 장씩 Ctrl+V → Enter).
 같은 날 두 번 보내지 않게 sent_YYYY-MM-DD.txt를 남겨요. 기록은 kakao_send.log.
 
 조건: 이 PC가 켜져 있고, 윈도우에 로그인돼 있고(화면 잠금 X), 카카오톡 PC가 로그인돼 있어야 해요.
 쓰는 법: python kakao_send.py            → 오늘 사진 보내기(이미 보냈으면 건너뜀)
          python kakao_send.py --test     → 사진 없이 '연결 시험' 글 한 줄만
          python kakao_send.py --force    → 오늘 이미 보냈어도 다시
+         python kakao_send.py --each     → 묶지 않고 한 장씩
 """
 from __future__ import annotations
 
 import ctypes
 import datetime as dt
 import io
+import struct
 import os
 import subprocess
 import sys
@@ -35,10 +37,11 @@ try:
 except Exception:  # noqa: BLE001
     pass
 
-VERSION = "2026-12-22f"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
+VERSION = "2026-12-22g"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
 ROOM = os.environ.get("KAKAO_ROOM", "시황 및 정보 전달 카톡방")      # 카톡방 이름(창 제목과 똑같이)
 BASE = "https://raw.githubusercontent.com/kimgun124-boop/very/snapshots"
 APP = "https://hyoseok.streamlit.app"
+BUNDLE = os.environ.get("KAKAO_BUNDLE", "1") != "0"                # 1 = 사진을 한 번에 묶어 보내기(안 되면 한 장씩)
 WAIT_MIN = 40                                                       # 사진이 올라올 때까지 최대 몇 분 기다릴지
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG = os.path.join(HERE, "kakao_send.log")
@@ -366,6 +369,60 @@ def send_image(room: int, png: bytes, name: str) -> bool:
     return bool(pop)
 
 
+def _clip_files(paths: list[str]) -> None:
+    """탐색기에서 파일 여러 개를 '복사'한 것과 같은 상태(CF_HDROP)로 클립보드에 담아요."""
+    head = struct.pack("<IiiII", 20, 0, 0, 0, 1)        # DROPFILES: 이름 시작 위치 20, 좌표 0,0, 유니코드
+    body = ("\0".join(paths) + "\0\0").encode("utf-16-le")
+    _clip_set(win32con.CF_HDROP, head + body)
+
+
+def send_bundle(room: int, pics: list[tuple[str, bytes]]) -> bool:
+    """사진을 파일로 저장 → 한꺼번에 복사 → 카톡방에 붙여넣기 → 확인 창에서 Enter = 카톡 '묶음 사진' 한 번.
+    확인 창이 안 뜨거나 안 닫히면 False(그러면 한 장씩 보내요)."""
+    folder = os.path.join(HERE, "pics")
+    os.makedirs(folder, exist_ok=True)
+    for old in os.listdir(folder):
+        try:
+            os.remove(os.path.join(folder, old))
+        except OSError:
+            pass
+    paths = []
+    for n, b in pics:
+        path = os.path.join(folder, n)
+        with open(path, "wb") as f:
+            f.write(b)
+        paths.append(path)
+    _clip_files(paths)
+    e = chat_input(room)
+    if _text_len(e):
+        win32api.SendMessage(e, win32con.WM_SETTEXT, 0, "")
+    before = _kakao_windows(_pid(room))
+    _focus_input(room, e)
+    _paste()
+    pop = _wait_popup(room, before, 20)
+    if not pop:
+        log(f"묶음: 붙여넣기 뒤 확인 창을 못 찾았어요(맨 앞 창: {_wininfo(win32gui.GetForegroundWindow())}) — 한 장씩 보낼게요")
+        return False
+    log(f"묶음: 확인 창 {_wininfo(pop)}")
+    time.sleep(2.0)                                     # 미리보기가 다 그려질 때까지
+    if win32gui.GetForegroundWindow() != pop:
+        try:
+            _front(pop)
+        except RuntimeError:
+            pass
+    _key(win32con.VK_RETURN)
+    t0 = time.time()
+    while time.time() - t0 < 60 and win32gui.IsWindow(pop) and win32gui.IsWindowVisible(pop):
+        time.sleep(0.5)
+    if win32gui.IsWindow(pop) and win32gui.IsWindowVisible(pop):
+        log("묶음: Enter를 눌러도 확인 창이 안 닫혀서 닫고 한 장씩 보낼게요")
+        _key(win32con.VK_ESCAPE)
+        time.sleep(1.5)
+        return False
+    time.sleep(6.0 + sum(len(b) for _, b in pics) / 400_000)   # 올라가는 시간
+    return True
+
+
 def main() -> int:
     args = set(sys.argv[1:])
     log(f"시작 (판 {VERSION})")
@@ -387,16 +444,26 @@ def main() -> int:
         if not pics:
             raise RuntimeError("사진 목록은 있는데 받은 사진이 0장이에요")
         room = open_room(ROOM)
+        names = " · ".join(n.rsplit(".", 1)[0].split("_", 1)[-1] for n, _ in pics)
         try:
-            send_text(room, f"📸 {stamp} 신고가 보드 {len(pics)}장 — 테마 쏠림 · 지수 · 인더스트리 액션 · 52주 최대 거래량 · {APP}")
+            send_text(room, f"📸 {stamp} 신고가 보드 {len(pics)}장 — {names} · {APP}")
             log("제목 보냄")
         except RuntimeError as e:                       # 제목이 안 가도 사진은 보내요
             log(f"제목 실패(사진은 계속): {e}")
+        bundled = False
+        if BUNDLE and "--each" not in args and len(pics) > 1:
+            try:
+                bundled = send_bundle(room, pics)
+            except Exception as e:  # noqa: BLE001
+                log(f"묶음 실패(한 장씩 보낼게요): {type(e).__name__}: {e}")
         unsure = 0
-        for n, b in pics:
-            ok = send_image(room, b, n)
-            unsure += not ok
-            log(f"보냄: {n}" + ("" if ok else " (확인 창은 못 봄 — 방에 올라갔는지 봐 주세요)"))
+        if bundled:
+            log(f"묶음으로 보냄: {', '.join(n for n, _ in pics)}")
+        else:
+            for n, b in pics:
+                ok = send_image(room, b, n)
+                unsure += not ok
+                log(f"보냄: {n}" + ("" if ok else " (확인 창은 못 봄 — 방에 올라갔는지 봐 주세요)"))
         with open(mark, "w", encoding="utf-8") as f:
             f.write(stamp)
         for old in os.listdir(HERE):                    # 오래된 표시 파일 정리

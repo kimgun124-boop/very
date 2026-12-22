@@ -1,10 +1,13 @@
 """📸 아침 10시 스냅샷 — 첫 화면의 주요 칸을 진짜 브라우저(크롬, 화면 없이)로 찍어 PNG로 남겨요.
 
-찍는 장면(효석이 고른 4장, 12/8):
+찍는 장면(효석이 고른 4장 12/8 + 3장 12/22):
   1_테마쏠림   = 🧩 상승 확산 · 거래대금 · 외국인+기관 수급 3열(현재가 · 신고가 돌파 포함)  [첫 화면 .st-key-snap_flow3]
   2_지수       = 🏛️ 시장(코스피·코스닥 카드 · 오늘의 시장)                               [첫 화면 .st-key-snap_market]
   3_인더스트리액션 = 🏭 인더스트리 액션 탭                                                  [?t=탭 → .st-key-main_body]
   4_52주최대거래량 = 🔊 52주 최대 거래량 탭(위쪽 카드)                                       [?t=탭 → .st-key-main_body]
+  5_신고가후보 = 🏁 신고가 후보 탭(후보 카드 4칸 + 상세 리스트 위쪽)                         [?t=탭 → .st-key-main_body]
+  6_거래량폭발 = 💥 거래량 폭발 탭                                                          [?t=탭 → .st-key-main_body]
+  7_주도주RS   = 👑 주도주 찾기(RS) 탭(위쪽 표)                                              [?t=탭 → .st-key-main_body]
 
 쓰는 법: python snapshot.py <저장 폴더>   (GitHub Actions .github/workflows/snapshot.yml이 평일 10시에 돌려요)
 환경변수 SNAP_AT=10:00 → 그 시각(한국 시간) 전이면 기다렸다가 새로 불러온 화면을 찍어요(빈 값·now면 바로).
@@ -26,9 +29,13 @@ SHOTS = [
     ("2_지수", "hp=market,flow3", ".st-key-snap_market", 2000),
     ("3_인더스트리액션", "hp=none&t=🏭 인더스트리 액션", ".st-key-main_body", 2600),
     ("4_52주최대거래량", "hp=none&t=🔊 52주 최대 거래량", ".st-key-main_body", 2000),
+    ("5_신고가후보", "hp=none&t=🏁 신고가 후보", ".st-key-main_body", 1500),
+    ("6_거래량폭발", "hp=none&t=💥 거래량 폭발", ".st-key-main_body", 1300),
+    ("7_주도주RS", "hp=none&t=👑 주도주 찾기", ".st-key-main_body", 1500),
 ]
 KST = dt.timezone(dt.timedelta(hours=9))
-LOADING = ("받는 중", "불러오는 중", "못 받았어요")
+LOADING = ("받는 중", "불러오는 중", "못 받았어요",
+           "조건에 맞는 종목이 없어요", "아직 없어요")   # 뒤에서 일봉을 다 받기 전엔 '없어요'로 나올 때가 많아서 몇 번 더 기다려 봐요
 
 
 def now() -> dt.datetime:
