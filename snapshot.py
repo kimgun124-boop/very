@@ -108,6 +108,15 @@ def shoot(pg, sel: str, path: str, max_h: int) -> bool:
     time.sleep(1.5)
     box = el.first.bounding_box()
     if box and box["height"] > max_h:    # 너무 긴 탭은 위쪽만
+        # 화면이 다 안 내려가서 칸 위쪽이 화면 중간에 걸리면(12/22 신고가 후보가 절반만 찍힘) 화면을 그만큼 늘려 다시 재요
+        for _ in range(3):
+            vh = pg.viewport_size["height"]
+            y = max(0.0, box["y"])
+            if y + max_h <= vh:
+                break
+            pg.set_viewport_size({"width": 1600, "height": int(y + max_h + 60)})
+            time.sleep(1.5)
+            box = el.first.bounding_box() or box
         vh = pg.viewport_size["height"]
         y = max(0.0, box["y"])
         pg.screenshot(path=path, clip={"x": box["x"], "y": y, "width": box["width"], "height": min(max_h, vh - y)})
