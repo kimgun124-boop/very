@@ -3193,7 +3193,9 @@ def _hero_today(overview: dict, hist: dict) -> str:
             if d.get(k) is not None and d.get(k) == d.get(k):
                 tot[k] += d[k]
                 got = True
-    if got:
+    if got and not any(tot.values()):   # (12/24) 장 시작 전엔 전부 0 → '동반 순매도'로 잘못 나왔어요
+        flow = "오늘 수급은 아직 집계 전"
+    elif got:
         buy = [k for k in ("외국인", "기관") if tot[k] > 0]
         if len(buy) == 2:
             flow = "수급은 <b>외국인·기관 동반 순매수</b>"
@@ -3838,9 +3840,13 @@ def render_flow3(df: pd.DataFrame, trends_all: dict | None):
         tc = pd.to_numeric(t["close"], errors="coerce") if "close" in t else pd.Series(dtype=float)
         fchg = (float((tc.iloc[-1] / tc.iloc[-2] - 1) * 100)
                 if len(tc) > 1 and tc.iloc[-2] > 0 and tc.iloc[-1] == tc.iloc[-1] else None)
-        fl.append((c, float(f_ or 0), float(i_ or 0), fchg, s.get("flow_date")))
-        if s.get("flow_date") is not None and (fdate is None or s["flow_date"] > fdate):
-            fdate = s["flow_date"]
+        if s.get("flow_date") is not None:
+            fl.append((c, float(f_ or 0), float(i_ or 0), fchg, pd.Timestamp(s["flow_date"]).normalize()))
+    if fl:   # (12/24) 한 날짜끼리만: 절반 넘게 들어온 가장 최근 날짜 — 예전엔 한 종목만 새 날짜여도 옛 숫자에 새 날짜가 붙었어요
+        fcnt = pd.Series([x[4] for x in fl]).value_counts()
+        full = [k for k, n in fcnt.items() if n * 2 >= len(fl)]
+        fdate = max(full) if full else fcnt.index[0]
+        fl = [x for x in fl if x[4] == fdate]
     c3 = pd.DataFrame()
     if fl:
         fd = pd.DataFrame(fl, columns=["code", "f", "i", "fchg", "fdate"])
@@ -7001,11 +7007,33 @@ def _buy_params() -> dict:
 
 
 # ─────────────────────────── 차기 주도섹터 · 섹터 안 급상승 엔진 ───────────────────────────
+def _trends_fresh(codes) -> dict:
+    """뒤에서 도는 수급 새로 받기: 10분 지난 종목은 옛 값을 돌려받지 않고 정말 새로 받아요.
+    (12/24) 예전엔 fetch_stock_trends가 옛 값을 먼저 줘서, 그 옛 값이 여기서 30분 더 남았어요(12/23 10시 사진에 12/21 수급)."""
+    def one(c):
+        hit = data._trend_cache.get(c)
+        if hit and time.time() - hit[0] < data.TREND_TTL:
+            return hit[1]
+        try:
+            new = data._fetch_stock_trend_now(c)
+        except Exception:  # noqa: BLE001
+            new = None
+        if (new is None or new.empty) and hit and hit[1] is not None and not hit[1].empty:   # 못 받으면 예전 값(날짜도 예전 그대로)
+            data._trend_cache[c] = (time.time() - data.TREND_TTL + 60, hit[1])
+            return hit[1]
+        return new
+
+    from concurrent.futures import ThreadPoolExecutor
+    codes = [c for c in codes if data.is_kr(c)]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        return dict(zip(codes, pool.map(one, codes)))
+
+
 def load_trends_all():
     """화면에 보이는 국내 종목의 외국인·기관 수급(최근 20거래일). 처음엔 기다리지 않고 뒤에서 받아요."""
     codes = VIEW_CODES.get("heavy") or KR_CODES
     _swr_seed(("trends_all", codes), lambda box: {c: box["trends"][c] for c in codes if c in box["trends"]})
-    return swr(("trends_all", codes), 1800, lambda: data.fetch_stock_trends(codes, workers=6), first_wait=False)
+    return swr(("trends_all", codes), 1800, lambda: _trends_fresh(codes), first_wait=False)
 
 
 def load_fins_all():
