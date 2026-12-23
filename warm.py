@@ -300,6 +300,10 @@ def build_scan(out_path: str):
         ind = data.fetch_industry_map(codes)                 # 전 종목 공식 업종(주요500 범위 분류)
     except Exception:  # noqa: BLE001
         ind = ({}, {})
+    try:
+        themes = data.fetch_theme_map()                      # 네이버 테마 구성(홈 테마 지도가 켜지자마자 나오게)
+    except Exception:  # noqa: BLE001
+        themes = {}
     t2 = time.time()
     last = max((a[0][-1] for a in arrs.values() if len(a[0])), default=None)
     meta = {"built": time.time(), "built_kst": data.now_kst().strftime("%Y-%m-%d %H:%M"), "data_version": data.DATA_VERSION,
@@ -308,7 +312,7 @@ def build_scan(out_path: str):
     if len(arrs) < 0.9 * len(codes) or len(codes) < 1500:
         raise SystemExit(f"받은 게 너무 적어서 저장 안 해요: {meta}")
     meta["n_ind"] = len(ind[0] or {})
-    raw = pack_scan(arrs, h52, uni, {**meta, "ind": ind[0] or {}, "ind_diag": ind[1] or {}})
+    raw = pack_scan(arrs, h52, uni, {**meta, "ind": ind[0] or {}, "ind_diag": ind[1] or {}, "themes": themes or {}})
     with open(out_path, "wb") as f:
         f.write(raw)
     print(_js({**meta, "bytes": len(raw)}))

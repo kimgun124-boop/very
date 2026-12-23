@@ -169,6 +169,9 @@ import reports
 import stocks as stock_list
 import theme
 import chart_draw
+import gauge
+import nav
+import thememap
 import recovery
 import tracker
 import cashflow
@@ -193,7 +196,7 @@ try:     # (원인 찾기) 서버가 켜지고 라이브러리만 올린 직후 
 except (OSError, ValueError):
     pass
 
-st.set_page_config(page_title="밸류체인 신고가 보드", page_icon="📈", layout="wide")
+st.set_page_config(page_title="밸류체인 신고가 보드", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
 
 # 크롬 자동 번역이 화면 글자를 바꿔 끼우면 'removeChild' 오류로 앱이 멈춰요. 한국어 페이지로 알리고 번역을 막아요.
 _NO_TRANSLATE_JS = """<script>
@@ -297,7 +300,8 @@ def _src_sig(mod):
 # (안전장치) 이름 목록에 깜빡 안 넣은 새 함수가 있어도, 파일 자체가 바뀌었으면 무조건 새로 읽어요.
 # data를 먼저 읽어야 kangto 등 data를 쓰는 모듈이 새 함수를 봐요.
 for _alias in ("data", "stock_list", "kangto", "msig", "scout", "bigpicture", "views", "zongbae", "gq",
-               "reports", "holdings", "chart_draw", "recovery", "tracker", "cashflow", "bear_check", "ipo_mod", "warm_mod"):
+               "reports", "holdings", "chart_draw", "recovery", "tracker", "cashflow", "bear_check", "ipo_mod", "warm_mod",
+               "nav", "gauge", "thememap", "theme"):
     _mod = globals().get(_alias)
     if _mod is None:
         continue
@@ -327,8 +331,12 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "views": ("NJ_VIEWS", "KQ_VIEWS", "KF_VIEWS", "ZB_VIEWS", "RS_VIEWS", "BF_VIEWS", "BO_VIEWS", "BO2_VIEWS", "AI_VIEWS"),
             "kangto": ("KT5_VERSION", "bf_market", "bf_scan", "bf_sim", "env_sim", "bo_quality", "bo_scan", "bo_reason", "weekly_trend"),
             "zongbae": ("ZB_VERSION", "VIEWS", "checks", "verdict", "candidates", "market_type", "summary_line"),
-            "gq": ("QUOTES_VERSION", "today_quote", "load", "CAT_COLOR")}
-_MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak")}
+            "gq": ("QUOTES_VERSION", "today_quote", "load", "CAT_COLOR"),
+            "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
+            "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
+_MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
+            "nav": ("NAV_VERSION", "2026-12-23-nav6"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
+            "thememap": ("THEME_VERSION", "2026-12-23-t1"), "theme": ("UI_VERSION", "2026-12-23-ui6")}
 
 
 def _old_ver(alias, mod) -> bool:
@@ -2113,7 +2121,20 @@ def load_industry_map(codes: tuple[str, ...]) -> tuple[dict, dict]:
 
 def load_themes() -> dict:
     """네이버 테마(하루 기억, 기다리지 않음 — 받는 동안은 테마 태그만 잠깐 비어 있어요)."""
-    return swr(("naver_themes",), 86400, data.fetch_theme_map, first_wait=False, empty={}) or {}
+    store = _bg_store()
+    if ("naver_themes",) not in store["items"]:               # ⚡ 아침 전 종목 묶음에 든 테마로 먼저(30분 뒤 뒤에서 오늘 값으로)
+        sp = _scan_pack()
+        th = (sp.get("meta") or {}).get("themes") if sp["ready"].is_set() else None
+        if th:
+            with store["lock"]:
+                store["items"].setdefault(("naver_themes",), {"value": th, "t": time.time() - 86400 + 1800, "busy": False})
+
+    def fetch():
+        got = data.fetch_theme_map()
+        if not got:                                           # 빈 응답을 하루 동안 기억하지 않게(1분 뒤 다시)
+            raise ValueError("테마 목록이 비었어요")
+        return got
+    return swr(("naver_themes",), 86400, fetch, first_wait=False, empty={}) or {}
 
 
 def load_histories_extra(codes: tuple[str, ...]):
@@ -3159,97 +3180,14 @@ def _econ_chart(w: pd.DataFrame):
             .properties(height=300, width="container", padding={"left": 4, "right": 48, "top": 4, "bottom": 4}))
 
 
-FOLD_KEYS = ("econ", "sector", "radar")
-
-
-def _fold_save() -> None:
-    try:
-        closed = [k for k in FOLD_KEYS if not st.session_state.get(f"fold_{k}", True)]
-        if closed:
-            st.query_params["fold"] = ",".join(closed)
-        elif "fold" in st.query_params:
-            del st.query_params["fold"]
-    except Exception:  # noqa: BLE001
-        pass
-
-
-def _fold(key: str, title: str) -> bool:
-    """📂 첫 화면 칸 접기/펴기. 접으면 그 칸은 계산도 안 해서 화면이 더 빨라요. 고른 상태는 주소(?fold=)에 남아 새로고침해도 그대로."""
-    k = f"fold_{key}"
-    if k not in st.session_state:
-        try:
-            closed = set((st.query_params.get("fold") or "").split(","))
-        except Exception:  # noqa: BLE001
-            closed = set()
-        st.session_state[k] = key not in closed
-    with st.container(key=f"foldbar_{key}"):
-        st.toggle(title, key=k, on_change=_fold_save)
-    return bool(st.session_state[k])
-
-
-HOME_PANELS = [("market", "🏛️ 시장"), ("econ", "📈 경제지표"), ("flow3", "🧩 테마 쏠림"), ("sector", "🔥 섹터 강세"), ("radar", "🧭 주도섹터")]
-HOME_PANEL_DEFAULT = ("market", "flow3")
 HP_CSS = """<style>
-.stApp .st-key-home_panel{background:var(--card);border:1px solid var(--line);border-radius:14px;
-  padding:.45rem .7rem .35rem;margin:.6rem 0 .35rem}
-.stApp .st-key-home_panel .hp-t{font-weight:800;font-size:.98rem;color:#16212B;margin:.1rem 0 .15rem}
-.stApp .st-key-home_panel .hp-t small{font-weight:600;font-size:.74rem;color:#7A8A94;margin-left:.4rem}
-.hp-sec{display:flex;align-items:center;gap:.4rem;margin:1rem 0 .35rem;padding-top:.55rem;border-top:1px dashed #E3E8EB;
+.hp-sec{display:flex;align-items:center;gap:.4rem;margin:.3rem 0 .35rem;
   font-weight:800;font-size:1.02rem;color:#16212B}
-.hp-jump{position:fixed;right:18px;bottom:22px;z-index:999;display:flex;flex-direction:column;gap:6px}
-.hp-jump a{display:block;background:#5B47F5;color:#fff !important;text-decoration:none !important;font-weight:800;
-  font-size:.82rem;padding:.5rem .8rem;border-radius:999px;box-shadow:0 4px 14px rgba(91,71,245,.35);text-align:center}
-.hp-jump a.up{background:#FFFFFF;color:#5B47F5 !important;border:1px solid #D9D4FF;box-shadow:0 2px 8px rgba(0,0,0,.08)}
-.hp-jump a:hover{filter:brightness(1.08)}
-@media(max-width:700px){.hp-jump{right:10px;bottom:14px}.hp-jump a{font-size:.76rem;padding:.42rem .65rem}}
 </style>"""
 
 
-def _hp_save() -> None:
-    try:
-        sel = st.session_state.get("home_panel_sel") or []
-        keys = [k for k, lab in HOME_PANELS if lab in sel]
-        if tuple(keys) == HOME_PANEL_DEFAULT:
-            if "hp" in st.query_params:
-                del st.query_params["hp"]
-        else:
-            st.query_params["hp"] = ",".join(keys) or "none"
-    except Exception:  # noqa: BLE001
-        pass
-
-
-def home_panel_pick() -> set:
-    """📂 첫 화면 칸 고르기 — 시장 · 경제지표 · 섹터 강세 · 주도섹터 중 볼 것만 켜요(여러 개 가능, 모두 끄면 바로 탭).
-    꺼 둔 칸은 계산도 안 해서 빨라요. 고른 상태는 주소(?hp=)에 남아 새로고침해도 그대로."""
-    ss = st.session_state
-    labs = [lab for _, lab in HOME_PANELS]
-    if "home_panel_sel" not in ss:
-        try:
-            q = st.query_params.get("hp")
-        except Exception:  # noqa: BLE001
-            q = None
-        if q is None:
-            try:                                  # 예전 ?fold= 주소(접어 둔 칸)도 이어받기
-                closed = {x for x in (st.query_params.get("fold") or "").split(",") if x}
-            except Exception:  # noqa: BLE001
-                closed = set()
-            keys = [k for k in HOME_PANEL_DEFAULT] + [k for k in ("econ", "sector", "radar") if closed and k not in closed]
-        else:
-            keys = [k for k in q.split(",") if k]
-        ss["home_panel_sel"] = [lab for k, lab in HOME_PANELS if k in keys]
-    st.markdown(HP_CSS + '<div class="hp-jump"><a class="up" href="#home-top" target="_self">⬆ 위로</a>'
-                '<a href="#tabs-top" target="_self">⬇ 탭으로</a></div>', unsafe_allow_html=True)
-    with st.container(key="home_panel"):
-        st.markdown('<div class="hp-t">📂 시장 보기<small>볼 칸만 켜세요 · 여러 개 가능 · 모두 끄면 탭이 바로 아래로</small></div>',
-                    unsafe_allow_html=True)
-        st.segmented_control("시장 보기", labs, selection_mode="multi", key="home_panel_sel",
-                             on_change=_hp_save, label_visibility="collapsed")
-    sel = ss.get("home_panel_sel") or []
-    return {k for k, lab in HOME_PANELS if lab in sel}
-
-
 def _hp_title(txt: str) -> None:
-    st.markdown(f'<div class="hp-sec">{txt}</div>', unsafe_allow_html=True)
+    st.markdown(HP_CSS + f'<div class="hp-sec">{txt}</div>', unsafe_allow_html=True)
 
 
 def render_econ():
@@ -5253,6 +5191,7 @@ def _security_panel(stt: dict):
         st.markdown(f"**최근 접속 기록** ({len(log)}건 · 앱을 다시 켜면 비워져요)")
         if log:
             st.dataframe(pd.DataFrame(log[:200]), hide_index=True, height=240, width="stretch")
+        cur = st.text_input("지금 비밀번호(차단·해제할 때)", type="password", key="sec_cur")
         c1, c2, c3 = st.columns([1.3, 1.6, 0.8])
         ip = c1.text_input("차단할 IP", key="sec_ip", placeholder="예: 203.0.113.7")
         memo = c2.text_input("메모", key="sec_memo", placeholder="예: 비밀번호 계속 틀림")
@@ -11292,7 +11231,9 @@ def load_deposits() -> pd.DataFrame:
     if t is None or len(t) == 0:            # 실패는 오래 기억하지 않고 10분 뒤 다시 시도
         t = swr(("deposits_retry", DATA_VERSION, data.now_kst().strftime("%H%M")[:3]), 600, lambda: data.fetch_deposits(),
                 first_wait=False)
-    return t if t is not None else pd.DataFrame(columns=["date", "deposit", "credit", "credit_ratio", "credit_osc"])
+    if t is None or len(t) == 0:            # 네이버가 안 되면 공개 계기판 표(기준일·출처 표시)
+        t = _gauge_deposits()
+    return t if t is not None and len(t) else pd.DataFrame(columns=["date", "deposit", "credit", "credit_ratio", "credit_osc"])
 
 
 def _hl_tone(kind: str, v) -> tuple[str, str]:
@@ -11387,7 +11328,7 @@ def _now_card(mn: dict) -> str:
         met("신용잔고 오실레이터", None if dl is None else dl["credit_osc"], "{:+.1f}%", "credit_osc", "5일÷20일 평균 −1")])
     hdate = f"{pd.Timestamp(hl['date']):%y.%m.%d}" if hl is not None else "-"
     _dg = getattr(data, "DEPOSIT_DIAG", {}) or {}
-    ddate = f"{pd.Timestamp(dl['date']):%y.%m.%d}" if dl is not None else "불러오지 못함 — 네이버 페이지 형식이 바뀌어 다른 출처 확인 중"
+    ddate = f"{pd.Timestamp(dl['date']):%y.%m.%d}" if dl is not None else "아직 못 받음"
     link = "?tab=" + quote_plus("🚦 시장 신호")
     return ('<div class="db-card db-now"><div class="db-hd"><div><h3>📍 지금 여긴</h3>'
             '<p>지수 국면 · 권장 노출(IBD 5단계 + 내 60일선 원칙) · 분산일 · FTD(IBD: Day 4 이후 +1.25%↑ · 거래량 증가)</p></div>'
@@ -11395,7 +11336,7 @@ def _now_card(mn: dict) -> str:
             f'<div class="db-nwg">{"".join(cols)}</div>'
             f'<div class="db-mtg"><div><div class="db-mth"><b>시장 체력</b><small>기준 {hdate} · 보드 국내 {n_used}종목</small></div>'
             f'<div class="db-mts">{health}</div></div>'
-            f'<div><div class="db-mth"><b>증시 자금</b><small>기준 {ddate} · 네이버 증시자금동향</small></div>'
+            f'<div><div class="db-mth"><b>증시 자금</b><small>기준 {ddate} · {html.escape(mn["dep"].attrs.get("src") or "네이버 증시자금동향")}</small></div>'
             f'<div class="db-mts">{money}</div></div></div></div>')
 
 
@@ -11595,7 +11536,7 @@ def _principle_gate(rows: pd.DataFrame, df: pd.DataFrame, idx_rs: dict) -> pd.Da
     return rows[rows["code"].map(ok)].reset_index(drop=True)
 
 
-def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict):
+def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict, home: bool = False):
     """🎯 대시보드: 오늘 판정 + 지수·진입 신호 → 준비/살 종목 TOP 6 · 오늘의 매매 판단 → 시장 흐름 · 보유·리스크."""
     try:
         sig = _ia_sig(df, histories, quotes)
@@ -11847,6 +11788,7 @@ def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict):
     else:
         t_title, t_sub = "준비 종목 TOP 6", f"지금은 '{decision}' — 막힌 단계가 풀리면 먼저 볼 종목"
     link = "?tab=" + quote_plus("🏁 신고가 후보")
+    _i0 = len(o)
     o.append(f'<div class="db-card"><div class="db-hd"><div><h3>{t_title}</h3><p>{t_sub}</p></div>'
              f'<a class="db-pill b" href="{link}" target="_self">전체 보기 →</a></div>')
     _short = (("52주 신고가 종가 돌파", "신고가 돌파"), ("신고가 돌파", "신고가 돌파"), ("오늘 인더스트리 액션 섹터", "액션 섹터"),
@@ -11902,6 +11844,7 @@ def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict):
     else:
         o.append('<div class="db-empty">조건에 맞는 견조주 후보가 아직 없어요 — 📉 하락장 점검에서 버티는 종목부터 확인.</div>')
     o.append('</div>')
+    top_html = "".join(o[_i0:])
     # 오른쪽: 판단 회로 — 단계마다 사실 → 원칙 → 판정, 맨 아래 결론
     live = data.market_status(quotes).startswith("장중")
     o.append(f'<div class="db-card"><div class="db-hd"><div><h3>판단 회로</h3><p>사실(숫자) → 원칙 → 판정 · 위에서부터 막히면 그 단계에서 멈춤</p></div>'
@@ -11986,10 +11929,14 @@ def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict):
     o.append("§foot§")
     o.append('<div class="db-foot"><span>밸류체인 보드 · 확인 후 진입, 위험 관리를 최우선으로 · 매매 추천이 아니라 원칙 확인용</span><b>TREND BOARD</b></div>')
     out = "".join(o)
+    for ch in "→↑↓←↗":
+        top_html = top_html.replace(ch, f'<span class="db-a">{ch}</span>')
     for ch in "→↑↓←↗":            # SUIT는 화살표를 꺾쇠(> ^)처럼 그려서, 화살표만 원래 글꼴로
         out = out.replace(ch, f'<span class="db-a">{ch}</span>')
     parts = re.split(r"§(\w+)§", out)          # [판정, 이름, 내용, 이름, 내용, ...]
     st.markdown(DB_CSS + f'<div class="db">{parts[0]}</div>', unsafe_allow_html=True)
+    if home:                         # 🏠 홈은 결론만 그리고, 살 종목 카드는 아래 칸에서 써요
+        return {"top": top_html, "decision": decision}
 
     # 접고 여는 칸 — key를 고정해서 1분마다 새로 그려도 열어 둔 칸은 그대로 열려 있어요
     try:
@@ -12077,7 +12024,7 @@ def render_buy_alert(df: pd.DataFrame, histories: dict, quotes: dict):
         + (f'<div class="ia-al-f">…외 {more}종목은 🏭 인더스트리 액션 탭에서</div>' if more > 0 else "")
         + warn + '<div class="ia-al-f">인더스트리 액션 섹터 · 거래량 평소 1.5배↑ 장대양봉 · 저항 근처/돌파 · RS 70↑ · '
         '시장 60일선 위 모두 통과 · 아침·종가 나눠 사기 · 3R에서 1/3 익절 → 본절</div></div>', unsafe_allow_html=True)
-    seen = ss.setdefault("ia_toasted", set())
+    seen = st.session_state.setdefault("ia_toasted", set())
     for x in sig["signals"]:
         if x["code"] not in seen:
             seen.add(x["code"])
@@ -13426,16 +13373,568 @@ def render_breakout5(df: pd.DataFrame, histories: dict, quotes: dict, leaders: s
             "- 판정은 지금 가격 기준이라 장중엔 바뀔 수 있어요(종가가 확정 기준).")
 
 
-# ─────────────────────────── 메인 메뉴: 묶음(1줄) → 탭(2줄) ───────────────────────────
-NAV_GROUPS = [
-    ("📋 기본", ["📋 리스트", "⭐ 내 종목", "🕯️ 차트", "📥 리포트"]),
-    ("💼 내 계좌", ["💼 내 보유", "👀 보유 살피기"]),
-    ("🏔️ 신고가·돌파", ["🏁 신고가 후보", "🏔️ 신고가", "🆕 신규상장", "🔊 52주 최대 거래량", "💥 거래량 폭발", "🏭 인더스트리 액션", "🚪 돌파 확인", "🎯 매수 후보"]),
-    ("🎯 타점·매매", ["🎯 초기 매수", "🪃 눌림 타점", "🧺 바닥 줍기", "⚖️ 1:2:6 매매", "🌙 종가배팅"]),
-    ("🔭 섹터 흐름", ["👑 주도주 찾기", "🗺️ 큰 그림", "💰 거래대금", "🚀 급상승", "🔭 차기 주도", "🌱 회복 리더", "🪜 증거 쌓기", "🌏 글로벌 피어"]),
-    ("🚦 시장·이벤트", ["🚦 시장 신호", "📉 하락장 점검", "🧭 시나리오", "📣 실적·지분", "💵 현금창출"]),
-]
+# ─────────────────────────── 🏠 홈 · 🎛️ 계기판 · 🗺️ 테마 지도 (2026.12.23 개편) ───────────────────────────
+HM_CSS = """<style>
+.hm-card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:1rem 1.15rem 1.05rem;margin:0}
+.hm-card,.hm-2{margin-bottom:1rem}.hm-2>.hm-card{margin-bottom:0}.hm-card:has(+.db){margin-bottom:1rem}.hm-2>.db,.hm-2>.db>.db-card{height:100%;margin:0!important}
+.hm-hd{display:flex;align-items:baseline;justify-content:space-between;gap:.6rem;flex-wrap:wrap;margin:0 0 .55rem}
+.hm-hd h3{font-size:1.12rem!important;font-weight:800!important;margin:0!important;padding:0!important;color:var(--ink)}
+.hm-hd h3 small{font-size:.78rem;font-weight:600;color:var(--sub);margin-left:.45rem;letter-spacing:0}
+.stApp a.hm-more{font-size:.84rem;font-weight:700;color:var(--pri-ink);text-decoration:none;white-space:nowrap}
+.hm-foot{display:flex;justify-content:space-between;gap:.3rem 1rem;flex-wrap:wrap;font-size:.78rem;color:var(--sub);margin-top:.5rem}
+.hm-foot b{color:var(--ink)}
+.tm{position:relative;width:100%;border-radius:12px;overflow:hidden;background:var(--card)}
+.tm.pc{aspect-ratio:100/38}.tm.mo{aspect-ratio:100/128;display:none}
+.stApp a.tm-c{position:absolute;box-sizing:border-box;border:1px solid #fff;display:flex;flex-direction:column;align-items:center;justify-content:center;
+ text-align:center;text-decoration:none!important;line-height:1.18;padding:2px 3px;overflow:hidden;font-variant-numeric:tabular-nums}
+a.tm-c b{font-weight:800;word-break:keep-all;overflow-wrap:anywhere}a.tm-c span{font-weight:600;font-size:.9em}
+a.tm-c:hover{filter:brightness(.95);outline:2px solid var(--ink);outline-offset:-2px;z-index:2}
+a.tm-c.on{outline:3px solid var(--ink);outline-offset:-3px;z-index:3}a.tm-c.dim{opacity:.35}
+.mv2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem 1rem;margin-top:.8rem;border-top:1px solid var(--line);padding-top:.7rem}
+.mv2 .t{font-size:.82rem;font-weight:800;margin-bottom:.3rem}
+.stApp a.ln-r{display:flex;justify-content:space-between;align-items:center;gap:.6rem;padding:.42rem .1rem;border-bottom:1px solid var(--line2);text-decoration:none!important;color:var(--ink)}
+a.ln-r:last-child{border-bottom:none}a.ln-r:hover{background:#FAFAFE}
+.ln-r div{min-width:0}.ln-r b{font-size:.92rem;font-weight:700;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln-r small{display:block;font-size:.76rem;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln-r .v{text-align:right;flex:none;font-weight:800;font-size:.95rem;font-variant-numeric:tabular-nums}.ln-r .v small{font-weight:600}
+.hm-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.3rem 1.6rem}
+.hm-3 .t{font-size:.84rem;font-weight:800;color:var(--sub);padding-bottom:.25rem;border-bottom:2px solid var(--line)}
+.hm-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.9rem}
+.gg-t{font-size:.84rem;font-weight:800;color:var(--ink);margin:.1rem 0 .4rem}.gg-t small{font-weight:600;color:var(--sub);margin-left:.4rem;font-size:.78rem}
+.gg{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:.5rem;margin-bottom:.8rem}
+.gg:last-child{margin-bottom:0}
+.gg div.c{background:#F8F9FC;border-radius:12px;padding:.6rem .75rem}
+.gg .n{font-size:.78rem;color:var(--sub);font-weight:700;display:flex;justify-content:space-between;gap:.3rem}.gg .n i{font-style:normal;font-weight:500;color:#6B7280}
+.gg .x{font-size:1.22rem;font-weight:800;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.35}
+.gg .s{font-size:.76rem;color:var(--sub);line-height:1.4}.gg .s b{font-weight:700}
+.nw{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem}
+.stApp a.nw-c{display:flex;flex-direction:column;justify-content:space-between;gap:.5rem;background:#F8F9FC;border-radius:12px;padding:.75rem .85rem;text-decoration:none!important;color:var(--ink)}
+a.nw-c:hover{background:#F1F2FA}a.nw-c b{font-size:.93rem;font-weight:700;line-height:1.42;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+a.nw-c span{font-size:.76rem;color:var(--sub)}a.nw-c em{font-style:normal;font-weight:700;color:var(--pri-ink)}
+.tag{display:inline-block;font-size:.76rem;font-weight:800;border-radius:6px;padding:.1rem .42rem;white-space:nowrap}
+.pstrip{display:flex;align-items:center;flex-wrap:wrap;gap:.35rem .9rem;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.5rem .9rem;margin:0 0 .3rem;font-size:.84rem;color:var(--sub)}
+.pstrip b{color:var(--ink)}.pstrip .r{margin-left:auto;font-weight:800}
+.th-tb{width:100%;border-collapse:collapse;font-size:.88rem;font-variant-numeric:tabular-nums}
+.th-tb th{font-size:.78rem;color:var(--sub);text-align:right;padding:.45rem .5rem;border-bottom:1px solid var(--line);white-space:nowrap;font-weight:700}
+.th-tb td{text-align:right;padding:.48rem .5rem;border-bottom:1px solid var(--line2);white-space:nowrap}
+.th-tb .l{text-align:left}.th-tb a{color:var(--ink);font-weight:700;text-decoration:none}.th-w{overflow-x:auto}
+@media(max-width:900px){.hm-3,.nw{grid-template-columns:1fr}.hm-2{grid-template-columns:1fr}.hm-3 .t{margin-top:.6rem}}
+@media(max-width:700px){.tm.pc{display:none}.tm.mo{display:block}.hm-card{padding:.85rem .8rem}.gg{grid-template-columns:1fr 1fr}
+ .mv2{grid-template-columns:minmax(0,1fr)}.pstrip .r{margin-left:0}}
+</style>"""
+STATE_C = {"주도": ("#15803D", "#E9F7EE"), "후보": ("#1A62CC", "#EAF2FE"), "관심": ("#4532D9", "#EFEDFF"),
+           "과열": ("#B45309", "#FFF7E8"), "제외": ("#5B6472", "#F1F3F6")}
+
+
+def _tab_url(tab: str, **kw) -> str:
+    return "?tab=" + quote_plus(tab) + "".join(f"&{k}={quote_plus(str(v))}" for k, v in kw.items())
+
+
+def _theme_url(name: str) -> str:
+    return html.escape(_tab_url("🗺️ 테마 지도", theme=name))
+
+
+def _pv(v, dec: int = 2) -> str:
+    """등락률 글자(색 포함). 값이 없으면 '-'."""
+    if v is None or v != v:
+        return '<span style="color:#6B7280">-</span>'
+    return f'<span style="color:{_sign_color(v)}">{v:+.{dec}f}%</span>'
+
+
+def _hm_head(title: str, sub: str = "", tab: str | None = None, more: str = "전체 보기 →") -> str:
+    return (f'<div class="hm-hd"><h3>{title}{f"<small>{sub}</small>" if sub else ""}</h3>'
+            + (f'<a class="hm-more" href="{_tab_url(tab)}" target="_self">{more}</a>' if tab else "") + '</div>')
+
+
+def _ln(name: str, sub: str, v, href: str, dec: int = 2, extra: str = "") -> str:
+    return (f'<a class="ln-r" href="{href}" target="_self"><div><b>{html.escape(str(name))}</b><small>{html.escape(sub)}</small></div>'
+            f'<div class="v">{_pv(v, dec)}{f"<small>{extra}</small>" if extra else ""}</div></a>')
+
+
+def load_gauge() -> dict | None:
+    """공개 계기판 표(10분 기억, 안 기다려요). 네이버 코스피와 대조해서 다르면 쓰지 않아요."""
+    g = swr(("gauge", gauge.GAUGE_VERSION), 600, gauge.fetch, first_wait=False)
+    if not g:
+        return None
+    ok, why = gauge.check(g["hist"], load_indexes().get("KOSPI", (None, None))[0]) if not data.MOCK else (True, "가짜 데이터")
+    return {**g, "ok": ok, "why": why}
+
+
+def _gauge_deposits() -> pd.DataFrame:
+    """네이버 증시자금 페이지를 못 받을 때: 계기판 표의 예탁금·신용잔고(조 → 억원)."""
+    g = load_gauge()
+    if not g or g["ok"] is False:
+        return pd.DataFrame()
+    h = g["hist"].dropna(subset=["deposit", "credit"])
+    t = pd.DataFrame({"date": h["date"], "deposit": h["deposit"] * 1e4, "credit": h["credit"] * 1e4}).reset_index(drop=True)
+    t["credit_ratio"] = t["credit"] / t["deposit"] * 100
+    t["credit_osc"] = (t["credit"].rolling(5).mean() / t["credit"].rolling(20).mean() - 1) * 100
+    t.attrs["src"] = gauge.SRC
+    return t
+
+
+_THEME_MEMO = _memo_store().setdefault("theme_map", {})
+
+
+def theme_data(df: pd.DataFrame, histories: dict, quotes: dict) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """(테마 표, 종목 표, 정보). 전 종목 실시간 시세로 1분에 한 번 계산해서 모든 화면이 같은 숫자를 써요."""
+    themes = load_themes()
+    src = "네이버 테마"
+    if not themes:                                   # 테마 구성을 아직 못 받았으면 보드 세부 분류로 먼저
+        src = "보드 세부 분류(네이버 테마 받는 중)"
+        kr = df[df["code"].map(data.is_kr) & ~df["group"].isin(list(data.NON_SECTOR_GROUPS))]
+        themes = {str(g): list(x) for g, x in kr.groupby("group")["code"]}
+    have = len(_scan_store()["arr"])
+    key = (int(time.time() // 55), src, len(themes), have // 50, recent_days, min_count)
+    if _THEME_MEMO.get("k") == key:
+        return _THEME_MEMO["v"]
+    sf, hsrc, q_all, prog = _nh_universe(df, histories, quotes)
+    arrs = hsrc[0] if isinstance(hsrc, tuple) else {c: data.bars_to_arr(h[1]) for c, h in histories.items()
+                                                    if data.is_kr(c) and h and h[1] is not None}
+    k20 = (data.index_summary(load_indexes().get("KOSPI", (data.empty_frame(), None))[0]) or {}).get("chg20")
+    caps = {c: v for c, v in zip(df["code"], pd.to_numeric(df["cap_krw"], errors="coerce")) if v == v}
+    T, S = thememap.build(themes, sf, arrs, q_all, caps, k20, recent_days, min_count, 3 if data.MOCK else 5)
+    n_live = sum(1 for c in S["code"] if (q_all.get(c) or {}).get("price")) if len(S) else 0
+    meta = {"src": src, "at": data.now_kst(), "n": len(S), "live": n_live, "k20": k20, "prog": prog, "themes": themes,
+            "status": data.market_status(q_all)}
+    _THEME_MEMO.update(k=key, v=(T, S, meta))
+    return T, S, meta
+
+
+def _theme_asof(m: dict) -> str:
+    st_ = "장중" if str(m["status"]).startswith("장중") else "장 마감"
+    miss = m["n"] - m["live"]
+    return (f'{m["at"]:%m/%d %H:%M} {st_} · 실시간 시세 {m["live"]:,}/{m["n"]:,}종목'
+            + (f' · {miss:,}종목은 마지막 종가' if miss else ""))
+
+
+def _theme_find(T, S, m, q: str) -> set:
+    ql = q.strip().lower()
+    if not ql:
+        return set()
+    codes = set(S.loc[S["name"].astype(str).str.lower().str.contains(ql, regex=False) | S["code"].str.startswith(ql), "code"])
+    return {t for t in T["theme"] if ql in t.lower() or codes & set(m["themes"].get(t, []))}
+
+
+def _theme_map_card(T, S, m, n: int, key: str, more: bool):
+    per = st.session_state.get(f"tm_per_{key}") or "오늘"
+    with st.container(key=f"tm_box_{key}"):
+        st.markdown(_hm_head("테마 지도", _theme_asof(m), "🗺️ 테마 지도" if more else None, "테마 전체 보기 →"), unsafe_allow_html=True)
+        c1, c2 = st.columns([1.5, 1], vertical_alignment="center")
+        per = c1.segmented_control("기간", [p for p, _ in thememap.PERIODS], default="오늘", key=f"tm_per_{key}",
+                                   label_visibility="collapsed") or "오늘"
+        q = c2.text_input("테마 찾기", placeholder="테마나 종목 이름 → 지도에서 강조", key=f"tm_q_{key}", label_visibility="collapsed")
+        col = dict(thememap.PERIODS)[per]
+        hits = _theme_find(T, S, m, q)
+        if q.strip() and not hits:
+            st.caption(f"'{q.strip()}'이(가) 들어간 테마가 없어요.")
+        up, dn = int((T[col] > 0).sum()), int((T[col] < 0).sum())
+        D = T[T["theme"].isin(hits)] if hits else T
+        a, b = D.sort_values(col, ascending=False).head(3), D.sort_values(col).head(3)
+        row = lambda r: _ln(r["theme"], f'오른 종목 {r["up"]}/{r["n"]} · RS {(r["rs"] or 0):.0f} · {r["state"]}', r[col], _theme_url(r["theme"]))  # noqa: E731
+        st.markdown(
+            thememap.map_html(T, col, _theme_url, n, q.strip() if hits else "", hits)
+            + f'<div class="hm-foot"><span>오른 테마 <b style="color:{UP}">{up}</b> · 내린 테마 <b style="color:{DOWN}">{dn}</b></span>'
+              f'<span>크기 = 5일 평균 거래대금 · 색 = {per} 등락 · 👑 = 주도섹터 규칙 통과 · 구성 {html.escape(m["src"])}</span></div>'
+            + f'<div class="mv2"><div><div class="t" style="color:{UP}">많이 오른 테마 · {per}</div>{"".join(row(r) for r in a.to_dict("records"))}</div>'
+              f'<div><div class="t" style="color:{DOWN}">많이 내린 테마 · {per}</div>{"".join(row(r) for r in b.to_dict("records"))}</div></div>',
+            unsafe_allow_html=True)
+
+
+def _gc(name: str, val: str, sub: str = "", when: str = "", tone: str | None = None) -> str:
+    return (f'<div class="c"><div class="n"><span>{html.escape(name)}</span><i>{html.escape(when)}</i></div>'
+            f'<div class="x"{f""" style="color:{tone}" """ if tone else ""}>{val}</div><div class="s">{sub or "&nbsp;"}</div></div>')
+
+
+def _gauge_cards(mn: dict) -> str:
+    """계기판 숫자 카드 두 줄: 내 원칙이 보는 숫자 → 시장 온도(참고)."""
+    a = []
+    for name, x in mn["idx"].items():
+        d = x["dist60"]
+        ok = x["above60"]
+        a.append(_gc(f"{name} 60일선", "-" if d is None else f"{d:+.1f}%",
+                     ("위 — 본매매 가능" if ok else "아래 — 정찰병만") if ok is not None else "", "", "#15803D" if ok else ("#B45309" if ok is False else None)))
+    ex = " / ".join(x["exp"] for x in mn["idx"].values())
+    a.append(_gc("권장 노출", ex, "코스피 / 코스닥"))
+    a.append(_gc("분산일(25일)", " / ".join("-" if x["dd"] is None else f'{x["dd"]}개' for x in mn["idx"].values()), "코스피 / 코스닥"))
+    hl, hn = mn["h_last"], mn["h_net"]
+    if hn is not None:
+        c, t = _hl_tone("net", hn["net"])
+        a.append(_gc("신고가 − 신저가", f'{hn["net"]:+.0f}', f'신고가 {hn["nh"]:.0f} · 신저가 {hn["nl"]:.0f} · <b style="color:{c}">{t}</b>', f'{pd.Timestamp(hn["date"]):%m-%d}'))
+    if hl is not None:
+        for lab, k, f in (("20일선 아래 비율", "down20", "{:.0f}%"), ("ADR(20일)", "adr", "{:.0f}")):
+            if hl[k] == hl[k]:
+                c, t = _hl_tone(k, hl[k])
+                a.append(_gc(lab, f.format(hl[k]), f'<b style="color:{c}">{t}</b>', f'{pd.Timestamp(hl["date"]):%m-%d}'))
+    b, g = [], load_gauge()
+    dp = mn["dep"]
+    if len(dp) >= 2:
+        x, y = dp.iloc[-1], dp.iloc[-2]
+        w = f'{pd.Timestamp(x["date"]):%m-%d}'
+        for lab, k in (("예탁금", "deposit"), ("신용잔고", "credit")):
+            b.append(_gc(lab, f'{x[k] / 1e4:.1f}조', f'전일 {(x[k] - y[k]) / 1e4:+.2f}조' + (f' · 예탁금의 {x["credit_ratio"]:.0f}%' if k == "credit" else ""), w))
+    if g and g["ok"] is not False:
+        h = g["hist"]
+        for lab, k, u, dec, note in (("VKOSPI", "vkospi", "", 2, "평상시 13~20 · 30↑ 공포"), ("2종목 집중도", "top2", "%", 1, "삼성전자+하이닉스÷전체 시총")):
+            s_ = h.dropna(subset=[k])
+            if len(s_) >= 2:
+                v, p = s_[k].iloc[-1], s_[k].iloc[-2]
+                b.append(_gc(lab, f"{v:.{dec}f}{u}", f"전일 {v - p:+.{dec}f}{'%p' if u else ''} · {note}", f'{s_["date"].iloc[-1]:%m-%d}'))
+        if g["turnover"]:
+            t = g["turnover"]
+            b.append(_gc("회전율", f'{t["v"]:.2f}%', f'전일 {t["d"]:+.2f}%p · 거래대금÷시총', t["date"]))
+    fx = load_indexes().get("USDKRW=X", (data.empty_frame(), None))[0]
+    s_ = data.index_summary(fx)
+    if s_:
+        b.append(_gc("원/달러", f'{s_["last"]:,.1f}원', f'전일 {_pv(s_["change"])}', f'{s_["date"]:%m-%d}'))
+    kt = (load_ktb10() or (None, None))[0]
+    if kt is not None and len(kt) >= 2:
+        v, p = float(kt["close"].iloc[-1]), float(kt["close"].iloc[-2])
+        b.append(_gc("국고채 10년", f"{v:.3f}%", f"전일 {v - p:+.3f}%p", f'{pd.Timestamp(kt["date"].iloc[-1]):%m-%d}'))
+    if g is None:
+        note = "VKOSPI·집중도 자료를 받는 중이에요"
+    elif g["ok"] is False:
+        note = f'계기판 자료를 쓰지 않았어요 — {g["why"]}'
+    else:
+        note = "판정에는 쓰지 않는 참고 숫자"
+    return (f'<div class="gg-t">내 원칙이 보는 숫자<small>매수·매도 판정에 쓰는 값</small></div><div class="gg">{"".join(a)}</div>'
+            f'<div class="gg-t">시장 온도<small>{html.escape(note)}</small></div><div class="gg">{"".join(b)}</div>')
+
+
+def _gauge_src() -> str:
+    g = load_gauge()
+    return (f'<div class="hm-foot"><span>지수·종목: 네이버 · 환율: 야후 · VKOSPI·집중도·회전율'
+            f'{"·예탁금·신용잔고" if load_deposits().attrs.get("src") else ""}: '
+            f'<a href="{gauge.URL}" target="_blank" style="color:var(--pri-ink)">{gauge.SRC}</a>'
+            + (f' ({html.escape(g["why"])})' if g else "") + '</span><span>카드 오른쪽 위 = 그 값의 기준일</span></div>')
+
+
+def _os_groups(df: pd.DataFrame) -> list[dict]:
+    """해외 테마(보드 해외 종목 세부 분류) 등락 — 3종목 이상."""
+    d = df[~df["code"].map(data.is_kr)].drop_duplicates("code")
+    d = d.assign(c=pd.to_numeric(d["change"], errors="coerce")).dropna(subset=["c"])
+    out = [{"name": str(g).replace("(해외)", ""), "raw": g, "chg": float(x["c"].mean()), "up": int((x["c"] > 0).sum()), "dn": int((x["c"] < 0).sum()), "n": len(x),
+            "top": str(x.sort_values("c", ascending=False)["name"].iloc[0])} for g, x in d.groupby("group") if len(x) >= 3]
+    return sorted(out, key=lambda x: -x["chg"])
+
+
+def _home_kr(T, overview: dict, hist: dict) -> str:
+    idx = ""
+    for nm, sym in data.MARKETS.items():
+        o = overview.get(nm) or {}
+        sm = data.index_summary(hist.get(sym, (data.empty_frame(), None))[0]) or {}
+        last, rate = o.get("last") or sm.get("last"), o.get("rate") if o.get("rate") is not None else sm.get("change")
+        if last is None:
+            continue
+        br = o.get("breadth") or {}
+        sub = f'상승 {br.get("상승") or 0:,.0f} · 하락 {br.get("하락") or 0:,.0f}' if br else ""
+        idx += _ln(nm, sub, rate, _tab_url("🏛️ 지수·수급"), extra=f"{last:,.2f}")
+    d = overview.get("코스피", {}).get("deal") or {}
+    fl = " · ".join(f"{k} {_eok(d[k])}" for k in ("외국인", "기관", "개인") if d.get(k) is not None)
+    if fl:
+        idx += f'<div style="font-size:.78rem;color:var(--sub);padding:.5rem .1rem">코스피 수급 {fl}</div>'
+    f = lambda r: _ln(r["theme"], f'상승 {r["up"]} · 하락 {r["dn"]} · 5일 {(r["r5"] or 0):+.1f}%', r["chg"], _theme_url(r["theme"]))  # noqa: E731
+    a = T.sort_values("chg", ascending=False).head(5).to_dict("records") if len(T) else []
+    b = T.sort_values("chg").head(5).to_dict("records") if len(T) else []
+    return (f'<div class="hm-3"><div><div class="t">지수</div>{idx}</div><div><div class="t">강한 테마 5</div>{"".join(map(f, a))}</div>'
+            f'<div><div class="t">약한 테마 5</div>{"".join(map(f, b))}</div></div>')
+
+
+def _home_os(df: pd.DataFrame, hist: dict) -> str:
+    idx = ""
+    u = _tab_url("🎛️ 계기판")
+    ns = data.index_summary(hist.get("^IXIC", (data.empty_frame(), None))[0])
+    if ns:
+        idx += _ln("나스닥", f'{ns["date"]:%m-%d} 기준', ns["change"], u, extra=f'{ns["last"]:,.2f}')
+    for r in gauge.macro_rows(load_macro() or {}):
+        if r["name"] in ("S&P500", "필라델피아 반도체", "러셀2000", "VIX(미국 공포지수)"):
+            idx += _ln(r["name"], f'{r["date"]:%m-%d} 기준', r["chg"], u, extra=f'{r["last"]:,.2f}')
+    gs = _os_groups(df)
+    f = lambda r: _ln(r["name"], f'상승 {r["up"]} · 하락 {r["dn"]} · 선두 {r["top"]}', r["chg"], _tab_url("🌏 글로벌 피어"))  # noqa: E731
+    k = min(5, len(gs) // 2)
+    return (f'<div class="hm-3"><div><div class="t">미국 지수</div>{idx or "<small>받는 중이에요</small>"}</div>'
+            f'<div><div class="t">강한 해외 테마</div>{"".join(map(f, gs[:k]))}</div>'
+            f'<div><div class="t">약한 해외 테마</div>{"".join(map(f, gs[::-1][:k]))}</div></div>')
+
+
+def load_macro() -> dict:
+    return swr(("macro", gauge.GAUGE_VERSION), 900, gauge.fetch_macro, first_wait=False, empty={}) or {}
+
+
+def _home_news(T, S, m) -> str:
+    """오늘 강한 테마에서 거래대금이 가장 큰 상승 종목의 최근 뉴스(네이버 증권)."""
+    pick, seen = [], set()
+    for t in (T.sort_values("chg", ascending=False).head(12)["theme"] if len(T) else []):
+        x = S[S["code"].isin(m["themes"].get(t, [])) & (S["chg"] > 0) & ~S["code"].isin(seen)].sort_values("tv5", ascending=False)
+        if len(x):
+            r = x.iloc[0]
+            seen.add(r["code"])
+            pick.append((t, r))
+        if len(pick) == 9:
+            break
+    news = _sm_news(tuple(r["code"] for _, r in pick)) if pick else {}
+    cards, titles = [], set()
+    for t, r in pick:
+        n = news.get(r["code"])
+        if not n or n["title"] in titles or not str(n.get("url", "")).startswith("https://"):
+            continue
+        titles.add(n["title"])
+        cards.append(f'<a class="nw-c" href="{html.escape(n["url"])}" target="_blank" rel="noopener"><b>{html.escape(n["title"])}</b>'
+                     f'<span><em>{html.escape(str(r["name"]))}</em> {_pv(r["chg"])} · {html.escape(t)}<br>{html.escape(n["source"])} · {html.escape(n["time"])}</span></a>')
+    return f'<div class="nw">{"".join(cards[:6])}</div>' if cards else ""
+
+
+def _home_search(df: pd.DataFrame):
+    """맨 위 검색: 종목이면 차트로, 테마면 테마 화면으로 바로."""
+    def go():
+        q = (st.session_state.get("home_q") or "").strip()
+        st.session_state["home_q_miss"] = ""
+        if not q:
+            return
+        ql = q.lower()
+        pool = [(str(r.name), r.code) for r in df.drop_duplicates("code").itertuples()] + [(u["name"], u["code"]) for u in (load_universe() or [])]
+        hit = next((c for n, c in pool if n.lower() == ql or str(c).lower() == ql), None)
+        th = load_themes() or {}
+        t = next((x for x in th if x.lower() == ql), None) or (None if hit else next((x for x in th if ql in x.lower()), None))
+        if hit is None and t is None:
+            hit = next((c for n, c in pool if ql in n.lower()), None)
+        if hit:
+            st.session_state.update(chart_code=hit, main_tab_sel="🕯️ 차트", home_q="")
+            st.session_state.setdefault("chart_names", {})[hit] = next(n for n, c in pool if c == hit)
+        elif t:
+            st.session_state.update(theme_pick=t, main_tab_sel="🗺️ 테마 지도", home_q="")
+        else:
+            st.session_state["home_q_miss"] = q
+    st.text_input("검색", placeholder="종목·테마 검색 — 예: 삼성전자, 원자력, 005930", key="home_q", on_change=go,
+                  label_visibility="collapsed", icon=":material/search:")
+    if st.session_state.get("home_q_miss"):
+        st.caption(f"'{st.session_state['home_q_miss']}'을(를) 찾지 못했어요. 이름을 조금 짧게 써 보세요.")
+
+
+def _leaders_card(df: pd.DataFrame) -> str:
+    """홈: 규칙을 통과한 주도섹터, 없으면 가장 가까운 섹터와 모자란 조건."""
+    lead, rep = lead_groups(df), lead_report(df)
+    o = _hm_head("주도섹터", f"신고가 {min_count}종목↑ 등 규칙 전부 통과", "🔥 섹터 강세", "기준 보기 →")
+    u = _tab_url("🔥 섹터 강세")
+    if lead:
+        for g, sub in lead[:6]:
+            o += _ln(g, " · ".join(sub["name"].astype(str).head(4)), None, u).replace(
+                '<span style="color:#6B7280">-</span>', f'<span style="color:#15803D">신고가 {len(sub)}</span>')
+        return f'<div class="hm-card">{o}</div>'
+    o += '<div style="font-size:.9rem;color:var(--ink);margin:.1rem 0 .5rem"><b>통과한 섹터가 없어요.</b> 내 원칙상 신고가 돌파매매는 쉬는 구간이에요.</div>'
+    miss = sorted(((g, x) for g, x in rep.items() if not x["ok"] and x["n"] >= 1), key=lambda t: (-t[1]["n"], len(t[1]["why"])))[:5]
+    if miss:
+        o += '<div class="gg-t">가장 가까운 섹터<small>모자란 조건</small></div>'
+        for g, x in miss:
+            o += _ln(g, " / ".join(x["why"]), None, u).replace('<span style="color:#6B7280">-</span>', f'신고가 {x["n"]}')
+    return f'<div class="hm-card">{o}</div>'
+
+
+def render_home(df: pd.DataFrame, histories: dict, quotes: dict):
+    """🏠 홈: 원칙 결론 → 테마 지도 → 계기판 → 살 종목·주도섹터 → 국내·해외 흐름 → 뉴스."""
+    st.markdown(HM_CSS, unsafe_allow_html=True)
+    _home_search(df)
+    got = {}
+    try:
+        got = render_trade_board(df, histories, quotes, home=True) or {}
+    except Exception as e:  # noqa: BLE001 — 한 칸이 실패해도 나머지는 계속
+        st.caption(f"매매 판단을 그리지 못했어요({type(e).__name__}).")
+        _log_tab_err("홈·매매 판단", e)
+        render_buy_alert(df, histories, quotes)
+    T, S, m = pd.DataFrame(), pd.DataFrame(), {"themes": {}}
+    with st.container(key="snap_theme"):
+        try:
+            T, S, m = theme_data(df, histories, quotes)
+            if len(T):
+                _theme_map_card(T, S, m, 50, "home", True)
+            else:
+                st.info("전 종목 일봉을 받는 중이에요. 1분 안에 테마 지도가 나타나요.")
+        except Exception as e:  # noqa: BLE001
+            st.caption(f"테마 지도를 그리지 못했어요({type(e).__name__}).")
+            _log_tab_err("홈·테마 지도", e)
+    hist, ov = load_indexes(), load_overview()
+
+    def part(name, fn):
+        try:
+            h_ = fn()
+            if h_:
+                st.markdown(h_, unsafe_allow_html=True)
+        except Exception as e:  # noqa: BLE001
+            st.caption(f"{name} 칸을 그리지 못했어요({type(e).__name__}).")
+            _log_tab_err("홈·" + name, e)
+    part("계기판", lambda: f'<div class="hm-card">{_hm_head("시장 계기판", "", "🎛️ 계기판", "자세히 보기 →")}{_gauge_cards(market_now(df))}{_gauge_src()}</div>')
+    part("살 종목", lambda: f'<div class="hm-2"><div class="db">{got.get("top", "")}</div>{_leaders_card(df)}</div>')
+    part("국내 흐름", lambda: f'<div class="hm-card">{_hm_head("국내 지수·테마", "", "🏛️ 지수·수급", "국내시장 보기 →")}{_home_kr(T, ov, hist)}</div>')
+    part("해외 흐름", lambda: f'<div class="hm-card">{_hm_head("해외 지수·테마", "보드 해외 종목 · 15분 지연", "🌏 글로벌 피어", "글로벌 피어 보기 →")}{_home_os(df, hist)}</div>')
+    part("뉴스", lambda: (lambda n: f'<div class="hm-card">{_hm_head("주요 뉴스", "오늘 강한 테마의 거래대금 1위 상승 종목")}{n}</div>' if n else "")(_home_news(T, S, m)))
+    try:
+        render_guru_quote()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def render_gauge(df: pd.DataFrame):
+    """🎛️ 계기판: 원칙 숫자 → 국면 카드 → 60거래일 흐름 → 금리·원자재."""
+    mn = market_now(df)
+    st.markdown(HM_CSS + DB_CSS + f'<div class="hm-card">{_hm_head("시장 계기판")}{_gauge_cards(mn)}{_gauge_src()}</div>'
+                f'<div class="db">{_now_card(mn)}</div>', unsafe_allow_html=True)
+    g = load_gauge()
+    if g and g["ok"] is not False and len(g["hist"]) > 5:
+        h = g["hist"]
+        with st.container(key="tm_box_gauge"):
+            st.markdown(_hm_head("최근 60거래일 흐름", "각 지표를 이 기간 최저 0 ~ 최고 100으로 맞춘 그림"), unsafe_allow_html=True)
+            nm = {"kospi": "코스피", "deposit": "예탁금", "credit": "신용잔고", "vkospi": "VKOSPI", "usdkrw": "원/달러", "top2": "집중도"}
+            pick = st.segmented_control("지표", list(nm.values()), selection_mode="multi", default=["코스피", "예탁금", "신용잔고", "VKOSPI"],
+                                        key="gg_pick", label_visibility="collapsed") or ["코스피"]
+            L = []
+            for k, lab in nm.items():
+                s_ = h[["date", k]].dropna()
+                if lab in pick and len(s_) > 2 and s_[k].max() > s_[k].min():
+                    L.append(pd.DataFrame({"date": s_["date"], "지표": lab, "값": s_[k], "위치": (s_[k] - s_[k].min()) / (s_[k].max() - s_[k].min()) * 100}))
+            if L:
+                dom = ["코스피", "예탁금", "신용잔고", "VKOSPI", "원/달러", "집중도"]
+                st.altair_chart(alt.Chart(pd.concat(L)).mark_line(strokeWidth=2).encode(
+                    x=alt.X("date:T", title=None, axis=alt.Axis(format="%m/%d", grid=False)), y=alt.Y("위치:Q", title=None),
+                    color=alt.Color("지표:N", scale=alt.Scale(domain=dom, range=["#111827", "#0E8F7E", "#D97706", "#7C3AED", "#1F66C9", "#C2185B"]),
+                                    legend=alt.Legend(orient="top", title=None)),
+                    tooltip=[alt.Tooltip("date:T", format="%Y.%m.%d", title="날짜"), "지표:N", alt.Tooltip("값:Q", format=",.2f")]).properties(height=280, background="transparent",
+                        padding={"left": 4, "right": 24, "top": 4, "bottom": 4}), width="stretch")
+            with st.expander("날짜별 숫자"):
+                t = h.sort_values("date", ascending=False).rename(columns={**{v: k for k, v in gauge.COLS.items()}, "date": "날짜"})
+                t["날짜"] = t["날짜"].dt.strftime("%Y-%m-%d")
+                st.dataframe(t.style.format({"코스피": "{:,.2f}", "신용잔고(조)": "{:.2f}", "신용/시총": "{:.2f}%", "예탁금(조)": "{:.1f}",
+                                             "원/달러": "{:,.0f}", "VKOSPI": "{:.2f}", "집중도": "{:.2f}%"}, na_rep="발표 전"), hide_index=True, width="stretch")
+        if g["pension"]:
+            cs = "".join(_gc(f'국민연금 {p["name"]}', f'{p["est"]:.1f}%', f'추정 · 목표 {p["target"]:.1f}% · 공식 {p["off"]:.1f}%({p["off_date"]})', p["est_date"][3:]) for p in g["pension"])
+            st.markdown(f'<div class="hm-card">{_hm_head("국민연금 비중", "그 사이트가 계산한 추정치 — 공식 발표가 아니에요")}<div class="gg">{cs}</div></div>', unsafe_allow_html=True)
+    rows = gauge.macro_rows(load_macro())
+    if not rows:
+        st.caption("금리·원자재 자료를 받는 중이에요.")
+        return
+    o = ""
+    for kind in dict.fromkeys(r["kind"] for r in rows):
+        o += f'<div class="gg-t">{kind}</div><div class="gg">'
+        for r in [x for x in rows if x["kind"] == kind]:
+            u = "%p" if r["rate"] else "%"
+            f = lambda v: "-" if v is None else f'<span style="color:{_sign_color(v)}">{v:+.2f}{u}</span>'  # noqa: E731,B023
+            val = f'{"$" if r["unit"] == "$" else ""}{r["last"]:,.{r["dec"]}f}{"%" if r["rate"] else ""}'
+            o += _gc(r["name"], val, f'전일 {f(r["chg"])} · 한 달 {f(r["m1"])}<br>1년 범위의 {r["pos"]:.0f}% 위치', f'{r["date"]:%m-%d}')
+        o += '</div>'
+    st.markdown(f'<div class="hm-card">{_hm_head("금리 · 달러 · 원자재", "야후 · 15분 안팎 지연")}{o}</div>', unsafe_allow_html=True)
+
+
+def render_index_flow(df: pd.DataFrame):
+    with st.container(key="snap_market"):              # 📸 스냅샷이 이 칸을 찍어요(snapshot.py)
+        render_market(df)
+    render_econ()
+
+
+def render_sector_page(df: pd.DataFrame, quotes: dict):
+    with st.container(key="snap_radar"):
+        render_radar(df[df["code"].map(_mkt) == market])
+    with st.container(key="snap_sector"):
+        render_sector_movers(df, quotes)
+
+
+def _tag(state: str) -> str:
+    c, b = STATE_C.get(state, STATE_C["제외"])
+    return f'<span class="tag" style="color:{c};background:{b}">{state}</span>'
+
+
+def _theme_detail(t: dict, S: pd.DataFrame, m: dict):
+    x = S[S["code"].isin(m["themes"].get(t["theme"], []))].sort_values("chg", ascending=False)
+    nh = lambda r: (f'<b style="color:{UP}">오늘 신고가</b>' if r["days_since_high"] == 0 and r["to_high"] < 3 else f'{r["to_high"]:.1f}% 남음')  # noqa: E731
+    rows = "".join(
+        f'<tr><td class="l"><a href="?chart={html.escape(r["code"])}" target="_self">{html.escape(str(r["name"]))}</a></td><td>{r["price"]:,.0f}</td>'
+        f'<td><b>{_pv(r["chg"])}</b></td><td>{_pv(r["r5"], 1)}</td><td>{_pv(r["r20"], 1)}</td><td>{_pv(r["r60"], 1)}</td>'
+        f'<td>{"-" if r["rs"] != r["rs"] else format(r["rs"], ".0f")}</td><td>{nh(r)}</td><td>{_sm_eok(r["tv5"])}</td></tr>' for r in x.to_dict("records"))
+    per = "".join(_gc(p, _pv(t[k], 2 if k == "chg" else 1), "") for p, k in thememap.PERIODS)
+    st.markdown(
+        f'<div class="hm-card">{_hm_head(html.escape(t["theme"]), _theme_asof(m))}'
+        f'<div style="margin:0 0 .7rem;font-size:.92rem">{_tag(t["state"])} {html.escape(t["why"])}</div><div class="gg">{per}</div>'
+        f'<div class="th-w"><table class="th-tb"><thead><tr><th class="l">종목 {len(x)}</th><th>현재가</th><th>오늘</th><th>5일</th><th>20일</th><th>60일</th>'
+        f'<th>RS</th><th>52주 신고가까지</th><th>5일 평균 대금</th></tr></thead><tbody>{rows}</tbody></table></div></div>', unsafe_allow_html=True)
+
+
+def render_theme_map(df: pd.DataFrame, histories: dict, quotes: dict):
+    """🗺️ 테마 지도: 지도 → 고른 테마 종목 → 신호 4칸 → 전체 순위."""
+    st.markdown(HM_CSS, unsafe_allow_html=True)
+    T, S, m = theme_data(df, histories, quotes)
+    if T.empty:
+        st.info("전 종목 일봉을 받는 중이에요. 1분 안에 나타나요.")
+        return
+    names = T["theme"].tolist()
+    if st.session_state.get("theme_pick") not in names:
+        st.session_state["theme_pick"] = None
+    pick = st.selectbox("테마 고르기", names, index=None, key="theme_pick", placeholder="테마를 고르면 종목이 바로 나와요(지도 칸을 눌러도 돼요)",
+                        label_visibility="collapsed")
+    if pick:
+        _theme_detail(T[T["theme"] == pick].iloc[0].to_dict(), S, m)
+    _theme_map_card(T, S, m, 60, "page", False)
+    R = T.to_dict("records")
+    f = lambda v: 0 if v is None or v != v else v  # noqa: E731
+    lead = [r for r in R if r["lead"]]
+    cand = sorted((r for r in R if r["state"] == "후보"), key=lambda r: (-r["nh"], -f(r["rs"])))
+    hot = sorted((r for r in R if r["hot"]), key=lambda r: -f(r["d20"]))[:6]
+    ds = sorted((r for r in R if r["dshare"] == r["dshare"]), key=lambda r: -r["dshare"])
+
+    def box(title, sub, rows, sf_, vf):
+        body = "".join(f'<a class="ln-r" href="{_theme_url(r["theme"])}" target="_self"><div><b>{html.escape(r["theme"])}</b><small>{html.escape(sf_(r))}</small></div>'
+                       f'<div class="v">{vf(r)}</div></a>' for r in rows)
+        return f'<div class="hm-card">{_hm_head(title, sub)}{body or "<small>지금은 해당하는 테마가 없어요.</small>"}</div>'
+    money = lambda r: f'비중 {r["share"]:.2f}% · 거래대금 {f(r["tvx"]):.2f}배'  # noqa: E731
+    pp = lambda r: f'{r["dshare"]:+.2f}%p<small>5일 {_pv(r["r5"], 1)}</small>'  # noqa: E731
+    st.markdown(
+        '<div class="hm-2">'
+        + box("주도 · 후보", "내 원칙으로 볼 테마", (lead + cand)[:6], lambda r: r["why"], lambda r: _tag(r["state"]) + f'<small>오늘 {_pv(r["chg"])}</small>')
+        + box("과열", f"20일선에서 +{thememap.HOT_DIST:.0f}%↑ — 추격 금지", hot, lambda r: f'RS {f(r["rs"]):.0f} · 20일 {f(r["r20"]):+.0f}%', lambda r: f'+{r["d20"]:.0f}%<small>20일선 거리</small>')
+        + box("돈이 몰리는 테마", "거래대금 비중이 직전 5일보다 커진 순", ds[:6], money, pp)
+        + box("돈이 빠지는 테마", "비중이 줄어든 순", ds[::-1][:6], money, pp) + '</div>', unsafe_allow_html=True)
+    with st.container(key="tm_box_rank"):
+        st.markdown(_hm_head("전체 테마 순위", f'{len(T)}개 · 종목 5개 이상 · 열 이름을 누르면 정렬'), unsafe_allow_html=True)
+        only = st.toggle("주도 · 후보만", key="th_only")
+        k20 = m["k20"]
+        V = T[T["state"].isin(["주도", "후보"])] if only else T
+        V = V.sort_values("chg", ascending=False)
+        view = pd.DataFrame({"테마": V["theme"], "판정": V["state"], "오늘": V["chg"], "5일": V["r5"], "20일": V["r20"], "60일": V["r60"], "1년": V["r250"],
+                             "코스피 대비(20일)": V["r20"] - k20 if k20 is not None else np.nan, "RS 중앙값": V["rs"], "신고가(5일)": V["nh"],
+                             "상승": V["up"], "종목": V["n"], "5일 평균 대금(억)": V["tv5"] / 1e8, "이유": V["why"]})
+        pc = ["오늘", "5일", "20일", "60일", "1년", "코스피 대비(20일)"]
+        st.dataframe(view.style.format({**{c: "{:+.1f}%" for c in pc}, "오늘": "{:+.2f}%", "RS 중앙값": "{:.0f}", "5일 평균 대금(억)": "{:,.0f}"}, na_rep="-")
+                     .map(_won_c, subset=pc), hide_index=True, width="stretch", height=520, column_config={"테마": st.column_config.Column(pinned=True)})
+        st.caption(f"👑·주도 = 5일 안 52주 신고가 뒤 지금도 고가 {data.LEAD_RULES['hold_pct']:.0f}% 안인 종목 {min_count}개↑ + RS 중앙값 {data.LEAD_RULES['min_med_rs']}↑ + 대장주 · "
+                   "후보 = RS 60↑·코스피보다 강함·신고가 1개↑ · 관심 = 강하지만 신고가 없음. 시가총액을 확인한 종목만 신고가 종목으로 세요.")
+
+
+def render_principle_strip(df: pd.DataFrame, histories: dict, quotes: dict):
+    """홈·매매 판단이 아닌 화면 위 한 줄: 어디서 보든 내 원칙의 지금 답이 먼저 보이게."""
+    hist = load_indexes()
+    bits, oks = [], []
+    for n, sym in data.MARKETS.items():
+        sm = data.index_summary(hist.get(sym, (data.empty_frame(), None))[0]) or {}
+        a = sm.get("above60")
+        oks.append(a)
+        c = "#15803D" if a else ("#C0262E" if a is False else "#6B7280")
+        bits.append(f'<span>{n} 60일선 <b style="color:{c}">{"-" if a is None else ("위" if a else "아래")} {sm.get("dist60") or 0:+.1f}%</b></span>')
+    nl = len(lead_groups(df))
+    bits.append(f'<span>주도섹터 <b style="color:{"#15803D" if nl else "#C0262E"}">{nl}개</b></span>')
+    sg = _ia_sig(df, histories, quotes).get("signals") or []
+    bits.append(f'<span>원칙 매수 신호 <b style="color:{"#15803D" if sg else "#6B7280"}">{len(sg)}종목</b></span>')
+    if False in oks or not nl:
+        r = ("#B45309", "돌파 본매매 쉼" + (" — 정찰병 크기만" if nl else " — 주도섹터 없음"))
+    elif None in oks:
+        r = ("#6B7280", "지수 확인 중")
+    else:
+        r = ("#15803D", "본매매 가능 구간")
+    st.markdown(HM_CSS + f'<div class="pstrip"><b>내 원칙</b>{"".join(bits)}<a class="r" href="{_tab_url("🧭 매매 판단")}" target="_self" '
+                f'style="color:{r[0]};text-decoration:none">{r[1]} →</a></div>', unsafe_allow_html=True)
+
+
+# ─────────────────────────── 메인 메뉴: 메뉴 6개 → 칸 → 보기(nav.py) ───────────────────────────
 NAV_DESC = {
+    "🎛️ 계기판": "내 원칙이 보는 숫자와 시장 온도(예탁금·신용·변동성·금리·원자재)", "🏛️ 지수·수급": "코스피·코스닥 · 투자자별 수급 · 환율·금리 차트",
+    "🗺️ 테마 지도": "네이버 테마 전체의 등락·돈·신고가를 내 원칙으로 판정", "🧩 테마 쏠림": "상승 종목 · 거래대금 · 수급이 어느 테마에 몰렸나",
+    "🔥 섹터 강세": "규칙을 통과한 주도섹터와 오늘 돈이 몰린 섹터", "🧭 매매 판단": "국면 → 60일선 → 주도섹터 → 종목 → 리스크 순서로 지금 살지 말지",
     "📋 리스트": "공부 자료 속 종목 전체 — 현재가·신고가 거리·수급", "⭐ 내 종목": "내(친구) 관심종목과 포트폴리오",
     "🕯️ 차트": "종목 검색 → 일·주·월봉 차트", "📥 리포트": "리포트를 넣으면 종목이 보드에 반영",
     "💼 내 보유": "보유 종목을 내 원칙으로 점검", "👀 보유 살피기": "보유 종목 실시간 수급·뉴스 + AI 판단",
@@ -13453,60 +13952,68 @@ NAV_DESC = {
     "🚦 시장 신호": "FTD·분산일로 본 시장 국면 + 견조주", "📉 하락장 점검": "과대낙폭 vs 버티는 종목 — 섹터 점검(제주바람)", "🧭 시나리오": "시장 시나리오별 대응", "📣 실적·지분": "최근 분기 어닝 서프라이즈 · VC·펀드 지분 확대",
     "💵 현금창출": "저CAPEX·매출 성장·FCF 증가·낮은 부채 — 스스로 번 현금으로 크는 기업",
 }
-_NAV_OF = {t: gi for gi, (_, ts) in enumerate(NAV_GROUPS) for t in ts}
-_TAB_IDX = {t: i for i, t in enumerate(t for _, ts in NAV_GROUPS for t in ts)}
+_TAB_IDX = nav.INDEX
 
 
 def main_nav() -> str:
-    """1줄: 6개 묶음 카드 · 2줄: 고른 묶음의 탭 알약 · 3줄: 지금 탭 한 줄 설명. 보고 있는 탭만 계산해요.
-    ⚡ 탭이 전 탭으로 되돌아가던 원인과 고친 방법:
-      예전엔 누를 때마다 '콜백'이 지금 탭을 바꾸고, 매번 서버가 두 선택 막대 값을 다시 써 넣었어요.
-      그러다 자동 새로고침·바쁜 화면 때문에 신호 여러 개가 한꺼번에 도착하면 묶음 막대와 탭 막대가 서로 다른 값을 내서
-      📋 리스트 같은 전 탭으로 돌아갔어요.
-    → 이제 콜백 없이 '화면의 막대 값'만 믿어요(가장 마지막에 누른 값이 이겨요).
-      서버가 막대 값을 써 넣는 건 처음 켤 때와 다른 곳(차트 링크 등)에서 탭을 옮길 때뿐이에요."""
+    """1줄: 메뉴 6개 · 2줄: 메뉴 안의 칸 · 3줄: 칸 안의 보기(2개 이상일 때만). 보고 있는 화면만 계산해요.
+    ⚡ 콜백 없이 '화면의 막대 값'만 믿어요(가장 마지막에 누른 값이 이겨요). 서버가 막대 값을 써 넣는 건 처음 켤 때와
+      다른 곳(카드 링크·검색 등)에서 화면을 옮길 때뿐이에요 — 전 화면으로 되돌아가던 문제를 막아요."""
     ss = st.session_state
-    groups = [g for g, _ in NAV_GROUPS]
-    try:                          # 매매 보드 안 링크(?tab=탭 이름)로 탭 이동
-        qt = st.query_params.get("tab")
+    try:                          # 앱 안 링크(?tab=탭 이름&theme=테마)로 이동
+        qt, qh = st.query_params.get("tab"), st.query_params.get("theme")
         if qt:
-            if qt in _NAV_OF:
+            if qt in nav.WHERE:
                 ss["main_tab_sel"] = qt
             del st.query_params["tab"]
+        if qh:
+            ss["theme_pick"] = qh
+            del st.query_params["theme"]
     except Exception:  # noqa: BLE001
         pass
     want = ss.get("main_tab_sel")
-    if want not in _NAV_OF:
-        # 서버가 다시 켜지거나 연결이 끊겼다 이어져도 보던 탭으로 돌아오게(주소 끝 ?t= 에 기억)
+    if want not in nav.WHERE:
+        # 서버가 다시 켜지거나 연결이 끊겼다 이어져도 보던 화면으로 돌아오게(주소 끝 ?t= 에 기억)
         try:
             qt = st.query_params.get("t")
         except Exception:  # noqa: BLE001
             qt = None
-        want = qt if qt in _NAV_OF else NAV_GROUPS[0][1][0]
-    last = ss.setdefault("nav_last", {})
-    if want != ss.get("_nav_seen"):                 # 처음이거나, 다른 곳에서 탭을 옮겼을 때만 막대 값을 맞춰요
-        wg = _NAV_OF[want]
-        ss["nav_group"] = groups[wg]
-        ss[f"nav_tab_{wg}"] = want
-        last[wg] = want
-    g = ss.get("nav_group")
-    gi = groups.index(g) if g in groups else _NAV_OF[want]
-    if ss.get(f"nav_tab_{gi}") not in NAV_GROUPS[gi][1]:   # 이 묶음 탭 막대를 새로 그릴 때: 그 묶음에서 마지막에 본 탭
-        ss[f"nav_tab_{gi}"] = last.get(gi) or NAV_GROUPS[gi][1][0]
-    with st.container(key="main_nav"):
+        want = qt if qt in nav.WHERE else nav.HOME
+    last = ss.setdefault("nav_last6", {})           # {메뉴 번호: 마지막 칸, (메뉴, 칸): 마지막 보기}
+
+    def remember(tab):
+        p, q = nav.WHERE[tab]
+        last[p], last[(p, q)] = q, tab
+        return p, q
+    if want != ss.get("_nav_seen"):                 # 처음이거나, 다른 곳에서 화면을 옮겼을 때만 막대 값을 맞춰요
+        p, q = remember(want)
+        ss["nav_group"], ss[f"nav_tab_{p}"], ss[f"nav_leaf_{p}_{q}"] = nav.PAGES[p], nav.NAV[p][1][q][0], want
+
+    def bar(lab, opts, key, **kw):
         try:
-            g = st.segmented_control("묶음", groups, key="nav_group", label_visibility="collapsed", required=True,
-                                     width="stretch")
-        except TypeError:          # 예전 Streamlit(width 없음)
-            g = st.segmented_control("묶음", groups, key="nav_group", label_visibility="collapsed", required=True)
-        cur = st.segmented_control("탭", NAV_GROUPS[gi][1], key=f"nav_tab_{gi}", label_visibility="collapsed",
-                                   required=True)
-        if cur not in _NAV_OF:
-            cur = last.get(gi) or NAV_GROUPS[gi][1][0]
-        st.markdown(f'<div class="nav-desc"><b>{html.escape(cur)}</b> — {html.escape(NAV_DESC.get(cur, ""))}</div>',
-                    unsafe_allow_html=True)
+            return st.segmented_control(lab, opts, key=key, label_visibility="collapsed", required=True, **kw)
+        except TypeError:          # 예전 Streamlit(required 없음)
+            return st.segmented_control(lab, opts, key=key, label_visibility="collapsed", **kw)
+    with st.container(key="main_nav"):
+        g = bar("메뉴", nav.PAGES, "nav_group")
+        p = nav.PAGES.index(g) if g in nav.PAGES else nav.WHERE[want][0]
+        secs = [n for n, _ in nav.NAV[p][1]]
+        q = 0
+        if len(secs) > 1:
+            if ss.get(f"nav_tab_{p}") not in secs:
+                ss[f"nav_tab_{p}"] = secs[last.get(p, 0)]
+            x = bar("칸", secs, f"nav_tab_{p}")
+            q = secs.index(x) if x in secs else last.get(p, 0)
+        tabs = nav.NAV[p][1][q][1]
+        cur = tabs[0]
+        if len(tabs) > 1:
+            k = f"nav_leaf_{p}_{q}"
+            if ss.get(k) not in tabs:
+                ss[k] = last.get((p, q), tabs[0])
+            x = bar("보기", tabs, k, format_func=nav.label)
+            cur = x if x in tabs else last.get((p, q), tabs[0])
+    remember(cur)
     ss["main_tab_sel"] = ss["_nav_seen"] = cur
-    last[gi] = cur
     try:
         if st.query_params.get("t") != cur:
             st.query_params["t"] = cur
@@ -13593,40 +14100,14 @@ def render_board():
     leaders_now = {g for g, _ in lead_groups(df)}
     trends_all, fins_all = load_trends_all(), load_fins_all()
     _TRENDS_BG["v"] = trends_all
-    try:
-        render_guru_quote()                                 # 🕯 오늘의 투자 명언(하루 하나)
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        render_trade_board(df, histories, quotes)          # 🎯 이 앱의 목적: 지금 살 종목·왜·보유 대응
-    except Exception as _e:  # noqa: BLE001 — 매매 보드가 실패해도 나머지 보드는 계속
-        st.caption(f"매매 보드를 그리지 못했어요({type(_e).__name__}: {_e}).")
-        render_buy_alert(df, histories, quotes)
-    hp = home_panel_pick()                             # 📂 시장 · 경제지표 · 섹터 · 주도섹터 — 켠 칸만 그려요
-    if "market" in hp:
-        with st.container(key="snap_market"):          # 📸 아침 10시 스냅샷이 이 칸을 찍어요(snapshot.py)
-            render_market(df)
-    if "econ" in hp:
-        try:
-            render_econ()                               # 📈 일일 경제지표(KOSPI · 원/달러 · 국고채 10년)
-        except Exception as _e:  # noqa: BLE001
-            st.caption(f"경제지표 차트를 그리지 못했어요({type(_e).__name__}).")
-    if "flow3" in hp:
-        try:
-            with st.container(key="snap_flow3"):
-                render_flow3(df, trends_all)            # 🧩 상승 확산 · 거래대금 · 수급이 어느 테마에 몰렸나(3열)
-        except Exception as _e:  # noqa: BLE001
-            st.caption(f"테마 쏠림 보드를 그리지 못했어요({type(_e).__name__}).")
-    if "sector" in hp:
-        try:
-            with st.container(key="snap_sector"):
-                render_sector_movers(df, quotes)
-        except Exception as _e:  # noqa: BLE001 — 첫 화면 카드가 실패해도 나머지 보드는 계속
-            st.caption(f"섹터 강세 카드를 그리지 못했어요({type(_e).__name__}).")
-    if "radar" in hp:
-        with st.container(key="snap_radar"):
-            render_radar(df[df["code"].map(_mkt) == market])
     jobs = {
+        "🏠 홈": lambda: render_home(df, histories, quotes),
+        "🧭 매매 판단": lambda: render_trade_board(df, histories, quotes),
+        "🎛️ 계기판": lambda: render_gauge(df),
+        "🏛️ 지수·수급": lambda: render_index_flow(df),
+        "🗺️ 테마 지도": lambda: render_theme_map(df, histories, quotes),
+        "🧩 테마 쏠림": lambda: _snap_flow3(df, trends_all),
+        "🔥 섹터 강세": lambda: render_sector_page(df, quotes),
         "📋 리스트": lambda: render_list(df, histories, quote_error, shares_store, fins_all),
         "⭐ 내 종목": lambda: render_watch_tab(df, quotes, histories),
         "💼 내 보유": lambda: render_holdings_tab(df, quotes),
@@ -13661,8 +14142,14 @@ def render_board():
         "🌙 종가배팅": lambda: render_zongbae(df),
     }
     MAIN_TABS_LAZY["v"] = True
+    st.session_state["_strip_job"] = lambda: render_principle_strip(df, histories, quotes)
     st.session_state["_tab_jobs"] = jobs          # ⚡ 탭 칸(따로 도는 조각)이 이 표(df)를 그대로 써요
     _prefetch_scan_quotes()
+
+
+def _snap_flow3(df, trends_all):
+    with st.container(key="snap_flow3"):
+        render_flow3(df, trends_all)                # 🧩 상승 확산 · 거래대금 · 수급이 어느 테마에 몰렸나(3열)
 
 
 def _prefetch_scan_quotes() -> None:
@@ -13698,11 +14185,18 @@ def _render_tab_area():
     if not jobs:
         st.info("보드를 준비하는 중이에요. 잠시만요…")
         return
+    if cur not in (nav.HOME, "🧭 매매 판단"):        # 어느 화면이든 원칙의 답을 먼저
+        try:
+            (st.session_state.get("_strip_job") or (lambda: None))()
+        except Exception as _e:  # noqa: BLE001
+            _log_tab_err("원칙 한 줄", _e)
+        if NAV_DESC.get(cur):
+            st.markdown(f'<div class="nav-desc"><b>{html.escape(nav.label(cur))}</b> — {html.escape(NAV_DESC[cur])}</div>', unsafe_allow_html=True)
     with st.container(key="main_body"):
         _t0 = rss_mb()
         try:
             with st.container(key=f"tabin_{_TAB_IDX.get(cur, 0)}"):     # 탭마다 새 칸 → 바뀔 때 부드럽게 나타나요
-                jobs.get(cur, jobs["📋 리스트"])()
+                jobs.get(cur, jobs[nav.HOME])()
         except Exception as _e:  # noqa: BLE001 — 한 탭이 실패해도 앱이 처음 화면으로 튕기지 않게
             st.warning(f"'{cur}' 탭을 그리는 중 문제가 생겼어요({type(_e).__name__}). 잠시 뒤 다시 눌러 주세요. "
                        "다른 탭은 그대로 쓸 수 있어요.")
@@ -13807,6 +14301,10 @@ def render_list(df, histories, quote_error, shares_store, fins_all=None):
     render_checks(df, quote_error, shares_store)
 
 
-theme.header("밸류체인 신고가 보드", "공부 자료 속 종목 · 52주 신고가 · 거래대금 흐름을 한눈에", "📈 실시간")
-st.fragment(render_board, run_every=REFRESH[refresh_label])()
-st.fragment(render_tab_area, run_every=REFRESH[refresh_label])()   # ⚡ 메뉴·탭은 따로(누르면 이 칸만)
+theme.header("밸류체인 신고가 보드", "추세추종 원칙으로 보는 오늘의 시장")
+_page = st.container(key="page_slot")      # 메뉴·화면은 위, 데이터 상태 줄은 아래에 보여요(계산은 데이터가 먼저)
+_state = st.container(key="state_slot")
+with _state:
+    st.fragment(render_board, run_every=REFRESH[refresh_label])()
+with _page:
+    st.fragment(render_tab_area, run_every=REFRESH[refresh_label])()   # ⚡ 메뉴·화면은 따로(누르면 이 칸만)

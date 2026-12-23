@@ -1,9 +1,9 @@
 """📸 아침 10시 · 오후 3시 스냅샷 — 첫 화면의 주요 칸을 진짜 브라우저(크롬, 화면 없이)로 찍어 PNG로 남겨요.
 
 찍는 장면(효석이 고른 4장 12/8 + 4장 12/22):
-  0_투자명언   = 🕯 오늘의 투자 명언 카드('의미 보기'를 펼쳐서)                              [첫 화면 .gq-card]
-  1_테마쏠림   = 🧩 상승 확산 · 거래대금 · 외국인+기관 수급 3열(현재가 · 신고가 돌파 포함)  [첫 화면 .st-key-snap_flow3]
-  2_지수       = 🏛️ 시장(코스피·코스닥 카드 · 오늘의 시장)                               [첫 화면 .st-key-snap_market]
+  0_투자명언   = 🕯 오늘의 투자 명언 카드('의미 보기'를 펼쳐서)                              [🏠 홈 .gq-card]
+  1_테마쏠림   = 🧩 상승 확산 · 거래대금 · 외국인+기관 수급 3열(현재가 · 신고가 돌파 포함)  [테마 → 돈의 흐름 .st-key-snap_flow3]
+  2_지수       = 🏛️ 시장(코스피·코스닥 카드 · 오늘의 시장)                               [시장 → 지수·수급 .st-key-snap_market]
   3_인더스트리액션 = 🏭 인더스트리 액션 탭                                                  [?t=탭 → .st-key-main_body]
   4_52주최대거래량 = 🔊 52주 최대 거래량 탭(위쪽 카드)                                       [?t=탭 → .st-key-main_body]
   5_신고가후보 = 🏁 신고가 후보 탭(후보 카드 4칸 + 상세 리스트 위쪽)                         [?t=탭 → .st-key-main_body]
@@ -23,19 +23,21 @@ import time
 
 from playwright.sync_api import sync_playwright
 
+import nav
+
 APP = os.environ.get("APP_URL", "https://hyoseok.streamlit.app").rstrip("/")
 APP_PATH = os.environ.get("APP_PATH", "/~/+/")   # Streamlit Cloud: 바깥 틀 없이 앱만
 # (파일 이름, 주소 뒤 ?…, 찍을 칸, 최대 높이 px) — 순서 = 보내는 순서
 SHOTS = [
-    # ⚡ 첫 네 장은 한 화면(첫 화면 칸 + 인더스트리 액션 탭)에서, 나머지는 같은 화면에서 탭 버튼만 눌러 찍어요
-    ("0_투자명언", "hp=market,flow3&t=🏭 인더스트리 액션", ".gq-card", 900),
-    ("1_테마쏠림", "hp=market,flow3&t=🏭 인더스트리 액션", ".st-key-snap_flow3", 4000),
-    ("2_지수", "hp=market,flow3&t=🏭 인더스트리 액션", ".st-key-snap_market", 2000),
-    ("3_인더스트리액션", "hp=market,flow3&t=🏭 인더스트리 액션", ".st-key-main_body", 2600),
-    ("4_52주최대거래량", "hp=none&t=🔊 52주 최대 거래량", ".st-key-main_body", 2000),
-    ("5_신고가후보", "hp=none&t=🏁 신고가 후보", ".st-key-main_body", 1500),
-    ("6_거래량폭발", "hp=none&t=💥 거래량 폭발", ".st-key-main_body", 1300),
-    ("7_주도주RS", "hp=none&t=👑 주도주 찾기", ".st-key-main_body", 1500),
+    # ⚡ 처음 한 번만 새로 열고, 나머지는 같은 화면에서 메뉴 버튼만 눌러 옮겨 찍어요(메뉴 구조 = nav.py)
+    ("0_투자명언", "t=🏠 홈", ".gq-card", 900),
+    ("1_테마쏠림", "t=🧩 테마 쏠림", ".st-key-snap_flow3", 4000),
+    ("2_지수", "t=🏛️ 지수·수급", ".st-key-snap_market", 2000),
+    ("3_인더스트리액션", "t=🏭 인더스트리 액션", ".st-key-main_body", 2600),
+    ("4_52주최대거래량", "t=🔊 52주 최대 거래량", ".st-key-main_body", 2000),
+    ("5_신고가후보", "t=🏁 신고가 후보", ".st-key-main_body", 1500),
+    ("6_거래량폭발", "t=💥 거래량 폭발", ".st-key-main_body", 1300),
+    ("7_주도주RS", "t=👑 주도주 찾기", ".st-key-main_body", 1500),
 ]
 SCOPE = os.environ.get("SNAP_SCOPE", "").strip()
 KST = dt.timezone(dt.timedelta(hours=9))
@@ -128,18 +130,16 @@ def _click_exact(pg, scope_sel: str, text: str) -> bool:
 
 def goto_tab(pg, tab: str, sel: str) -> bool:
     """⚡ 새로 열지 않고 같은 화면에서 탭 버튼만 눌러 옮겨요(새로 열면 범위가 기본으로 돌아가 '전체'를 다시 계산해서 느려요)."""
-    nav = ".st-key-main_nav"
-    if not pg.locator(nav).count():
+    where = nav.path(tab)
+    if not where or not pg.locator(".st-key-main_nav").count():
         return False
-    if not _click_exact(pg, nav, tab):
-        groups = pg.locator(".st-key-nav_group button")
-        names = [groups.nth(i).inner_text().strip() for i in range(groups.count())]
-        for g in names:                                  # 다른 묶음에 있으면 묶음을 차례로 눌러 찾기
-            _click_exact(pg, ".st-key-nav_group", g)
-            if _click_exact(pg, nav, tab):
-                break
-        else:
-            return False
+    page, sec, leaf = where
+    if not _click_exact(pg, ".st-key-nav_group", page):
+        return False
+    if len(nav.NAV[nav.PAGES.index(page)][1]) > 1 and not _click_exact(pg, '[class*="st-key-nav_tab_"]', sec):
+        return False
+    if leaf and not _click_exact(pg, '[class*="st-key-nav_leaf_"]', leaf):
+        return False
     pg.wait_for_selector(sel, timeout=600_000)
     wait_idle(pg)
     return True
@@ -184,7 +184,7 @@ def shoot(pg, sel: str, path: str, max_h: int) -> bool:
     el = pg.locator(sel)
     if not el.count():
         return False
-    pg.add_style_tag(content='[data-testid="stStatusWidget"],[data-testid="stToolbar"],header,.hp-jump{display:none!important}'
+    pg.add_style_tag(content='[data-testid="stStatusWidget"],[data-testid="stToolbar"],header{display:none!important}.st-key-main_nav{position:static!important}'
                              '[class*="st-key-snap_"],.st-key-main_body{padding-bottom:28px;overflow:visible!important}')
     for _ in range(2):                   # 칸 전체가 한 화면에 들어오게(바꾼 뒤 다시 재서 한 번 더)
         box = el.first.bounding_box() or {"height": 900}
