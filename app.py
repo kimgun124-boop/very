@@ -1668,11 +1668,37 @@ def ui_now() -> bool:
     return any(t - x < 30 for x in list(_UI["run"].values()))
 
 
+_SLOW = data.__dict__.setdefault("_SLOW_LOG", [])       # 화면이 1초 넘게 멈춘 자리(주소 뒤에 ?perf=1 을 붙이면 맨 아래에 보여요)
+
+
+def _slow_watch(rid: int, tid: int) -> None:
+    """화면 그리기가 1.5초를 넘기면 어느 함수에서 기다리는지 0.5초마다 적어 둬요(함수 이름·줄 번호만)."""
+    def work():
+        time.sleep(1.5)
+        t0, seen = _UI["run"].get(rid), {}
+        while rid in _UI["run"] and time.time() - (t0 or 0) < 90:
+            f, path = sys._current_frames().get(tid), []
+            while f is not None:
+                p = f.f_code.co_filename
+                if "/very/" in p or "/mount/src/" in p or len(path) < 2:
+                    path.append(f"{os.path.basename(p)}:{f.f_lineno} {f.f_code.co_name}")
+                f = f.f_back
+            k = " < ".join(path[:7])
+            seen[k] = seen.get(k, 0) + 0.5
+            time.sleep(0.5)
+        if seen:
+            _SLOW.append((data.now_kst().strftime("%H:%M:%S"), round(time.time() - (t0 or 0), 1),
+                          sorted(seen.items(), key=lambda kv: -kv[1])[:8]))
+            del _SLOW[:-25]
+    threading.Thread(target=work, daemon=True).start()
+
+
 class ui_busy:
     """화면을 그리는 동안 표시해 두면, 뒤에서 전 종목을 받는 일꾼들이 잠깐 비켜 줘요(파이썬은 한 번에 한 일만 해서
     뒤 작업이 바쁘면 탭 화면이 몇 초씩 늦게 떴어요)."""
     def __enter__(self):
         _UI["run"][id(self)] = time.time()
+        _slow_watch(id(self), threading.get_ident())
         return self
 
     def __exit__(self, *a):
@@ -14555,9 +14581,15 @@ def _trim_bg() -> None:
     threading.Thread(target=work, daemon=True).start()
 
 
+_PERF_LOG = data.__dict__.setdefault("_PERF_LOG", [])
+
+
 def _perf(name: str, t0: float) -> None:
     """느린 곳을 서버 기록에 남겨요(1초 넘거나 PERF=1일 때만)."""
     d = time.time() - t0
+    if d > 0.7:
+        _PERF_LOG.append(f"{data.now_kst():%H:%M:%S} {'뒤' if getattr(_TL, 'warm', False) else '앞'} {name} {d:.1f}초")
+        del _PERF_LOG[:-200]
     if d > 1.0 or os.environ.get("PERF"):
         try:
             os.write(1, f"[PERF] {name} {d:.2f}s\n".encode())
@@ -14649,3 +14681,7 @@ with _state:
 _wait.empty()
 with _page:
     st.fragment(render_tab_area, run_every=REFRESH[refresh_label])()   # ⚡ 메뉴·화면은 따로(누르면 이 칸만)
+if st.query_params.get("perf"):
+    st.fragment(lambda: st.code("\n".join([" · ".join(f"{k} {time.time() - v['t']:.0f}초 전" for k, v in [("자료", x) for x in _prod_store()["items"].values()])]
+                + [f"{a} {b}초\n" + "\n".join(f"   {v:>5.1f}  {k}" for k, v in c) for a, b, c in reversed(_SLOW)]
+                + _PERF_LOG[-60:][::-1]) or "느린 기록 없음"), run_every=5)()
