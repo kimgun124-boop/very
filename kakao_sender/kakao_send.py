@@ -41,7 +41,7 @@ try:
 except Exception:  # noqa: BLE001
     pass
 
-VERSION = "2026-12-22j"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
+VERSION = "2026-12-23k"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
 ROOM = os.environ.get("KAKAO_ROOM", "시황 및 정보 전달 카톡방")      # 카톡방 이름(창 제목과 똑같이)
 BASE = "https://raw.githubusercontent.com/kimgun124-boop/very/snapshots"
 APP = "https://hyoseok.streamlit.app"
@@ -60,8 +60,25 @@ def log(msg: str) -> None:
         f.write(line + "\n")
 
 
+def _token() -> str:
+    """저장소가 비공개일 때 쓰는 읽기 전용 열쇠: 이 폴더의 token.txt 또는 환경변수 KAKAO_GH_TOKEN."""
+    try:
+        with open(os.path.join(HERE, "token.txt"), encoding="utf-8-sig") as f:
+            return f.read().strip()
+    except OSError:
+        return os.environ.get("KAKAO_GH_TOKEN", "").strip()
+
+
 def get(url: str) -> bytes | None:
-    req = urllib.request.Request(f"{url}?t={int(time.time())}", headers={"User-Agent": "kakao-sender", "Cache-Control": "no-cache"})
+    tok = _token()
+    head = {"User-Agent": "kakao-sender", "Cache-Control": "no-cache"}
+    if tok:                                  # 비공개 저장소: GitHub API로 같은 파일을 받아요
+        path = url[len(BASE):].lstrip("/")
+        url = f"https://api.github.com/repos/kimgun124-boop/very/contents/{path}?ref=snapshots&t={int(time.time())}"
+        head.update({"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github.raw+json"})
+    else:
+        url = f"{url}?t={int(time.time())}"
+    req = urllib.request.Request(url, headers=head)
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return r.read()

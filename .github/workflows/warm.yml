@@ -43,7 +43,7 @@ jobs:
           cp /tmp/warm.npz .
           if [ -f /tmp/scan.npz ]; then cp /tmp/scan.npz .; else
             # 전 종목 묶음을 이번에 못 만들었으면 지난 묶음을 그대로 둬요(앱이 오래된 묶음은 알아서 안 써요)
-            curl -sfL -o scan.npz "https://raw.githubusercontent.com/${{ github.repository }}/warm/scan.npz" || rm -f scan.npz; fi
+            curl -sfL -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github.raw+json" -o scan.npz "https://api.github.com/repos/${{ github.repository }}/contents/scan.npz?ref=warm" || rm -f scan.npz; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git add warm.npz

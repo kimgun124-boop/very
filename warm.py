@@ -141,6 +141,31 @@ def unpack(raw: bytes) -> dict:
     return {"hist": hist, "shares": json.loads(str(z["shares"])), "h52": json.loads(str(z["h52"])), "meta": meta, **frames}
 
 
+def _token() -> str:
+    """비공개 저장소를 읽을 열쇠: 환경변수 WARM_TOKEN(GitHub Actions) → Streamlit Secrets의 GITHUB_TOKEN."""
+    t = os.environ.get("WARM_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    if not t:
+        try:
+            import streamlit as st
+            t = st.secrets.get("GITHUB_TOKEN") or ""
+        except Exception:  # noqa: BLE001
+            t = ""
+    return str(t)
+
+
+def _download(url: str, timeout: float) -> bytes:
+    """공개 주소로 먼저 받고, 저장소가 비공개라 안 보이면(404) 열쇠로 받아요."""
+    import re
+    import requests
+    r = requests.get(url, timeout=timeout)
+    m = re.match(r"https://raw\.githubusercontent\.com/([^/]+/[^/]+)/([^/]+)/(.+)$", url)
+    if r.status_code in (401, 403, 404) and m and _token():
+        r = requests.get(f"https://api.github.com/repos/{m[1]}/contents/{m[3]}", params={"ref": m[2]}, timeout=timeout,
+                         headers={"Authorization": f"Bearer {_token()}", "Accept": "application/vnd.github.raw+json"})
+    r.raise_for_status()
+    return r.content
+
+
 def load(data_version: str | None = None, timeout: float = 12.0) -> dict:
     """묶음을 받아 풀어요. 못 쓰면 {}(앱은 예전처럼 처음부터 받아요)."""
     try:
@@ -149,9 +174,7 @@ def load(data_version: str | None = None, timeout: float = 12.0) -> dict:
             with open(URL[7:], "rb") as f:
                 raw = f.read()
         else:
-            r = requests.get(URL, timeout=timeout)
-            r.raise_for_status()
-            raw = r.content
+            raw = _download(URL, timeout)
         got = unpack(raw)
     except Exception as exc:  # noqa: BLE001
         return {"error": f"{exc.__class__.__name__}: {exc}"[:200]}
@@ -251,9 +274,7 @@ def load_scan(data_version: str | None = None, timeout: float = 25.0) -> dict:
             with open(SCAN_URL[7:], "rb") as f:
                 raw = f.read()
         else:
-            r = requests.get(SCAN_URL, timeout=timeout)
-            r.raise_for_status()
-            raw = r.content
+            raw = _download(SCAN_URL, timeout)
         got = unpack_scan(raw)
     except Exception as exc:  # noqa: BLE001
         return {"error": f"{exc.__class__.__name__}: {exc}"[:200]}

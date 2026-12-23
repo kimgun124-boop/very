@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-NAV_VERSION = "2026-12-23-nav7"
+NAV_VERSION = "2026-12-23-nav8"
 HOME = "🏠 홈"
 
 # (메뉴, [(칸, [보기, ...]), ...])
@@ -81,8 +81,8 @@ def label(tab: str) -> str:
 
 
 def page_label(p: str) -> str:
-    ic, sub = PAGE_INFO[p]
-    return f":material/{ic}: {p} :small[{sub}]"
+    ic, _ = PAGE_INFO[p]
+    return f":material/{ic}: {p}"
 
 
 def sec_label(s: str) -> str:

@@ -5,3 +5,5 @@ __pycache__/
 .friends_local_key
 kakao_sender/kakao_send.log
 kakao_sender/sent_*.txt
+kakao_sender/token.txt
+.streamlit/secrets.toml

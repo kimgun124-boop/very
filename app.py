@@ -175,6 +175,7 @@ import gauge
 import nav
 import thememap
 import newsfeed
+import guard
 import recovery
 import tracker
 import cashflow
@@ -199,6 +200,10 @@ try:     # (원인 찾기) 서버가 켜지고 라이브러리만 올린 직후 
 except (OSError, ValueError):
     pass
 
+try:        # (보안) 오류가 나도 코드 내용·파일 위치를 접속자 화면에 보이지 않게
+    st.set_option("client.showErrorDetails", "none")
+except Exception:  # noqa: BLE001
+    pass
 st.set_page_config(page_title="밸류체인 신고가 보드", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
 
 # 크롬 자동 번역이 화면 글자를 바꿔 끼우면 'removeChild' 오류로 앱이 멈춰요. 한국어 페이지로 알리고 번역을 막아요.
@@ -224,48 +229,6 @@ if _qp_chart:
     st.session_state["detail_code"] = _qp_chart
     st.session_state["main_tab_sel"] = "🕯️ 차트"       # 카드·신고가 후보에서 누르면 차트 탭으로 바로
     del st.query_params["chart"]
-
-# (진단) ?diag=종목코드 → 네이버 일봉 원본을 출처별로 나란히(공개 시세만, 저장 안 함). KRX·넥장 섞임 확인용
-_qp_diag = str(st.query_params.get("diag") or "")
-if re.fullmatch(r"\d{6}", _qp_diag):
-    import requests as _rq
-    st.markdown(f"### 진단: {_qp_diag} 일봉 원본")
-    _end = data.now_kst().strftime("%Y%m%d")
-    _start = (data.now_kst() - pd.Timedelta(days=20)).strftime("%Y%m%d")
-    _tries = [
-        ("fchart", data.FCHART_URL, {"symbol": _qp_diag, "timeframe": "day", "count": 8, "requestType": 0}),
-        ("siseJson", data.SISEJSON_URL, {"symbol": _qp_diag, "requestType": 1, "startTime": _start, "endTime": _end,
-                                         "timeframe": "day"}),
-        ("api chart", f"https://api.stock.naver.com/chart/domestic/item/{_qp_diag}/day",
-         {"startDateTime": _start + "0000", "endDateTime": _end + "2359"}),
-        ("api chart KRX", f"https://api.stock.naver.com/chart/domestic/item/{_qp_diag}/day",
-         {"startDateTime": _start + "0000", "endDateTime": _end + "2359", "tradeType": "KRX"}),
-        ("m price", f"https://m.stock.naver.com/api/stock/{_qp_diag}/price", {"pageSize": 8, "page": 1}),
-        ("m price KRX", f"https://m.stock.naver.com/api/stock/{_qp_diag}/price", {"pageSize": 8, "page": 1, "tradeType": "KRX"}),
-        ("m price NXT", f"https://m.stock.naver.com/api/stock/{_qp_diag}/price", {"pageSize": 8, "page": 1, "tradeType": "NXT"}),
-        ("stock api price KRX", f"{data.STOCK_API}/domestic/detail/{_qp_diag}/price", {"pageSize": 8, "page": 1, "tradeType": "KRX"}),
-    ]
-    for _nm, _url, _pr in _tries:
-        try:
-            _r = data.session.get(_url, params=_pr, headers=data.JSON_HEADERS, timeout=8)
-            _txt = data.decode(_r.content)
-            st.markdown(f"**{_nm}** · {_r.status_code} · {_r.url[:160]}")
-            st.code(re.sub(r"\s+", " ", _txt)[:1500])
-        except Exception as _e:
-            st.markdown(f"**{_nm}** · 실패 {type(_e).__name__}")
-    try:
-        _rows = data.daily_prices(_qp_diag, pages=5)
-        _bad = data.bar_chain_check(_rows)
-        _mis = []
-        for _n, _c in zip(_rows, _rows[1:]):
-            if _n.get("chg") is not None and _c.get("close"):
-                _mis.append(abs(_c["close"] / (_n["close"] - _n["chg"]) - 1) * 100)
-        st.markdown(f"**연속성 점검** · {len(_rows)}일 · 어긋남 중앙값 {np.median(_mis) if _mis else 0:.2f}% · "
-                    f"최대 {max(_mis) if _mis else 0:.2f}% · 1% 넘는 날 {sum(1 for x in _mis if x > 1)}일")
-        st.code(str(_bad) or "깨진 봉 없음")
-    except Exception as _e:
-        st.markdown(f"연속성 점검 실패 {type(_e).__name__}: {_e}")
-    st.stop()
 
 REQUIRED = ("is_kr", "rs_leader_scan", "kt_rs", "ipo_scan", "market_of", "quote_url", "INDEXES", "fetch_index_histories", "index_summary",
             "fetch_kr_shares", "fetch_fx", "format_krw", "fetch_investor_flows", "fetch_market_overview",
@@ -304,7 +267,7 @@ def _src_sig(mod):
 # data를 먼저 읽어야 kangto 등 data를 쓰는 모듈이 새 함수를 봐요.
 for _alias in ("data", "stock_list", "kangto", "msig", "scout", "bigpicture", "views", "zongbae", "gq",
                "reports", "holdings", "chart_draw", "recovery", "tracker", "cashflow", "bear_check", "ipo_mod", "warm_mod",
-               "nav", "gauge", "thememap", "theme"):
+               "nav", "gauge", "thememap", "newsfeed", "guard", "theme"):
     _mod = globals().get(_alias)
     if _mod is None:
         continue
@@ -336,10 +299,10 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "zongbae": ("ZB_VERSION", "VIEWS", "checks", "verdict", "candidates", "market_type", "summary_line"),
             "gq": ("QUOTES_VERSION", "today_quote", "load", "CAT_COLOR"),
             "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
-            "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
+            "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "guard": ("GUARD_VERSION", "kind", "hit", "JS"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
-            "nav": ("NAV_VERSION", "2026-12-23-nav7"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
-            "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui8")}
+            "nav": ("NAV_VERSION", "2026-12-23-nav8"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
+            "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9")}
 
 
 def _old_ver(alias, mod) -> bool:
@@ -547,6 +510,38 @@ def _guest_ok(pw: str) -> bool:
     return len(g) >= GUEST_PW_MIN and security.same_secret(pw, g)
 
 
+def _from_outside() -> bool:
+    """인터넷에서 들어온 접속인지(프록시를 거치면 X-Forwarded-For가 붙어요). GitHub 캡처처럼 같은 컴퓨터 안이면 False."""
+    try:
+        return bool(st.context.headers.get("X-Forwarded-For"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _guard_ip() -> str:
+    try:
+        return guard.key(_client_ip(), security.claimed_ip(st.context.headers))
+    except Exception:  # noqa: BLE001
+        return _client_ip()
+
+
+def _is_owner() -> bool:
+    """이 화면에서 앱 주인 비밀번호(내 보유·비상 열쇠)를 넣었는지."""
+    return bool(st.session_state.get("hold_unlocked"))
+
+
+def _guard_alert(ip: str, why: str) -> None:
+    _sec_log("긁어가기 의심 차단", ip, False)
+    threading.Thread(target=security.send_alert, args=(f"🧱 [신고가 보드] {ip} 잠시 막음 — {why}", _alert_hook()), daemon=True).start()
+
+
+def _guard_stop(ip: str) -> None:
+    w = guard.left(ip)
+    if w and not _is_owner():
+        st.error(f"너무 빠르게 많은 화면을 열어서 잠시 막혔어요. {w // 60 + 1}분 뒤에 다시 들어와 주세요.")
+        st.stop()
+
+
 def _app_gate():
     """(2026.12.06 완전 비공개) 모든 화면보다 먼저: 비밀번호 없이는 아무것도 안 보여요.
     - 잠금은 항상 켜져 있어요(설정·Secrets로 끌 수 없음). 비밀번호가 하나도 없으면 아무도 못 들어와요(안전한 쪽으로 닫힘).
@@ -555,9 +550,24 @@ def _app_gate():
     - 친구 계정으로 첫 화면을 건너뛰는 길은 막았어요."""
     ip = _client_ip()
     cfg = holdings.load_settings()
-    if not st.session_state.get("_visit_logged"):
+    first = not st.session_state.get("_visit_logged")
+    if first:
         st.session_state["_visit_logged"] = True
         _sec_log("접속", ip)
+    if _from_outside():
+        k = guard.kind(_client_ua())
+        if k == "keep":
+            st.session_state["_keep_only"] = True         # 앱 깨워 두기: 자료만 데우고 화면은 안 보여줘요
+        elif k == "bot":
+            if first:
+                _sec_log("자동 수집 도구 차단", ip, False)
+            st.error("자동 수집 도구는 볼 수 없어요. 이 앱의 내용은 수집·학습·재배포할 수 없어요.")
+            st.stop()
+        if not _is_owner():
+            gip = _guard_ip()
+            if first and guard.hit("open", gip):
+                _guard_alert(gip, "새 화면을 너무 많이 엶")
+            _guard_stop(gip)
     if ip in _blocked_ips(cfg):
         st.error("접근이 차단된 주소예요.")
         st.stop()
@@ -1349,6 +1359,7 @@ def warm_get(wait: float = 20.0) -> dict | None:
 _boot_t()
 _warm_pack()     # ⚡ 비밀번호 화면을 띄우는 동안에도 뒤에서 미리 받아요
 _scan_pack()     # ⚡ 전 종목 묶음도 같이(🏁 신고가 후보·주요500)
+st.markdown(guard.CSS, unsafe_allow_html=True)
 _app_gate()      # 🛡️ 모든 화면보다 먼저(스타일만 입힌 뒤)
 
 
@@ -1669,7 +1680,7 @@ def ui_now(within: float = 30) -> bool:
     return any(t - x < within for x in list(_UI["run"].values()))
 
 
-_SLOW = data.__dict__.setdefault("_SLOW_LOG", [])       # 화면이 1초 넘게 멈춘 자리(주소 뒤에 ?perf=1 을 붙이면 맨 아래에 보여요)
+_SLOW = data.__dict__.setdefault("_SLOW_LOG", [])       # 화면이 1초 넘게 멈춘 자리(내 계좌 › 보안 패널에서 봐요)
 
 
 def _slow_watch(rid: int, tid: int) -> None:
@@ -5374,6 +5385,15 @@ def _security_panel(stt: dict):
         _lk = _secret("APP_LOCK").lower() in ("on", "true", "1", "yes")
         st.markdown(f"**앱 전체 잠금: {'🔒 켜짐' if _lk else '🔓 꺼짐(누구나 보드를 봐요)'}** — Streamlit Secrets에 APP_LOCK = \"on\"을 넣으면 첫 화면부터 비밀번호가 있어야 보여요."
                     + f" · 손님 비밀번호 {'✅ 있음' if _g else '⚠️ 없음(Secrets에 GUEST_PASSWORD를 ' + str(GUEST_PW_MIN) + '자 이상으로)'}")
+        _gs = guard.snapshot()
+        st.markdown(f"**문지기** — 막은 자동 수집 도구 {_gs['bots']}번 · 긁어가기 의심 차단 {_gs['blocks']}번 · 지금 막힌 주소 {len(_gs['now'])}개")
+        for _gip in list(_gs["now"])[:10]:
+            if st.button(f"{_gip} 풀기 ({_gs['now'][_gip] // 60 + 1}분 남음)", key=f"vg_free_{_gip}"):
+                guard.free(_gip)
+                st.rerun()
+        if st.toggle("느린 곳 기록 보기", key="sec_perf"):
+            st.code("\n".join([f"{a} {b}초\n" + "\n".join(f"   {v:>5.1f}  {k}" for k, v in c) for a, b, c in reversed(_SLOW)]
+                              + [f"뉴스 {k}: {v}" for k, v in newsfeed.DIAG.items()] + _PERF_LOG[-60:][::-1]) or "느린 기록 없음")
         log = list(reversed(_sec_store()["log"]))
         st.markdown(f"**최근 접속 기록** ({len(log)}건 · 앱을 다시 켜면 비워져요)")
         if log:
@@ -14238,6 +14258,11 @@ def main_nav() -> str:
             x = bar("보기", tabs, k, format_func=nav.label)
             cur = x if x in tabs else last.get((p, q), tabs[0])
     remember(cur)
+    if _from_outside():                             # (보안) 기계처럼 메뉴를 훑어 긁어가는지
+        ip = _guard_ip()
+        if cur != ss.get("_nav_seen") and not _is_owner() and guard.hit("move", ip):
+            _guard_alert(ip, "메뉴를 너무 빠르게 훑음")
+        _guard_stop(ip)
     ss["main_tab_sel"] = ss["_nav_seen"] = cur
     try:
         if st.query_params.get("t") != cur:
@@ -14524,6 +14549,8 @@ def render_tab_area():
     자동 새로고침이 메뉴까지 다시 그리는 순간에 탭을 누르면 전 탭으로 되돌아가기도 했어요
     → 이제 탭을 누르면 이 칸만 다시 그려요. 보드의 자동 새로고침은 메뉴를 건드리지 않고,
       이 칸은 같은 간격으로 따로 새 표를 받아 그려요."""
+    if not _is_owner():
+        st.markdown(guard.CSS_ON, unsafe_allow_html=True)        # 앱 주인이 잠금을 풀면 복사·저장이 다시 돼요
     with ui_busy(), click_first():
         _render_tab_area()
 
@@ -14763,6 +14790,14 @@ def render_list(df, histories, quote_error, shares_store, fins_all=None):
 
 
 theme.header("밸류체인 신고가 보드", "추세추종 원칙으로 보는 오늘의 시장")
+if st.session_state.get("_keep_only"):
+    board_product()                        # 앱 깨워 두기 접속: 자료만 미리 받아 두고 끝
+    st.stop()
+with st.container(key="vg_slot"):
+    try:
+        st.html(guard.JS, unsafe_allow_javascript=True)
+    except TypeError:
+        pass
 _page = st.container(key="page_slot")      # 메뉴·화면은 위, 데이터 상태 줄은 아래에 보여요(계산은 데이터가 먼저)
 _state = st.container(key="state_slot")
 with _page:
@@ -14773,7 +14808,3 @@ with _state:
 _wait.empty()
 with _page:
     st.fragment(render_tab_area, run_every=REFRESH[refresh_label])()   # ⚡ 메뉴·화면은 따로(누르면 이 칸만)
-if st.query_params.get("perf"):
-    st.fragment(lambda: st.code("\n".join([" · ".join(f"{k} {time.time() - v['t']:.0f}초 전" for k, v in [("자료", x) for x in _prod_store()["items"].values()])]
-                + [f"{a} {b}초\n" + "\n".join(f"   {v:>5.1f}  {k}" for k, v in c) for a, b, c in reversed(_SLOW)]
-                + [f"뉴스 {k}: {v}" for k, v in newsfeed.DIAG.items()] + _PERF_LOG[-60:][::-1]) or "느린 기록 없음"), run_every=5)()
