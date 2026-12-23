@@ -1390,6 +1390,9 @@ MEM_LIMIT = _mem_limit_mb()
 # 뒤에서 새로 받기·작은 종목·월봉이 늘 멈춰 있었어요 → 실제 한도의 비율로 정해요(Cloud 2.7GB면 약 1,200 / 1,600MB).
 MEM_SOFT = int(os.environ.get("MEM_SOFT_MB") or MEM_LIMIT * 0.45)   # 넘으면 뒤쪽 새로 받기 멈춤
 MEM_HARD = int(os.environ.get("MEM_HARD_MB") or MEM_LIMIT * 0.60)   # 넘으면 기억 비우기(차트·뉴스·화면 밖 일봉)
+# (2026.12.23) 메모리가 0.45를 넘자 '뒤에서 새로 받기'가 전부 멈춰 지수·환율·일봉이 이틀 전 값으로 굳어 있었어요(60일선 판정까지 틀어짐).
+# 새로 받기는 같은 칸을 바꿔 끼우는 일이라 메모리가 거의 안 늘어요 → 정말 위험할 때(0.80)만 멈춰요. 새 종목을 늘리는 일만 MEM_SOFT를 봐요.
+MEM_STOP = int(os.environ.get("MEM_STOP_MB") or MEM_LIMIT * 0.80)
 BIG_SERVER = int(os.environ.get("MEM_SOFT_MB") or 0) >= 2000         # Hugging Face(16GB)처럼 따로 크게 잡아 준 서버
 
 
@@ -1594,7 +1597,7 @@ def per_code_swr(name: str, codes, ttl: float, fetch, cold_frac: float = 0.5, wa
         miss = []
     if codes and len(miss) > len(codes) * cold_frac:
         run(miss + old)
-    elif (miss or old) and not S["busy"] and rss_mb() < MEM_SOFT:
+    elif (miss or old) and not S["busy"] and rss_mb() < MEM_STOP:
         S["busy"] = True
 
         def work(need=miss + old):
@@ -1703,7 +1706,7 @@ def swr(key, ttl: int, loader, spinner: str | None = None, first_wait: bool = Tr
         has_value = item["value"] is not None
         need = (not has_value) or time.time() - item["t"] >= ttl
         start_bg = need and not item["busy"] and (has_value or not first_wait)
-        if start_bg and (rss_mb() > MEM_SOFT or booting()):   # 메모리가 빠듯하거나 막 켜졌으면 새로 받기는 다음으로
+        if start_bg and (rss_mb() > MEM_STOP or booting()):   # 메모리가 빠듯하거나 막 켜졌으면 새로 받기는 다음으로
             start_bg = False
         if start_bg:
             item["busy"] = True
@@ -1907,7 +1910,7 @@ def get_histories(codes, wait: bool = True, label: str = "") -> dict:
         with st.spinner(label or f"일봉 {len(missing):,}종목을 불러오는 중이에요(처음 한 번만)."):
             _hist_put(data.fetch_histories(missing, workers=8))
         missing = []
-    if (stale or missing) and rss_mb() < MEM_SOFT and (missing or not booting()):
+    if (stale or missing) and rss_mb() < MEM_STOP and (missing or not booting()):
         _hist_bg(stale + missing)
     d = S["data"]
     return {c: d[c] for c in codes if c in d}
@@ -2204,7 +2207,7 @@ def load_monthlies(codes: tuple[str, ...], trim: bool = True):
                     items[c] = (box["t"], m) if m is not None else (box["t"] - 21600 + 1800, None)
         have = {c: items[c][1] for c in codes if c in items}
         need = tuple(c for c in codes if c not in items or now - items[c][0] > 21600)
-        start = bool(need) and not ms["busy"] and rss_mb() <= MEM_SOFT and not booting()
+        start = bool(need) and not ms["busy"] and rss_mb() <= MEM_STOP and not booting()
         if start:
             ms["busy"] = True
         if trim and len(items) > max(1500, len(codes) * 2):  # (메모리) 오래 안 본 종목은 정리(후보 탭처럼 일부만 볼 땐 안 지워요)
@@ -2288,7 +2291,7 @@ def load_shares() -> dict:
     os_t = OS_CODES if full else tuple(c for c in missing if not data.is_kr(c))
     have = len(store["data"]) >= 0.5 * max(1, len(ALL_CODES))
     if have:
-        if rss_mb() >= MEM_SOFT or booting():   # 메모리가 빠듯하거나 막 켜졌으면 가진 값으로 그리고 다음에
+        if rss_mb() >= MEM_STOP or booting():   # 메모리가 빠듯하거나 막 켜졌으면 가진 값으로 그리고 다음에
             return store
         store["busy"] = True
 
@@ -2311,7 +2314,53 @@ def load_fx():
 
 
 def load_indexes():
-    return swr(("indexes",), 120, data.fetch_index_histories, "지수·환율·유가를 불러오는 중이에요.")
+    """지수·환율·유가 일봉(2분마다 새로).
+    🔒 60일선 판정이 걸린 값이라: ① 코스피 일봉이 한 세션 넘게 묵었으면 뒤로 미루지 않고 바로 다시 받고(5분에 한 번),
+    ② 오늘 봉의 종가는 화면 맨 위와 같은 실시간 지수로 맞춰요(두 숫자가 어긋나지 않게)."""
+    v = swr(("indexes",), 120, data.fetch_index_histories, "지수·환율·유가를 불러오는 중이에요.")
+    if data.MOCK:
+        return v
+    if index_stale(v) and time.time() - _IDX_TRY["t"] > 300:
+        _IDX_TRY["t"] = time.time()
+        try:
+            got = data.fetch_index_histories()
+            if len(got.get("KOSPI", (data.empty_frame(), None))[0]):
+                with _bg_store()["lock"]:
+                    _bg_store()["items"][("indexes",)] = {"value": got, "t": time.time(), "busy": False}
+                v = got
+        except Exception:  # noqa: BLE001 — 못 받으면 지난 값 + 화면에 '기준일' 경고
+            pass
+    try:
+        ov, out = load_overview(), dict(v)
+        for nm, sym in data.MARKETS.items():
+            d, err = out.get(sym, (None, None))
+            o = ov.get(nm) or {}
+            last, t = o.get("last"), str(o.get("time") or "")
+            day = pd.Timestamp(t[:8] if re.fullmatch(r"\d{12,14}", t) else t[:10]) if t else None
+            if d is None or not len(d) or not last or day is None or pd.Timestamp(d["date"].iloc[-1]).normalize() != day:
+                continue
+            if abs(last / float(d["close"].iloc[-1]) - 1) > 0.12:          # 말이 안 되는 차이면 건드리지 않아요
+                continue
+            d = d.copy()
+            i = d.index[-1]
+            d.loc[i, "close"], d.loc[i, "high"], d.loc[i, "low"] = last, max(float(d.loc[i, "high"]), last), min(float(d.loc[i, "low"]), last)
+            out[sym] = (d, err)
+        return out
+    except Exception:  # noqa: BLE001
+        return v
+
+
+_IDX_TRY = _memo_store().setdefault("idx_try", {"t": 0.0})
+
+
+def index_stale(v: dict | None) -> str:
+    """코스피·코스닥 일봉이 바로 전 세션보다 오래됐으면 그 날짜('12/21'), 괜찮으면 ''. (오늘이 공휴일이어도 하루는 봐줘요)"""
+    try:
+        need = np.busday_offset(data.last_session_day(), -1, roll="backward")
+        old = [np.datetime64(pd.Timestamp((v or {})[s_][0]["date"].iloc[-1]).date(), "D") for s_ in data.MARKETS.values()]
+        return f"{pd.Timestamp(min(old)):%m/%d}" if min(old) < need else ""
+    except Exception:  # noqa: BLE001
+        return "확인 안 됨"
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -2557,7 +2606,7 @@ with st.sidebar:
     if b1.button("시세 새로고침", width="stretch"):
         load_quotes.clear()
     if b2.button("일봉 다시 받기", width="stretch", help="52주 최고가가 이상해 보일 때 눌러요."):
-        swr_clear("hist_kr", "hist_os", "monthly")
+        swr_clear("hist_kr", "hist_os", "monthly", "indexes")
         _shares_store().update(t=0.0, ok=False)
         load_quotes.clear()
 
@@ -9210,11 +9259,11 @@ def render_checks(df: pd.DataFrame, quote_error: str | None, shares_store: dict 
     mb = _GC.get("mb") or rss_mb()
     if mb:
         st.caption(f"🖥️ 서버 메모리 {mb:,.0f}MB / 한도 {MEM_LIMIT:,.0f}MB"
-                   + (f" · 빠듯해서(기준 {MEM_SOFT:,}MB) 뒤쪽 새로 받기를 잠시 멈췄어요" if mb > MEM_SOFT else ""))
+                   + (f" · 빠듯해서(기준 {MEM_STOP:,}MB) 뒤쪽 새로 받기를 잠시 멈췄어요" if mb > MEM_STOP else ""))
         with st.expander("🖥️ 메모리 쓰임새(창고별)"):
             if st.toggle("창고별 크기 계산하기(몇 초 걸려요)", key="mem_rep_on"):
                 st.caption(" · ".join(f"{n} {v:,.1f}MB" for n, v in mem_report() if v >= 0.3)
-                           + f" · 새로 받기 멈춤 {MEM_SOFT:,}MB · 기억 비우기 {MEM_HARD:,}MB")
+                           + f" · 새로 받기 멈춤 {MEM_STOP:,}MB · 기억 비우기 {MEM_HARD:,}MB")
             ph = [(k, v) for k, v in _PHASE.items() if not k.startswith("_")]
             if ph:
                 st.caption("지난 새로고침 단계별: " + " → ".join(f"{k} {b - a:+.0f}MB" for k, (a, b) in ph)
@@ -13735,6 +13784,7 @@ def render_home(df: pd.DataFrame, histories: dict, quotes: dict):
     """🏠 홈: 원칙 결론 → 테마 지도 → 계기판 → 살 종목·주도섹터 → 국내·해외 흐름 → 뉴스."""
     st.markdown(HM_CSS, unsafe_allow_html=True)
     _home_search(df)
+    _stale_warn()
     got = {}
     try:
         got = render_trade_board(df, histories, quotes, home=True) or {}
@@ -13907,8 +13957,16 @@ def render_theme_map(df: pd.DataFrame, histories: dict, quotes: dict):
                    "후보 = RS 60↑·코스피보다 강함·신고가 1개↑ · 관심 = 강하지만 신고가 없음. 시가총액을 확인한 종목만 신고가 종목으로 세요.")
 
 
+def _stale_warn() -> None:
+    """지수 일봉이 묵었으면 숨기지 않고 크게 알려요(그 값으로 60일선을 판정하면 안 되니까)."""
+    d = "" if data.MOCK else index_stale(load_indexes())
+    if d:
+        st.error(f"지수 일봉이 {d} 기준에 멈춰 있어요 — 60일선·국면 판정을 믿지 말고, 사이드바 '일봉 다시 받기'를 누르거나 잠시 뒤 다시 확인하세요.")
+
+
 def render_principle_strip(df: pd.DataFrame, histories: dict, quotes: dict):
     """홈·매매 판단이 아닌 화면 위 한 줄: 어디서 보든 내 원칙의 지금 답이 먼저 보이게."""
+    _stale_warn()
     hist = load_indexes()
     bits, oks = [], []
     for n, sym in data.MARKETS.items():
