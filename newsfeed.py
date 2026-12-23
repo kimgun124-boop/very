@@ -1,6 +1,6 @@
 """📰 첫 화면 뉴스: 국내 증시 · 해외 증시 기사(제목·언론사·시각·사진)를 모아요.
 
-- 언론사가 공개하는 RSS(연합뉴스 · 매일경제 · 연합인포맥스 등)를 모아 최신순으로 보여줘요. 해외는 증시·경제·기업 기사만 골라요.
+- 언론사가 공개하는 RSS(연합뉴스 · 매일경제 · 연합인포맥스 등)를 모아 최신순으로 보여줘요. 증시·경제·기업 기사만 골라요.
 - 사진 = 기사가 스스로 내놓은 대표 사진(og:image)만 써요. 사진이 없는 기사는 제목 목록으로 보내고, 엉뚱한 사진을 붙이지 않아요.
 """
 from __future__ import annotations
@@ -14,12 +14,12 @@ from urllib.parse import urljoin
 
 import requests
 
-NEWS_VERSION = "2026-12-23-n2"
+NEWS_VERSION = "2026-12-23-n3"
 KST = timezone(timedelta(hours=9))
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
       "Accept-Language": "ko-KR,ko;q=0.9"}
 RSS = {"kr": [("연합뉴스", "https://www.yna.co.kr/rss/market.xml"), ("매일경제", "https://www.mk.co.kr/rss/50200011/"),
-              ("연합뉴스", "https://www.yna.co.kr/rss/industry.xml"), ("연합인포맥스", "https://news.einfomax.co.kr/rss/S1N2.xml")],
+              ("연합인포맥스", "https://news.einfomax.co.kr/rss/S1N2.xml")],
        "os": [("연합뉴스", "https://www.yna.co.kr/rss/international.xml"), ("매일경제", "https://www.mk.co.kr/rss/30300018/"),
               ("연합인포맥스", "https://news.einfomax.co.kr/rss/S1N21.xml")]}
 SPARE = {"kr": [], "os": [("CNBC", "https://www.cnbc.com/id/100003114/device/rss/rss.html")]}      # 한국어 기사가 모자랄 때만
@@ -30,6 +30,9 @@ MARKET = re.compile(r"증시|주가|주식|나스닥|다우|S&P|월가|뉴욕|�
                     r"반도체|칩|HBM|AI|인공지능|데이터센터|엔비디아|테슬라|애플|마이크로소프트|MS|구글|알파벳|아마존|메타|오픈AI|앤트로픽|TSMC|인텔|AMD|마이크론|브로드컴|화웨이|"
                     r"전기차|배터리|자동차|도요타|로봇|투자|실적|매출|상장|IPO|경제|물가|인플레|GDP|성장률|골드만|JP모건|모건스탠리|버핏|비트코인|가상화폐|스테이블코인|원전|에너지|LNG|"
                     r"인수|합병|매각|공장|생산|공급망|제재|파산|감원|중앙은행|일본은행|인민은행|ECB|stock|market|Fed|rate|Nvidia|AI|earning", re.I)
+MARKET_KR = re.compile(MARKET.pattern + r"|코스피|코스닥|종목|특징주|증권|펀드|ETF|배당|공시|자사주|수주|계약|신약|임상|삼성|하이닉스|SK|LG|현대차|기아|한화|두산|포스코|네이버|카카오|셀트리온|조선|방산|바이오|외국인|기관|개미|연기금|한은|시총|밸류업|PBR|영업이익", re.I)
+# 지역 행사·행정 소식은 빼요
+LOCAL = re.compile(r"공공기관|[가-힣]소식\]|[가-힣]{2,3}(?:군|시|구|도),|시의회|도의회|군수|도지사|시장 \"|울산시장|서울시장|부산시장|축제|쌀|농가|농협|귀농|어촌|선거|국회의원")
 HOT = re.compile(r"코스피|코스닥|증시|나스닥|S&P|외국인|반도체|삼성전자|하이닉스|금리|연준|환율|엔비디아|월가|국채|유가|관세|실적|HBM")
 DIAG: dict = {}           # 어디서 몇 건 받았는지(?perf=1에 보여요)
 _IMG: dict = {}           # 기사 주소 → 사진 주소("" = 사진 없음)
@@ -129,7 +132,7 @@ def _side(side: str, want: int) -> list[dict]:
     now = datetime.now(KST)
 
     def good(r):
-        return (not SKIP.search(r["title"]) and (side == "kr" or MARKET.search(r["title"]))
+        return (not SKIP.search(r["title"]) and (MARKET_KR.search(r["title"]) and not LOCAL.search(r["title"]) if side == "kr" else MARKET.search(r["title"]))
                 and r["dt"] is not None and now - timedelta(days=4) <= r["dt"] <= now + timedelta(minutes=10))
     with cf.ThreadPoolExecutor(4) as ex:
         res = list(ex.map(lambda x: _feed(*x), RSS[side]))

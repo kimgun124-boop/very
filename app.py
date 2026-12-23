@@ -339,7 +339,7 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
             "nav": ("NAV_VERSION", "2026-12-23-nav7"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
-            "newsfeed": ("NEWS_VERSION", "2026-12-23-n2"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui8")}
+            "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui8")}
 
 
 def _old_ver(alias, mod) -> bool:
