@@ -14363,7 +14363,11 @@ def render_list(df, histories, quote_error, shares_store, fins_all=None):
 theme.header("밸류체인 신고가 보드", "추세추종 원칙으로 보는 오늘의 시장")
 _page = st.container(key="page_slot")      # 메뉴·화면은 위, 데이터 상태 줄은 아래에 보여요(계산은 데이터가 먼저)
 _state = st.container(key="state_slot")
+with _page:
+    _wait = st.empty()
+    _wait.info("시세와 일봉을 불러오는 중이에요. 서버가 막 켜졌으면 30초쯤 걸려요.")
 with _state:
     st.fragment(render_board, run_every=REFRESH[refresh_label])()
+_wait.empty()
 with _page:
     st.fragment(render_tab_area, run_every=REFRESH[refresh_label])()   # ⚡ 메뉴·화면은 따로(누르면 이 칸만)

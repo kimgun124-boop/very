@@ -85,7 +85,7 @@ def build(themes: dict, sf: pd.DataFrame, arrs: dict, quotes: dict, caps: dict, 
     own = pd.to_numeric(s["cap_krw"], errors="coerce") if "cap_krw" in s else np.nan
     s["cap_krw"] = s["code"].map(caps).astype(float).fillna(own)
     s = s.set_index("code", drop=False)
-    pos, num = {c: i for i, c in enumerate(s.index)}, lambda k: pd.to_numeric(s[k], errors="coerce").to_numpy(float)
+    pos, num = {c: i for i, c in enumerate(s.index)}, lambda k: pd.to_numeric(s[k], errors="coerce").to_numpy(float).copy()
     A = {k: num(k) for k in ("chg", "r5", "r20", "r60", "r120", "r250", "tv5", "tv5p", "d20", "rs", "days_since_high", "to_high")}
 
     A["tv5"][s.index.isin(MARKET_IDX)] = A["tv5p"][s.index.isin(MARKET_IDX)] = 0.0
@@ -99,6 +99,8 @@ def build(themes: dict, sf: pd.DataFrame, arrs: dict, quotes: dict, caps: dict, 
         return float(np.median(x)) if len(x) else None
     rows = []
     for name, cs in themes.items():
+        if "밸류업" in name:                 # 산업이 아니라 공시·지수 명단(90종목 안팎)이라 테마 흐름이 아니에요
+            continue
         ix = np.array(sorted({pos[c] for c in cs if c in pos}), int)
         ch = A["chg"][ix] if len(ix) else np.array([])
         if np.isfinite(ch).sum() < min_n:
