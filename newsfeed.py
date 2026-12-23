@@ -1,6 +1,6 @@
 """📰 첫 화면 뉴스: 국내 증시 · 해외 증시 기사(제목·언론사·시각·사진)를 모아요.
 
-- 국내 = 네이버 증권 '주요뉴스' · 해외 = 네이버 증권 '해외증시' 목록. 못 받으면 언론사 공개 RSS로 대신해요.
+- 언론사가 공개하는 RSS(연합뉴스 · 매일경제 · 연합인포맥스 등)를 모아 최신순으로 보여줘요. 해외는 증시·경제·기업 기사만 골라요.
 - 사진 = 기사가 스스로 내놓은 대표 사진(og:image)만 써요. 사진이 없는 기사는 제목 목록으로 보내고, 엉뚱한 사진을 붙이지 않아요.
 """
 from __future__ import annotations
@@ -14,17 +14,23 @@ from urllib.parse import urljoin
 
 import requests
 
-NEWS_VERSION = "2026-12-23-n1"
+NEWS_VERSION = "2026-12-23-n2"
 KST = timezone(timedelta(hours=9))
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
       "Accept-Language": "ko-KR,ko;q=0.9"}
-NAVER = "https://finance.naver.com"
-MAIN = NAVER + "/news/mainnews.naver?page={p}"
-WORLD = NAVER + "/news/news_list.naver?mode=LSS3D&section_id=101&section_id2=258&section_id3=403&page={p}"
 RSS = {"kr": [("연합뉴스", "https://www.yna.co.kr/rss/market.xml"), ("매일경제", "https://www.mk.co.kr/rss/50200011/"),
-              ("한국경제", "https://www.hankyung.com/feed/finance")],
-       "os": [("연합뉴스", "https://www.yna.co.kr/rss/international.xml"), ("Yahoo Finance", "https://finance.yahoo.com/news/rssindex"),
-              ("CNBC", "https://www.cnbc.com/id/100003114/device/rss/rss.html")]}
+              ("연합뉴스", "https://www.yna.co.kr/rss/industry.xml"), ("연합인포맥스", "https://news.einfomax.co.kr/rss/S1N2.xml")],
+       "os": [("연합뉴스", "https://www.yna.co.kr/rss/international.xml"), ("매일경제", "https://www.mk.co.kr/rss/30300018/"),
+              ("연합인포맥스", "https://news.einfomax.co.kr/rss/S1N21.xml")]}
+SPARE = {"kr": [], "os": [("CNBC", "https://www.cnbc.com/id/100003114/device/rss/rss.html")]}      # 한국어 기사가 모자랄 때만
+# 광고성·시세표·생활 기사는 빼요
+SKIP = re.compile(r"MK시그널|매도신호|매수신호|골든크로스|데드크로스|\[(?:영상|표|포토|부고|인사|게시판|그래픽|광고|운세|카드뉴스|사진|코스피|코스닥|유가증권)\]|^\[?(?:영상|부고|인사|표)\b|세계의 날씨|오늘의 운세|무료 ?체험|이벤트 진행")
+# 해외: 증시·경제·기업 이야기만
+MARKET = re.compile(r"증시|주가|주식|나스닥|다우|S&P|월가|뉴욕|연준|Fed|FOMC|금리|국채|달러|환율|위안|엔화|엔저|유가|원유|OPEC|금값|은값|구리|희토류|관세|무역|수출|수입|통상|"
+                    r"반도체|칩|HBM|AI|인공지능|데이터센터|엔비디아|테슬라|애플|마이크로소프트|MS|구글|알파벳|아마존|메타|오픈AI|앤트로픽|TSMC|인텔|AMD|마이크론|브로드컴|화웨이|"
+                    r"전기차|배터리|자동차|도요타|로봇|투자|실적|매출|상장|IPO|경제|물가|인플레|GDP|성장률|골드만|JP모건|모건스탠리|버핏|비트코인|가상화폐|스테이블코인|원전|에너지|LNG|"
+                    r"인수|합병|매각|공장|생산|공급망|제재|파산|감원|중앙은행|일본은행|인민은행|ECB|stock|market|Fed|rate|Nvidia|AI|earning", re.I)
+HOT = re.compile(r"코스피|코스닥|증시|나스닥|S&P|외국인|반도체|삼성전자|하이닉스|금리|연준|환율|엔비디아|월가|국채|유가|관세|실적|HBM")
 DIAG: dict = {}           # 어디서 몇 건 받았는지(?perf=1에 보여요)
 _IMG: dict = {}           # 기사 주소 → 사진 주소("" = 사진 없음)
 
@@ -38,32 +44,6 @@ def _get(url: str, timeout: float = 6) -> requests.Response:
     r = requests.get(url, headers=UA, timeout=timeout)
     r.raise_for_status()
     return r
-
-
-def parse_naver(page: str) -> list[dict]:
-    """네이버 증권 뉴스 목록(주요뉴스·해외증시) HTML → 기사들. 목록 순서 그대로."""
-    out = []
-    marks = [m.start() for m in re.finditer(r'class="articleSubject"', page)]
-    for i, a in enumerate(marks):
-        seg = page[a: marks[i + 1] if i + 1 < len(marks) else a + 4000]
-        m = re.search(r'<a[^>]+href="([^"]+)"([^>]*)>(.*?)</a>', seg, re.S)
-        if not m:
-            continue
-        href, t = html.unescape(m.group(1)), re.search(r'title="([^"]*)"', m.group(2))
-        title = _txt(m.group(3)) or _txt(t.group(1) if t else "")
-        aid, oid = re.search(r"article_id=(\d+)", href), re.search(r"office_id=(\d+)", href)
-        if aid and oid:
-            url = f"https://n.news.naver.com/mnews/article/{oid.group(1)}/{aid.group(1)}"
-        elif re.search(r"/article/(\d+)/(\d+)", href):
-            url = "https://n.news.naver.com/mnews/article/%s/%s" % re.search(r"/article/(\d+)/(\d+)", href).groups()
-        else:
-            continue
-        press = re.search(r'class="press"[^>]*>(.*?)</span>', seg, re.S)
-        dt = re.search(r'class="wdate"[^>]*>\s*(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})', seg)
-        if title:
-            out.append({"title": title, "url": url, "press": _txt(press.group(1)) if press else "네이버 뉴스",
-                        "dt": datetime(*map(int, dt.groups()), tzinfo=KST) if dt else None, "img": ""})
-    return out
 
 
 def parse_rss(xml: str, press: str) -> list[dict]:
@@ -118,28 +98,52 @@ def _dedup(rows: list[dict]) -> list[dict]:
     return out
 
 
-def _side(side: str, want: int) -> list[dict]:
-    rows, why = [], []
-    for p in (1, 2):
+def _live_img(u: str) -> str:
+    """사진이 실제로 열리는지 한 번 확인(깨진 그림이 보이지 않게). 확인한 주소는 기억해요."""
+    if not u:
+        return ""
+    k = "ok:" + u
+    if k not in _IMG:
         try:
-            r = _get((MAIN if side == "kr" else WORLD).format(p=p))
-            rows += parse_naver(r.content.decode("euc-kr", "replace"))
-        except Exception as e:  # noqa: BLE001
-            why.append(type(e).__name__)
-    why.append(f"네이버 {len(rows)}")
-    if len(rows) < 8:
-        for press, u in RSS[side]:
-            try:
-                got = parse_rss(_get(u).content.decode("utf-8", "replace"), press)
-                rows += got[:20]
-                why.append(f"{press} {len(got)}")
-            except Exception as e:  # noqa: BLE001
-                why.append(f"{press} {type(e).__name__}")
-        rows.sort(key=lambda x: x["dt"] or datetime(2000, 1, 1, tzinfo=KST), reverse=True)
-    old = datetime.now(KST) - timedelta(days=4)            # 연휴를 넘긴 옛 기사는 빼요
-    rows = [r for r in _dedup(rows) if r["dt"] is None or r["dt"] >= old][:want]
+            with requests.get(u, headers=UA, timeout=5, stream=True) as r:
+                _IMG[k] = u if r.ok and r.headers.get("content-type", "").startswith("image/") else ""
+        except requests.RequestException:
+            return ""
+    return _IMG[k]
+
+
+def _feed(press: str, url: str) -> tuple[list[dict], str]:
+    now = datetime.now(KST)
+    try:
+        got = parse_rss(_get(url).content.decode("utf-8", "replace"), press)
+    except Exception as e:  # noqa: BLE001
+        return [], f"{press} {type(e).__name__}"
+    ts = [r["dt"] for r in got if r["dt"]]
+    if ts and max(ts) > now + timedelta(minutes=10):       # 한국 시각을 세계 표준시로 잘못 적는 언론사가 있어요(9시간 앞서 보임)
+        for r in got:
+            r["dt"] = r["dt"] and r["dt"] - timedelta(hours=9)
+    return got, f"{press} {len(got)}"
+
+
+def _side(side: str, want: int) -> list[dict]:
+    now = datetime.now(KST)
+
+    def good(r):
+        return (not SKIP.search(r["title"]) and (side == "kr" or MARKET.search(r["title"]))
+                and r["dt"] is not None and now - timedelta(days=4) <= r["dt"] <= now + timedelta(minutes=10))
+    with cf.ThreadPoolExecutor(4) as ex:
+        res = list(ex.map(lambda x: _feed(*x), RSS[side]))
+    why = [w for _, w in res]
+    rows = [r for g, _ in res for r in g if good(r)]
+    if len(rows) < 12:
+        for x in SPARE[side]:
+            g, w = _feed(*x)
+            rows += [r for r in g if good(r)]
+            why.append(w)
+    rows.sort(key=lambda x: x["dt"], reverse=True)
+    rows = _dedup(rows)[:want]
     with cf.ThreadPoolExecutor(6) as ex:
-        for r, im in zip(rows, ex.map(lambda x: _https_img(x["img"]) or og_image(x["url"]), rows)):
+        for r, im in zip(rows, ex.map(lambda x: _live_img(_https_img(x["img"]) or og_image(x["url"])), rows)):
             r["img"] = im
     cnt: dict = {}                      # 여러 기사에 똑같이 붙은 그림은 언론사 기본 그림이라 사진으로 치지 않아요
     for r in rows:
@@ -147,11 +151,16 @@ def _side(side: str, want: int) -> list[dict]:
     for r in rows:
         if cnt[r["img"]] > 2:
             r["img"] = ""
-    DIAG[side] = " · ".join(why) + f" · 사진 {sum(bool(r['img']) for r in rows)}/{len(rows)}"
+    # 큰 자리에는 최신 사진 기사 10개 가운데 시장 이야기가 가장 뚜렷한 것
+    top = max([r for r in rows if r["img"]][:10], key=lambda r: len(set(HOT.findall(r["title"]))), default=None)
+    if top is not None:
+        rows.remove(top)
+        rows.insert(0, top)
+    DIAG[side] = " · ".join(why) + f" · 고른 {len(rows)} · 사진 {sum(bool(r['img']) for r in rows)}"
     return rows
 
 
-def fetch(want: int = 28) -> dict:
+def fetch(want: int = 30) -> dict:
     """{"kr": [...], "os": [...], "at": 받은 시각}. 둘 다 비면 예외(지난 값을 계속 보여주게)."""
     out = {"kr": _side("kr", want), "os": _side("os", want), "at": datetime.now(KST)}
     if not out["kr"] and not out["os"]:
