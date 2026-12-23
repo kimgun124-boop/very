@@ -5,7 +5,7 @@
 """
 import streamlit as st
 
-UI_VERSION = "2026-12-23-ui7"
+UI_VERSION = "2026-12-23-ui8"
 
 # ── 색 정의(한 곳에서만 바꾸면 전체가 바뀌어요) ──
 PRI = "#5B47F5"        # 포인트 보라
@@ -161,7 +161,7 @@ CSS = f"""
 .skel i {{ display: block; height: 7.5rem; border-radius: 16px; background: linear-gradient(100deg, #E9ECF4 30%, #F6F7FB 50%, #E9ECF4 70%); background-size: 200% 100%; animation: skel 1.1s linear infinite; }}
 .skel i:first-child {{ height: 3.4rem; }}
 @keyframes skel {{ to {{ background-position: -200% 0; }} }}
-[class*="st-key-tabin_"] > *:has(.skel):not(:last-child) {{ display: none; }}
+[data-testid="stLayoutWrapper"]:has(> .st-key-strip_slot:empty), .st-key-strip_slot:empty {{ display: none; }}
 @media (prefers-reduced-motion: reduce) {{ .skel i {{ animation: none; }} }}
 .st-key-nav_group button, [class*="st-key-nav_tab_"] button {{ width: 100% !important; max-width: none !important; }}
 [class*="st-key-nav_tab_"] button, [class*="st-key-nav_tab_"] button > div {{ justify-content: flex-start !important; }}

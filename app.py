@@ -337,7 +337,7 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
             "nav": ("NAV_VERSION", "2026-12-23-nav7"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
-            "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui7")}
+            "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui8")}
 
 
 def _old_ver(alias, mod) -> bool:
@@ -1984,6 +1984,7 @@ def quotes_sig(q: dict | None) -> int:
 
 _TL = threading.local()          # 이 실행(화면 조각·일꾼)이 쓰는 데이터 버전 — 접속자마다 달라서 전역 하나로 두면 서로 계산을 버렸어요
 _MEMO_BUSY: set = _memo_store().setdefault("tab_busy", set())
+_MEMO_LOCKS: dict = _memo_store().setdefault("tab_locks", {})
 STALE_OK = 150.0                 # 화면용 계산은 이만큼(초) 지난 값까지 바로 보여주고 뒤에서 새로 계산해요
 # 매수 판정에 바로 쓰는 계산은 절대 지난 값을 안 써요(늘 지금 화면의 시세로 계산)
 MEMO_STRICT = ("ia_buy", "scout_res", "scout_cands", "early_buys", "leading_report", "leading_groups", "breadth60")
@@ -2007,6 +2008,21 @@ def tab_memo(name: str, key, fn, stale: float | None = None):
         lim = 0.0
 
     def calc():
+        # 같은 계산을 화면과 일꾼이 동시에 하면 둘 다 두 배로 느려져요 → 먼저 시작한 쪽이 끝나면 그 값을 같이 써요
+        lk, t_w = _MEMO_LOCKS.setdefault(name, threading.RLock()), time.time()
+        while not (got := lk.acquire(timeout=0.2)) and time.time() - t_w < 40:
+            if not getattr(_TL, "warm", False):
+                st.session_state.get("_tab_ver")      # 기다리는 동안 다른 탭을 누르면 바로 넘어가게(여기서 멈춤 신호를 확인해요)
+        try:
+            for r in store.get(name) or []:
+                if r[0] == k:
+                    return r[1]
+            return calc_now()
+        finally:
+            if got:
+                lk.release()
+
+    def calc_now():
         t1 = time.time()
         val = fn()
         _perf("계산 " + name, t1)
@@ -14190,7 +14206,7 @@ def _board_build() -> dict:
 # ─────────────── ⚡ 계산 전담 일꾼: 새 시세 → 표 → 매수 판정 → 무거운 탭 순서로 미리 계산해 두고, 화면은 다 된 것만 꺼내 써요 ───────────────
 @st.cache_resource(show_spinner=False)
 def _prod_store() -> dict:
-    return {"lock": threading.Lock(), "items": {}, "run": {}, "seen": {}, "gen": None, "ring": 0, "views": {}}
+    return {"lock": threading.Lock(), "build": threading.RLock(), "items": {}, "run": {}, "seen": {}, "gen": None, "ring": 0, "views": {}}
 
 
 APP_GEN = os.path.getmtime(__file__) if os.path.exists(__file__) else 0.0
@@ -14213,7 +14229,7 @@ def _prewarm(p: dict, tabs) -> None:
     _TL.ver, _TL.warm = p["ver"], True
     jobs = _make_jobs(p)
     for t in tabs:
-        ui_yield()
+        ui_yield(15)
         t0 = time.time()
         try:
             (jobs["_strip"] if t == "_strip" else jobs[t])()
@@ -14226,6 +14242,8 @@ def _prod_loop(key: tuple) -> None:
     P, first = _prod_store(), False
     try:
         logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").setLevel(logging.ERROR)
+        time.sleep(1.5)
+        ui_yield(45)                          # 처음 연 사람의 화면이 다 그려진 다음에 시작해요
         while P["gen"] == key[0] and time.time() - P["seen"].get(key, 0) < 200:       # 보는 사람이 없으면 쉬어요
             t0 = time.time()
             try:
@@ -14235,7 +14253,8 @@ def _prod_loop(key: tuple) -> None:
                     if prev is not None and not first and time.time() - prev["t"] < 15:
                         p, prev = prev, None                          # 화면이 방금 만든 자료면 그걸로 미리 계산부터
                     else:
-                        p = _board_build()
+                        with P["build"]:
+                            p = _board_build()
                     first = True
                     if prev is None or prev["ver"] != p["ver"]:
                         now_v = [t for t, tt in list(P["views"].items()) if time.time() - tt < 120]      # 지금 누가 보고 있는 화면 먼저
@@ -14263,9 +14282,17 @@ def board_product() -> dict:
     P, key = _prod_store(), _prod_key()
     P["gen"], P["seen"][key] = key[0], time.time()
     p = P["items"].get(key)
+    if p is None:                     # 코드만 새로 올라온 직후: 방금 전 코드가 만든 자료(3분 안)로 먼저 그려요
+        p = next((v for k_, v in list(P["items"].items()) if k_[1:] == key[1:] and time.time() - v["t"] < 180), None)
+        if p is not None:
+            P["items"][key] = p
     if p is None or time.time() - p["t"] > (PROD_MAX_AGE * 1.6 if key in P["run"] else PROD_MAX_AGE) or st.session_state.pop("_prod_force", False):
-        p = _board_build()
-        P["items"][key] = p
+        t_ask = time.time()
+        with P["build"]:                      # 여럿이 동시에 열어도 자료는 한 번만 만들어요
+            p = P["items"].get(key)
+            if p is None or p["t"] < t_ask:
+                p = _board_build()
+                P["items"][key] = p
     if len(P["items"]) > 3:
         for k_ in sorted((k_ for k_ in P["items"] if k_ != key), key=lambda k_: P["seen"].get(k_, 0))[:-1]:
             P["items"].pop(k_, None)
@@ -14384,8 +14411,41 @@ def render_tab_area():
     자동 새로고침이 메뉴까지 다시 그리는 순간에 탭을 누르면 전 탭으로 되돌아가기도 했어요
     → 이제 탭을 누르면 이 칸만 다시 그려요. 보드의 자동 새로고침은 메뉴를 건드리지 않고,
       이 칸은 같은 간격으로 따로 새 표를 받아 그려요."""
-    with ui_busy():
+    with ui_busy(), click_first():
         _render_tab_area()
+
+
+class click_first:
+    """⚡ 탭을 그리는 도중에 다른 탭을 누르면, 다 그릴 때까지 기다리지 않고 바로 누른 탭으로 넘어가요.
+    (스트림릿은 원래 조각이 끝난 다음에야 다음 클릭을 처리해서, 느린 탭에서 다른 탭을 누르면 한참 멈춰 보였어요.)
+    자동 새로고침 요청은 끼어들지 않아요. 스트림릿 속 구조가 바뀌면 조용히 원래 방식으로 돌아가요."""
+    def __enter__(self):
+        self.rq = None
+        try:
+            from dataclasses import replace
+            from streamlit.runtime.scriptrunner import get_script_run_ctx
+            from streamlit.runtime.scriptrunner_utils.script_requests import ScriptRequestType
+            rq = get_script_run_ctx().script_requests
+            orig = type(rq).on_scriptrunner_yield
+
+            def y():
+                try:
+                    d = rq._rerun_data
+                    if rq._state == ScriptRequestType.RERUN and d.fragment_id_queue and not d.is_auto_rerun and not d.is_fragment_scoped_rerun:
+                        with rq._lock:
+                            if rq._state == ScriptRequestType.RERUN:
+                                rq._rerun_data = replace(rq._rerun_data, is_fragment_scoped_rerun=True)
+                except Exception:  # noqa: BLE001
+                    pass
+                return orig(rq)
+            rq.on_scriptrunner_yield = y
+            self.rq = rq
+        except Exception:  # noqa: BLE001
+            pass
+
+    def __exit__(self, *a):
+        if self.rq is not None:
+            self.rq.__dict__.pop("on_scriptrunner_yield", None)
 
 
 def _render_tab_area():
@@ -14397,15 +14457,20 @@ def _render_tab_area():
     if not jobs:
         st.info("보드를 준비하는 중이에요. 잠시만요…")
         return
-    if cur not in (nav.HOME, "🧭 매매 판단"):        # 어느 화면이든 원칙의 답을 먼저
+    _strip = st.container(key="strip_slot")
+
+    def _draw_strip():                    # 어느 화면이든 원칙의 답을 위에(계산은 화면을 먼저 그린 다음에)
+        if cur in (nav.HOME, "🧭 매매 판단"):
+            return
         try:
             _t1 = time.time()
-            jobs["_strip"]()
+            with _strip:
+                jobs["_strip"]()
             _perf("원칙 한 줄", _t1)
         except Exception as _e:  # noqa: BLE001
             _log_tab_err("원칙 한 줄", _e)
-        if NAV_DESC.get(cur):
-            st.markdown(f'<div class="nav-desc"><b>{html.escape(nav.label(cur))}</b> — {html.escape(NAV_DESC[cur])}</div>', unsafe_allow_html=True)
+    if NAV_DESC.get(cur):
+        st.markdown(f'<div class="nav-desc"><b>{html.escape(nav.label(cur))}</b> — {html.escape(NAV_DESC[cur])}</div>', unsafe_allow_html=True)
     with st.container(key="main_body"):
         _t0 = rss_mb()
         try:
@@ -14414,16 +14479,22 @@ def _render_tab_area():
             st.session_state["_tab_shown"] = cur
             _slot = st.empty().container(key=f"tabin_{_TAB_IDX.get(cur, 0)}") if _new else st.container(key=f"tabin_{_TAB_IDX.get(cur, 0)}")
             with _slot:
-                st.markdown('<div class="skel"><i></i><i></i><i></i></div>', unsafe_allow_html=True)
+                _body = st.container(key=f"tabbody_{_TAB_IDX.get(cur, 0)}")
+                _sk = st.empty()
+                if _new:
+                    _sk.markdown('<div class="skel"><i></i><i></i><i></i></div>', unsafe_allow_html=True)      # 다 그릴 때까지 아래에 남아 있어요
+            with _body:
                 _t1 = time.time()
                 jobs.get(cur, jobs[nav.HOME])()
                 _perf("화면 " + cur, _t1)
                 if _TL.old >= 20:
                     st.caption(f"이 화면의 계산은 {_TL.old:.0f}초 전 시세 기준이에요. 새 계산이 끝나면 다음 새로고침 때 바뀌어요.")
+            _sk.empty()
         except Exception as _e:  # noqa: BLE001 — 한 탭이 실패해도 앱이 처음 화면으로 튕기지 않게
             st.warning(f"'{cur}' 탭을 그리는 중 문제가 생겼어요({type(_e).__name__}). 잠시 뒤 다시 눌러 주세요. "
                        "다른 탭은 그대로 쓸 수 있어요.")
             _log_tab_err(cur, _e)
+        _draw_strip()
         _PHASE["탭"] = (_t0, rss_mb())
     _t0 = rss_mb()
     _TRIM_T[0] = 0.0 if rss_mb() - (_PHASE.get("_low") or 1e9) > 150 else _TRIM_T[0]   # 많이 늘었으면 바로 정리
