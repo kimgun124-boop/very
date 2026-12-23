@@ -133,13 +133,18 @@ def goto_tab(pg, tab: str, sel: str) -> bool:
     where = nav.path(tab)
     if not where or not pg.locator(".st-key-main_nav").count():
         return False
-    page, sec, leaf = where
-    if not _click_exact(pg, ".st-key-nav_group", page):
-        return False
-    if len(nav.NAV[nav.PAGES.index(page)][1]) > 1 and not _click_exact(pg, '[class*="st-key-nav_tab_"]', sec):
-        return False
-    if leaf and not _click_exact(pg, '[class*="st-key-nav_leaf_"]', leaf):
-        return False
+    for scope, i in zip((".st-key-nav_group", '[class*="st-key-nav_tab_"]', '[class*="st-key-nav_leaf_"]'), where):
+        if i is None:
+            continue
+        b = pg.locator(f"{scope} button").nth(i)              # 이름이 바뀌어도 되게 순번으로 눌러요
+        try:
+            b.wait_for(timeout=20_000)
+        except Exception:  # noqa: BLE001
+            return False
+        if not _on(b):
+            b.click(timeout=10_000)
+            time.sleep(1)
+            wait_idle(pg, limit=600)
     pg.wait_for_selector(sel, timeout=600_000)
     wait_idle(pg)
     return True

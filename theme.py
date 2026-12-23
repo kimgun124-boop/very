@@ -5,7 +5,7 @@
 """
 import streamlit as st
 
-UI_VERSION = "2026-12-23-ui6b"
+UI_VERSION = "2026-12-23-ui7"
 
 # ── 색 정의(한 곳에서만 바꾸면 전체가 바뀌어요) ──
 PRI = "#5B47F5"        # 포인트 보라
@@ -120,41 +120,64 @@ CSS = f"""
 .stApp .chip-names {{ color: var(--sub); }}
 .stApp .radar-empty {{ color: var(--sub); }}
 
-/* ── 메인 메뉴: 1줄 = 메뉴(밑줄 탭), 2줄 = 칸(알약), 3줄 = 보기(글자) ── */
-.st-key-main_nav {{ position: sticky; top: 0; z-index: 90; background: var(--bg); gap: 0 !important; padding: 0 0 0.35rem; }}
-.st-key-main_nav [data-testid="stButtonGroup"], .st-key-main_nav [data-testid="stElementContainer"] {{ width: 100% !important; }}
-.st-key-main_nav [role="radiogroup"] {{ display: flex !important; flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; width: 100%; max-width: 100%; }}
-.st-key-main_nav [role="radiogroup"]::-webkit-scrollbar {{ display: none; }}
-.st-key-nav_group {{ background: #171B2E; border-radius: 14px; padding: 0 0.6rem; }}
-.st-key-nav_group [role="radiogroup"] {{ gap: 0.2rem; }}
-.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ flex: none !important; background: transparent !important; border: none !important;
-  border-bottom: 3px solid transparent !important; border-radius: 0 !important; margin: 0 !important; box-shadow: none !important; min-height: 3.1rem; padding: 0 1.05rem !important; }}
-.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"] {{ border-bottom-color: #FFC53D !important; }}
-.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 1.02rem !important; font-weight: 700 !important; color: #C3C8DA !important; white-space: nowrap; }}
-.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover p, .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"] p {{ color: #FFFFFF !important; }}
-.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"] p {{ font-weight: 800 !important; }}
-[class*="st-key-nav_tab_"] {{ padding-top: 0.6rem; }}
-[class*="st-key-nav_tab_"] [role="radiogroup"] {{ gap: 0.4rem; }}
-.stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] {{ flex: none !important; border-radius: 999px !important; border: 1px solid #DDE1EC !important; background: #FFFFFF !important; margin: 0 !important;
-  padding: 0.25rem 1.05rem !important; min-height: 2.35rem; }}
-.stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 0.95rem !important; font-weight: 700 !important; color: #374151 !important; white-space: nowrap; }}
+/* ── 메인 메뉴: 1줄 = 큰 메뉴 6칸(그림+이름+설명), 2줄 = 칸(이름+설명 카드), 3줄 = 보기 ── */
+.st-key-main_nav {{ position: sticky; top: 0; z-index: 90; background: var(--bg); gap: 0 !important; padding: 0 0 0.45rem; }}
+.st-key-main_nav button p {{ overflow: visible !important; }}
+.st-key-main_nav [data-testid="stButtonGroup"], .st-key-main_nav [data-testid="stElementContainer"] {{ width: 100% !important; max-width: 100% !important; }}
+.st-key-nav_group {{ background: #171B2E; border-radius: 16px; padding: 0.4rem; }}
+.st-key-nav_group [role="radiogroup"] {{ display: grid !important; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0.35rem; width: 100% !important; max-width: none !important; min-width: 100%; }}
+.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ --ac: #FFC53D; background: transparent !important; border: none !important; border-radius: 11px !important; margin: 0 !important;
+  box-shadow: none !important; min-height: 4.6rem; padding: 0.55rem 0.4rem !important; }}
+.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:nth-child(1) {{ --ac: #FFC53D !important; }}
+.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:nth-child(2) {{ --ac: #5BC8F5 !important; }}
+.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:nth-child(3) {{ --ac: #C08BFF !important; }}
+.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:nth-child(4) {{ --ac: #FF8A65 !important; }}
+.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:nth-child(5) {{ --ac: #62D69B !important; }}
+.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:nth-child(6) {{ --ac: #F7A8C4 !important; }}
+.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ background: #232943 !important; }}
+.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"]:hover {{ background: var(--ac) !important; }}
+.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 1.28rem !important; font-weight: 800 !important; color: #FFFFFF !important; line-height: 1.25; white-space: nowrap; letter-spacing: -0.02em; }}
+.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"] [data-testid="stIconMaterial"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"] [data-testid="stIconMaterial"] {{ color: var(--ac) !important; font-size: 1.9rem !important; margin-right: 0.15rem; }}
+.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p span[style] {{ display: block; font-size: 0.86rem !important; font-weight: 600 !important; color: #AEB5CC !important; letter-spacing: 0; margin-top: 0.12rem; }}
+.stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"] p, .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"] p span[style], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"] [data-testid="stIconMaterial"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"] [data-testid="stIconMaterial"] {{ color: #171B2E !important; }}
+[class*="st-key-nav_tab_"] {{ padding-top: 0.55rem; }}
+[class*="st-key-nav_tab_"] [role="radiogroup"] {{ display: grid !important; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.45rem; width: 100% !important; max-width: none !important; min-width: 100%; }}
+.stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"], .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ border-radius: 12px !important; border: 1.5px solid #DDE1EC !important; background: #FFFFFF !important; margin: 0 !important;
+  padding: 0.5rem 0.7rem !important; min-height: 3.7rem; box-shadow: none !important; }}
+.stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 1.1rem !important; font-weight: 800 !important; color: #1F2937 !important; line-height: 1.3; white-space: nowrap; }}
+.stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p span[style] {{ display: block; font-size: 0.82rem !important; font-weight: 500 !important; color: #5B6472 !important; margin-top: 0.05rem; overflow: hidden; text-overflow: ellipsis; }}
 .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ border-color: var(--pri) !important; }}
-.stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"]:hover {{ background: var(--pri) !important; border-color: var(--pri) !important; }}
-.stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"] p {{ color: #FFFFFF !important; }}
-[class*="st-key-nav_leaf_"] {{ padding-top: 0.35rem; }}
-[class*="st-key-nav_leaf_"] [role="radiogroup"] {{ gap: 0.1rem; }}
-.stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"], .stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ flex: none !important; background: transparent !important; border: none !important; border-radius: 8px !important; margin: 0 !important;
-  box-shadow: none !important; padding: 0.2rem 0.7rem !important; min-height: 2.1rem; }}
-.stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 0.92rem !important; font-weight: 600 !important; color: #5B6472 !important; white-space: nowrap; }}
-.stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover p {{ color: var(--ink) !important; }}
-.stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"] {{ background: var(--pri-soft) !important; }}
-.stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"] p {{ color: var(--pri-ink) !important; font-weight: 800 !important; }}
+.stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"]:hover {{ background: var(--pri-soft) !important; border-color: var(--pri) !important; box-shadow: inset 0 0 0 1px var(--pri) !important; }}
+.stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"] p {{ color: var(--pri-ink) !important; }}
+[class*="st-key-nav_leaf_"] {{ padding-top: 0.45rem; }}
+[class*="st-key-nav_leaf_"] [role="radiogroup"] {{ display: flex !important; flex-wrap: wrap !important; gap: 0.35rem; }}
+.stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"], .stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ flex: none !important; background: #E9ECF4 !important; border: none !important; border-radius: 999px !important; margin: 0 !important;
+  box-shadow: none !important; padding: 0.3rem 1rem !important; min-height: 2.4rem; }}
+.stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 1rem !important; font-weight: 700 !important; color: #374151 !important; white-space: nowrap; }}
+.stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ background: #DDE1EE !important; }}
+.stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"]:hover {{ background: var(--pri) !important; }}
+.stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"] p {{ color: #FFFFFF !important; }}
+.skel {{ display: grid; gap: 0.8rem; padding: 0.2rem 0; }}
+.skel i {{ display: block; height: 7.5rem; border-radius: 16px; background: linear-gradient(100deg, #E9ECF4 30%, #F6F7FB 50%, #E9ECF4 70%); background-size: 200% 100%; animation: skel 1.1s linear infinite; }}
+.skel i:first-child {{ height: 3.4rem; }}
+@keyframes skel {{ to {{ background-position: -200% 0; }} }}
+[class*="st-key-tabin_"] > *:has(.skel):not(:last-child) {{ display: none; }}
+@media (prefers-reduced-motion: reduce) {{ .skel i {{ animation: none; }} }}
+.st-key-nav_group button, [class*="st-key-nav_tab_"] button {{ width: 100% !important; max-width: none !important; }}
+[class*="st-key-nav_tab_"] button, [class*="st-key-nav_tab_"] button > div {{ justify-content: flex-start !important; }}
+.st-key-nav_group [data-testid="stIconMaterial"] {{ margin-right: 0.4rem; }}
+.st-key-nav_group button > div > span, [class*="st-key-nav_tab_"] button > div > span {{ text-align: left; }}
 .nav-desc {{ font-size: 0.84rem; color: var(--sub); padding: 0 0.25rem 0.1rem; line-height: 1.5; }}
 .nav-desc b {{ color: #374151; }}
 [class*="st-key-tm_box_"] {{ background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 1rem 1.15rem 1.05rem; gap: 0.6rem !important; }}
 .st-key-state_slot {{ margin-top: 1.2rem; }}
-@media (max-width: 700px) {{ .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ padding: 0 0.7rem !important; min-height: 2.8rem; }} .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 0.95rem !important; }}
-  .st-key-nav_group {{ padding: 0 0.2rem; }} .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] {{ padding: 0.2rem 0.85rem !important; min-height: 2.2rem; }} [class*="st-key-tm_box_"] {{ padding: 0.85rem 0.8rem; }} }}
+@media (max-width: 760px) {{ .st-key-nav_group [role="radiogroup"] {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }}
+  .st-key-main_nav {{ position: static; }} .st-key-nav_group button span:has(> [data-testid="stIconMaterial"]) {{ display: none !important; }}
+  .st-key-nav_group button p {{ text-align: center; }}
+  .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ min-height: 3.7rem; padding: 0.35rem 0.2rem !important; }} .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 1.08rem !important; }} .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p span[style] {{ font-size: 0.74rem !important; }}
+  [class*="st-key-nav_tab_"] [role="radiogroup"] {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }} .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 1rem !important; }}
+  .stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] {{ padding: 0.25rem 0.8rem !important; }} .stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 0.94rem !important; }}
+  [class*="st-key-tm_box_"] {{ padding: 0.85rem 0.8rem; }} }}
 /* 탭 안쪽 작은 탭: 보라 밑줄 */
 /* ⚡ 부드러운 화면 전환(2026.11.18): 다시 그리는 동안 옛 화면을 회색으로 흐리지 않고 그대로 두고,
    새 탭 내용은 살짝 떠오르듯 나타나요 */

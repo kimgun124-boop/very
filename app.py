@@ -17,6 +17,7 @@ warnings.filterwarnings("ignore", category=DeprecationWarning, module=r"yfinance
 import html
 from urllib.parse import quote_plus
 import re
+import logging
 import os
 
 import altair as alt
@@ -335,8 +336,8 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
             "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
-            "nav": ("NAV_VERSION", "2026-12-23-nav6"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
-            "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui6b")}
+            "nav": ("NAV_VERSION", "2026-12-23-nav7"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
+            "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui7")}
 
 
 def _old_ver(alias, mod) -> bool:
@@ -1968,7 +1969,7 @@ def set_data_ver(df: pd.DataFrame, interval: int | None):
         comp = int(pd.util.hash_pandas_object(df[cols], index=False).sum())
     except Exception:  # noqa: BLE001
         comp = hash((len(df), int(time.time() // max(20, int(interval or 60)))))
-    _DATA_VER["v"] = (int(time.time() // 300), len(df), comp)
+    _TL.ver = _DATA_VER["v"] = (int(time.time() // 300), len(df), comp)
 
 
 def quotes_sig(q: dict | None) -> int:
@@ -1981,16 +1982,54 @@ def quotes_sig(q: dict | None) -> int:
         return hash(len(q))
 
 
-def tab_memo(name: str, key, fn):
-    """같은 데이터 버전 + 같은 key면 지난 계산을 그대로 돌려줘요. 이름마다 마지막 1개만 기억(메모리 작게)."""
-    store = _memo_store().setdefault("tab", {})
-    k = (_DATA_VER["v"], key)
-    hit = store.get(name)
-    if hit is not None and hit[0] == k:
-        return hit[1]
-    val = fn()
-    store[name] = (k, val)
-    return val
+_TL = threading.local()          # 이 실행(화면 조각·일꾼)이 쓰는 데이터 버전 — 접속자마다 달라서 전역 하나로 두면 서로 계산을 버렸어요
+_MEMO_BUSY: set = _memo_store().setdefault("tab_busy", set())
+STALE_OK = 150.0                 # 화면용 계산은 이만큼(초) 지난 값까지 바로 보여주고 뒤에서 새로 계산해요
+# 매수 판정에 바로 쓰는 계산은 절대 지난 값을 안 써요(늘 지금 화면의 시세로 계산)
+MEMO_STRICT = ("ia_buy", "scout_res", "scout_cands", "early_buys", "leading_report", "leading_groups", "breadth60")
+
+
+def tab_memo(name: str, key, fn, stale: float | None = None):
+    """같은 데이터 버전 + 같은 key면 지난 계산을 그대로 돌려줘요. 이름마다 최근 2개만 기억(메모리 작게).
+    ⚡ 시세만 새로 바뀐 경우(key 같음)엔 stale초 안의 지난 계산을 바로 주고 새 계산은 뒤에서 해요 → 탭이 기다리지 않아요."""
+    store = _memo_store().setdefault("tab2", {})
+    ver = getattr(_TL, "ver", None) or _DATA_VER["v"]
+    k = (ver, key)
+    rows = store.get(name) or []
+    for r in rows:
+        if r[0] == k:
+            return r[1]
+    lim = 0.0 if name.startswith(MEMO_STRICT) else (STALE_OK if stale is None else stale)
+    if getattr(_TL, "warm", False):                 # 미리 계산하는 일꾼: 새로 계산하되, 과거 매매 시험(20분짜리)은 10분에 한 번만
+        r = next((r for r in rows if r[0][1] == key and stale and time.time() - r[2] < stale / 2), None)
+        if r is not None:
+            return r[1]
+        lim = 0.0
+
+    def calc():
+        t1 = time.time()
+        val = fn()
+        _perf("계산 " + name, t1)
+        store[name] = [(k, val, time.time())] + [r for r in (store.get(name) or []) if r[0] != k][:1]
+        return val
+    old = max((r for r in rows if r[0][1] == key and time.time() - r[2] < lim), key=lambda r: r[2], default=None)
+    if old is None:
+        return calc()
+    _TL.old = max(getattr(_TL, "old", 0.0), time.time() - old[2])
+    if name not in _MEMO_BUSY:
+        _MEMO_BUSY.add(name)
+
+        def work():
+            _TL.ver, _TL.warm = ver, True
+            try:
+                ui_yield()
+                calc()
+            except Exception as e:  # noqa: BLE001 — 뒤 계산이 실패하면 다음에 앞에서 다시
+                _log_tab_err("뒤 계산 " + name, e)
+            finally:
+                _MEMO_BUSY.discard(name)
+        threading.Thread(target=work, daemon=True).start()
+    return old[1]
 
 
 def lead_report(df: pd.DataFrame) -> dict:
@@ -2600,14 +2639,16 @@ with st.sidebar:
     bo_mode = "line"   # 돌파선 = 돌파한 날 넘어선 직전 52주 최고가
 
     st.divider()
-    refresh_label = st.segmented_control("자동 새로고침", list(REFRESH), default="1분", required=True,
-                                         key="sb_refresh", width="stretch") or "1분"
+    refresh_label = st.segmented_control("자동 새로고침", list(REFRESH), default="30초", required=True,
+                                         key="sb_refresh", width="stretch") or "30초"
     b1, b2 = st.columns(2)
     if b1.button("시세 새로고침", width="stretch"):
+        st.session_state["_prod_force"] = True
         load_quotes.clear()
     if b2.button("일봉 다시 받기", width="stretch", help="52주 최고가가 이상해 보일 때 눌러요."):
         swr_clear("hist_kr", "hist_os", "monthly", "indexes")
         _shares_store().update(t=0.0, ok=False)
+        st.session_state["_prod_force"] = True
         load_quotes.clear()
 
 
@@ -4029,7 +4070,7 @@ def render_table(f: pd.DataFrame):
             st.session_state["chart_code"] = code
             st.session_state["_list_last"] = (code, now)
 
-    st.caption("👆 종목 줄을 한 번 누르면 아래 '종목 자세히 보기', 같은 줄을 한 번 더 누르면 🕯️ 차트 탭으로 넘어가요. "
+    st.caption("👆 종목 줄을 한 번 누르면 아래 '종목 자세히 보기', 같은 줄을 한 번 더 누르면 ‘종목 차트’ 탭으로 넘어가요. "
                "🥇 = 섹터에서 가장 먼저 신고가")
     st.dataframe(
         styled,
@@ -5164,8 +5205,8 @@ def _lock_gate(stt: dict) -> bool:
         # (보안) 힌트는 화면에 띄우지 않아요 — 누구나 이 탭까지는 올 수 있어서요
         # 친구는 이 칸이 아니라 ⭐ 내 종목 탭에서 자기 비밀번호로 들어가요
         st.info("👥 **친구라면 여기가 아니에요.** 이 칸은 앱 주인 전용이에요. "
-                "⭐ 내 종목 탭에서 내 비밀번호를 치면 내 관심종목과 포트폴리오가 나와요.")
-        st.button("⭐ 내 종목 탭으로 가기", key="lk_to_watch",
+                "‘내 계좌 › 관심종목’ 탭에서 내 비밀번호를 치면 내 관심종목과 포트폴리오가 나와요.")
+        st.button("‘내 계좌 › 관심종목’ 탭으로 가기", key="lk_to_watch",
                   on_click=lambda: st.session_state.update(main_tab_sel="⭐ 내 종목"))
 
         # ③ 비밀번호 찾기(다시 정하기)
@@ -5564,7 +5605,7 @@ def _mon_ai_card(h: dict, j: dict, item: dict | None, stt: dict, payload: str):
         item = _mon_ai_store()["items"].get(h["id"])
         res = (item or {}).get("res")
     if not (stt["ai"] or data.MOCK):
-        c2.caption("AI 판단을 쓰려면 Streamlit Secrets에 ANTHROPIC_API_KEY를 넣어 주세요(📥 리포트 탭 설정과 같아요).")
+        c2.caption("AI 판단을 쓰려면 Streamlit Secrets에 ANTHROPIC_API_KEY를 넣어 주세요(‘리포트 넣기’ 탭 설정과 같아요).")
     elif running:
         c2.caption("⏳ 뒤에서 판단하는 중이에요. 다음 새로고침 때 나와요.")
     elif (item or {}).get("err"):
@@ -5691,13 +5732,13 @@ def render_monitor_tab(df: pd.DataFrame, quotes: dict):
         if not _lock_gate(stt):
             return
     elif not st.session_state.get("hold_unlocked"):
-        st.info("🔐 💼 내 보유 탭에서 비밀번호로 잠금을 먼저 풀어 주세요.")
+        st.info("🔐 ‘내 계좌 › 보유 점검’ 탭에서 비밀번호로 잠금을 먼저 풀어 주세요.")
         return
     st.markdown(MON_CSS, unsafe_allow_html=True)
     store = holdings.load()
     hs = store.get("holdings") or []
     if not hs:
-        st.info("보유 종목이 없어요. 💼 내 보유 탭에서 종목과 평단가를 넣으면 여기서 실시간으로 살펴볼 수 있어요.")
+        st.info("보유 종목이 없어요. ‘내 계좌 › 보유 점검’ 탭에서 종목과 평단가를 넣으면 여기서 실시간으로 살펴볼 수 있어요.")
         return
 
     c1, c2, c3 = st.columns([1.3, 1.3, 2])
@@ -6415,7 +6456,7 @@ def _friends_admin():
         return
     users = db["data"].get("users") or {}
     with st.expander(f"🛠️ 친구 계정 관리 (앱 주인만 보여요 · {len(users)}명)"):
-        st.caption("친구는 ⭐ 내 종목 탭에서 비밀번호를 만들어 직접 들어와요. 여기서는 대신 만들어 주거나 비밀번호를 다시 정해 줄 수 있어요.")
+        st.caption("친구는 ‘내 계좌 › 관심종목’ 탭에서 비밀번호를 만들어 직접 들어와요. 여기서는 대신 만들어 주거나 비밀번호를 다시 정해 줄 수 있어요.")
         with st.form("wl_admin_new", clear_on_submit=True, border=False):
             c1, c2 = st.columns([2, 1])
             nick = c1.text_input("새 계정 이름")
@@ -6771,7 +6812,7 @@ def _render_detail(f: pd.DataFrame, histories: dict, trends: dict):
         if row.currency != "KRW" and pd.notna(row.cap_krw):
             cap_text += f" (약 {data.format_krw(row.cap_krw)}원)"
         st.markdown(f"**{cap_text}**  \n상장주식수 {row.shares:,.0f}주")
-    if st.button("🕯️ 차트 탭에서 크게 보기", key=f"to_chart_{code}"):
+    if st.button("‘종목 차트’ 탭에서 크게 보기", key=f"to_chart_{code}"):
         st.session_state["chart_code"] = code
         st.session_state["main_tab_sel"] = "🕯️ 차트"
         st.rerun()
@@ -8403,7 +8444,7 @@ def _render_peer_leaders(df: pd.DataFrame):
                        f"피어대비_강한_한국종목_{data.now_kst():%Y%m%d}.csv", "text/csv", key="pl_dl")
     st.caption("글로벌 RS = 같은 분류의 한국 종목과 해외 피어(보드의 해외 분류)를 한 무리로 놓고, 보드 RS와 같은 오닐식 점수"
                "(3개월 0.4 + 6·9·12개월 각 0.2, 각 나라 통화 기준 수익률)의 백분위. 통과 = 국내 RS·글로벌 RS 기준 이상 + 3개월 수익률이 피어 중앙값보다 높음. "
-               "해외는 마지막 거래일 종가(미국은 우리 시간 새벽 마감). 매수 판단은 🎯 매수 후보 탭의 원칙 점검을 같이 보세요.")
+               "해외는 마지막 거래일 종가(미국은 우리 시간 새벽 마감). 매수 판단은 ‘내 원칙 통과 종목’ 탭의 원칙 점검을 같이 보세요.")
 
 
 def render_peers(df: pd.DataFrame, histories: dict):
@@ -9290,7 +9331,7 @@ def render_checks(df: pd.DataFrame, quote_error: str | None, shares_store: dict 
             st.dataframe(view, hide_index=True)
             st.caption("일봉 데이터로 계산한 값이 네이버 공식 52주 최고·최저와 0.3% 넘게 다른 종목이에요. "
                        "주로 유·무상증자·액면분할로 과거 주가가 수정된 종목이에요. 표·괴리율·신고가까지는 공식값으로 보여주고, "
-                       "일봉 기준 돌파 판정이 틀릴 수 있어서 🎯 매수 후보에서는 '판정 보류'로 빼요. 매매 전에는 HTS 차트로 확인하세요.")
+                       "일봉 기준 돌파 판정이 틀릴 수 있어서 ‘내 원칙 통과 종목’에서는 '판정 보류'로 빼요. 매매 전에는 HTS 차트로 확인하세요.")
     if failed.empty and mismatch.empty and not quote_error and cap_missing == 0 and not PENDING_MISS:
         return
     n_items = len(failed) + len(mismatch) + (1 if cap_missing else 0) + len(PENDING_MISS)
@@ -9892,6 +9933,11 @@ _SCAN_CHK = {"t": 0.0}
 
 
 def _nh_universe(df: pd.DataFrame, histories: dict, quotes: dict):
+    """전 종목 표(약 2,500종목)는 여러 화면이 같이 쓰니 데이터 버전마다 한 번만 만들어요."""
+    return tab_memo("nh_universe", (len(df), len(_scan_store()["arr"]) // 300), lambda: _nh_universe_build(df, histories, quotes))
+
+
+def _nh_universe_build(df: pd.DataFrame, histories: dict, quotes: dict):
     """신고가 후보를 고를 표·일봉·시세. 사이드바 범위(내 보드 등)와 상관없이 코스피·코스닥 전 종목이에요.
     전 종목 일봉을 아직 다 못 받았으면 받은 만큼 + 보드 종목으로 먼저 보여줘요."""
     uni = {u["code"]: u for u in (load_universe() or [])}
@@ -10073,7 +10119,7 @@ def render_nh_candidates(df: pd.DataFrame, histories: dict, quotes: dict):
             "- **🩹 깨진 봉 고치기** = 기준가·고점이 된 봉이 앞뒤보다 유난히 튀면, 다음 날 '전일 대비'로 거꾸로 계산한 진짜 종가와 맞춰 봐요. "
             "2% 넘게 다르면 네이버 데이터 오류로 보고 그 봉의 고가·종가를 고쳐서 계산해요(카드에 ⚠️로 표시). 예: 에스원 10/14 고가 106,500 → 86,300.\n"
             "- **대상** = 사이드바 범위와 상관없이 코스피·코스닥 전 종목(스팩·ETF·우선주 제외). 전 종목 일봉은 뒤에서 받아 두고 매일 새 봉만 붙여요.\n"
-            "- 카드를 누르면 앱 안 차트가 열려요. 매수 판단은 🎯 매수 후보 탭의 원칙으로 한 번 더 걸러요.")
+            "- 카드를 누르면 앱 안 차트가 열려요. 매수 판단은 ‘내 원칙 통과 종목’ 탭의 원칙으로 한 번 더 걸러요.")
     if nxt_err:
         st.caption(f"⚠️ {nxt_err} — 이번엔 KRX 시세로만 판정했어요.")
     def _nh_calc():
@@ -10355,7 +10401,7 @@ def render_volume_surge(df: pd.DataFrame, histories: dict, quotes: dict):
             "- 조용함 조건: 조용한 기간 동안 **5일 평균 거래량**이 평소(중앙값)의 N배를 넘은 적이 없어야 해요. "
             "하루 튄 날은 괜찮지만, 며칠씩 거래가 붙었던 종목은 빠져요.\n"
             "- 거래량 폭발 자체는 매수 신호가 아니에요. 폭발 뒤 **고가 근처에서 버티는지(눌림 거래량 감소)**, "
-            "신고가 돌파로 이어지는지를 🏁 신고가 후보 · 🎯 매수 후보 탭과 같이 보세요.\n"
+            "신고가 돌파로 이어지는지를 🏁 신고가 후보 · ‘내 원칙 통과 종목’ 탭과 같이 보세요.\n"
             "- 보드에 넣은 종목(stocks.py) 안에서만 찾아요. 오늘 봉은 실시간 누적 거래량이라 장중엔 계속 커져요.")
 
 
@@ -10723,7 +10769,7 @@ def render_vol52(df: pd.DataFrame, histories: dict, quotes: dict):
             "- **성격**(효석 원칙 기준): 🔥 돌파형 = 52주 고가 부근 대량 양봉(종가 상단) · 바닥 깨움 = 고가와 멀지만 대량 양봉 · "
             "클라이맥스 주의 = 고점 근처 기록 거래량 + 윗꼬리 또는 20일선 +30%↑ 과열(비중 축소 신호) · 투매·물량 = 대량 음봉.\n"
             "- 거래량 자체는 매수 신호가 아니에요. **주도섹터 안(섹터 동반)** · RS 70↑ · 영업이익 증가 종목이 다음 날 고가 근처에서 "
-            "버티는지(거래량 줄며 눌림)를 🏁 신고가 후보 · 🏭 인더스트리 액션 탭과 같이 확인하세요.")
+            "버티는지(거래량 줄며 눌림)를 🏁 신고가 후보 · ‘섹터 동반’ 탭과 같이 확인하세요.")
 
 
 IA_CSS = """
@@ -11443,7 +11489,7 @@ def _tb_holdings(df: pd.DataFrame, phase: str | None, histories: dict | None = N
     except Exception:  # noqa: BLE001
         locked = True
     if locked:
-        return [], "🔒 잠겨 있어요 — 💼 내 보유에서 비밀번호로 열면 여기에 손절·익절·본절 신호가 떠요.", 0
+        return [], "🔒 잠겨 있어요 — ‘내 계좌 › 보유 점검’에서 비밀번호로 열면 여기에 손절·익절·본절 신호가 떠요.", 0
     _store = holdings.load()
     hs = [h for h in (_store.get("holdings") or []) if h.get("account", "추세") == "추세"]
     ladder = (_store.get("settings") or {}).get("ladder", "원칙")
@@ -11456,7 +11502,7 @@ def _tb_holdings(df: pd.DataFrame, phase: str | None, histories: dict | None = N
     for h in hs:
         p, avg = px.get(h["code"]), holdings._f(h.get("avg"))
         if not p or p != p or not avg:
-            rows.append(("⚪", h["name"], "시세 없음", "보드에 없는 종목 — 💼 내 보유에서 점검"))
+            rows.append(("⚪", h["name"], "시세 없음", "보드에 없는 종목 — ‘내 계좌 › 보유 점검’에서 점검"))
             continue
         a = atr.get(h["code"])
         bars = ((histories or {}).get(h["code"]) or (None, None, None))[1]
@@ -11786,7 +11832,7 @@ def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict, home: bo
     concl_act = {"매수": f"종목당 {size} · 손절 -8%(선매입은 매물대 아래) · 3R에서 절반",
                  "정찰병만": f"종목당 계좌 약 {W:.0f}% · 손절 -8%(선매입은 매물대 아래) · 같은 섹터 2개까지",
                  "대기": "사지 않기 — 준비 목록에서 매물대 돌파·신고가가 나오는지 지켜보기",
-                 "보유 정리 먼저": "💼 내 보유에서 손절·익절부터 처리",
+                 "보유 정리 먼저": "‘내 계좌 › 보유 점검’에서 손절·익절부터 처리",
                  "쉬기": "사지 않는 게 매매 — 견조주·매물대 근처 종목 목록만 준비"}[decision]
     why_bits = (["멈추는 이유: " + " · ".join(r.split(" — ")[0] + "(" + r.split(" — ")[1] + ")" for r in stop_reasons[:2])] if stop_reasons
                 else []) + (["허락 근거: " + " · ".join(r.split(" — ")[0] for r in go_reasons[:4])] if go_reasons and can_buy else [])
@@ -11892,7 +11938,7 @@ def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict, home: bo
             f'<div class="db-dl"><b style="color:{c}">{t}</b><div>' + "".join(f'<span class="ln">{esc(x)}</span>' for x in ls) + '</div></div>'
             for c, t, ls in legend) + '</div>')
     else:
-        o.append('<div class="db-empty">조건에 맞는 견조주 후보가 아직 없어요 — 📉 하락장 점검에서 버티는 종목부터 확인.</div>')
+        o.append('<div class="db-empty">조건에 맞는 견조주 후보가 아직 없어요 — ‘버티는 종목 vs 급락 종목’에서 버티는 종목부터 확인.</div>')
     o.append('</div>')
     top_html = top_html if rows else "".join(o[_i0:])
     # 오른쪽: 판단 회로 — 단계마다 사실 → 원칙 → 판정, 맨 아래 결론
@@ -12071,7 +12117,7 @@ def render_buy_alert(df: pd.DataFrame, histories: dict, quotes: dict):
         '.ia-al-i a{color:#16212B;text-decoration:none}.ia-al-i small{display:block;color:#7A5A5C;font-size:.74rem}'
         '.ia-al-w{font-size:.8rem;color:#B45309;margin-top:.3rem}.ia-al-f{font-size:.74rem;color:#7A5A5C;margin-top:.35rem}</style>'
         f'<div class="ia-al"><h4>🔔 {title} · {len(sig["signals"])}종목</h4>{"".join(items)}'
-        + (f'<div class="ia-al-f">…외 {more}종목은 🏭 인더스트리 액션 탭에서</div>' if more > 0 else "")
+        + (f'<div class="ia-al-f">…외 {more}종목은 ‘섹터 동반’ 탭에서</div>' if more > 0 else "")
         + warn + '<div class="ia-al-f">인더스트리 액션 섹터 · 거래량 평소 1.5배↑ 장대양봉 · 저항 근처/돌파 · RS 70↑ · '
         '시장 60일선 위 모두 통과 · 아침·종가 나눠 사기 · 3R에서 1/3 익절 → 본절</div></div>', unsafe_allow_html=True)
     seen = st.session_state.setdefault("ia_toasted", set())
@@ -13100,7 +13146,7 @@ def bf_status(df: pd.DataFrame, histories: dict, quotes: dict) -> dict:
     """첫 화면·탭 공용: 출동 여부 + 오늘 규칙 해당 종목(10분 기억)."""
     m = kangto.bf_market(_kospi_df())
     now = data.now_kst()
-    scan = tab_memo("bf_scan", (now.date(), now.hour * 6 + now.minute // 10, len(df), len(histories)),
+    scan = tab_memo("bf_scan", (now.date(), len(df), len(histories)),
                     lambda: kangto.bf_scan(df, histories, quotes))
     hits = scan[scan["ok"]] if len(scan) else scan
     return {**m, "scan": scan, "hits": hits}
@@ -13158,8 +13204,8 @@ def render_bottom_fish(df: pd.DataFrame, histories: dict, quotes: dict):
                           help="깡토 글의 '지금 하락장'은 2026년 7월부터예요. 일봉을 1년 남짓 받아 그보다 이전은 짧게만 돼요.")
     seed = c2.number_input("시드(원)", 1_000_000, 1_000_000_000, 10_000_000, step=1_000_000, key="bf_seed")
     now = data.now_kst()
-    sim = tab_memo("bf_sim", (now.date(), now.hour * 6 + now.minute // 10, str(start), int(seed), len(histories)),
-                   lambda: kangto.bf_sim(df, histories, kdf, start, float(seed)))
+    sim = tab_memo("bf_sim", (now.date(), str(start), int(seed), len(histories)),
+                   lambda: kangto.bf_sim(df, histories, kdf, start, float(seed)), stale=1200)
     if not sim:
         st.info("모의 계좌를 돌릴 일봉이 아직 부족해요.")
         return
@@ -13175,8 +13221,8 @@ def render_bottom_fish(df: pd.DataFrame, histories: dict, quotes: dict):
                   f'출동한 날 <b>{sim["armed_days"]}/{sim["days"]}</b></div>', unsafe_allow_html=True)
     k[3].markdown(f'<div class="pf-k">최대 낙폭</div><div class="pf-v">{sim["mdd"]:.1f}%</div>'
                   f'<div class="pf-s">현금 {sim["cash"]:,.0f}원 · 대상 {sim["universe"]}종목</div>', unsafe_allow_html=True)
-    env = tab_memo("env_sim", (now.date(), now.hour * 6 + now.minute // 10, str(start), int(seed), len(histories)),
-                   lambda: kangto.env_sim(df, histories, kdf, start, float(seed)))
+    env = tab_memo("env_sim", (now.date(), str(start), int(seed), len(histories)),
+                   lambda: kangto.env_sim(df, histories, kdf, start, float(seed)), stale=1200)
     cv = sim["curve"]
     parts = [cv.assign(구분="바닥 줍기 최종 규칙", 값=cv["equity"]), cv.assign(구분="코스피(같은 돈)", 값=cv["kospi"])]
     if env:
@@ -13324,7 +13370,7 @@ def render_breakout5(df: pd.DataFrame, histories: dict, quotes: dict, leaders: s
     pre = data.nh_prefilter(sf, {"watch": p["pre_near"]})
     hmap = _nh_hist_for(tuple(sorted(pre)), hsrc)
     now = data.now_kst()
-    res = tab_memo("bo5", (now.date(), now.hour * 60 + now.minute, len(pre), len(leaders), m20),
+    res = tab_memo("bo5", (now.date(), len(leaders), m20),
                    lambda: kangto.bo_scan(sf, lambda c: (hmap.get(c) or (None, None, None))[1], q_all, leaders, m20, codes=pre))
     n_lead = len(leaders)
     gate_ok = bool(mkt60) and n_lead > 0
@@ -13357,7 +13403,7 @@ def render_breakout5(df: pd.DataFrame, histories: dict, quotes: dict, leaders: s
         top = real.head(4)
         st.markdown(f'<div class="db-buy go"><b>✅ 매수 — {" · ".join(top["name"].astype(str))}</b>'
                     f'<span>5강 진짜 돌파 + RS 70↑·지수 RS 위 + 영업이익 정배열 + 원칙 관문 통과 · 장중 돌파 때 절반, 종가 유지되면 나머지 절반 · 밀리면 -1R 손절 · '
-                    f'🎯 매수 후보 탭의 영업이익·주도섹터 조건까지 확인</span></div>', unsafe_allow_html=True)
+                    f'‘내 원칙 통과 종목’ 탭의 영업이익·주도섹터 조건까지 확인</span></div>', unsafe_allow_html=True)
     elif len(real):
         st.markdown(f'<div class="db-buy stop"><b>⛔ 매수 쉼 — 진짜 돌파 모양 {len(real)}개({", ".join(real["name"].astype(str).head(4))})</b>'
                     f'<span>{html.escape(gate_txt)} · 목록에 넣고 관문이 풀리면 다시</span></div>', unsafe_allow_html=True)
@@ -13523,11 +13569,8 @@ def _gauge_deposits() -> pd.DataFrame:
     return t
 
 
-_THEME_MEMO = _memo_store().setdefault("theme_map", {})
-
-
 def theme_data(df: pd.DataFrame, histories: dict, quotes: dict) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
-    """(테마 표, 종목 표, 정보). 전 종목 실시간 시세로 1분에 한 번 계산해서 모든 화면이 같은 숫자를 써요."""
+    """(테마 표, 종목 표, 정보). 전 종목 실시간 시세로 시세가 바뀔 때마다 계산해서 모든 화면이 같은 숫자를 써요."""
     themes = load_themes()
     src = "네이버 테마"
     if not themes:                                   # 테마 구성을 아직 못 받았으면 보드 세부 분류로 먼저
@@ -13535,9 +13578,11 @@ def theme_data(df: pd.DataFrame, histories: dict, quotes: dict) -> tuple[pd.Data
         kr = df[df["code"].map(data.is_kr) & ~df["group"].isin(list(data.NON_SECTOR_GROUPS))]
         themes = {str(g): list(x) for g, x in kr.groupby("group")["code"]}
     have = len(_scan_store()["arr"])
-    key = (int(time.time() // 55), src, len(themes), have // 50, recent_days, min_count)
-    if _THEME_MEMO.get("k") == key:
-        return _THEME_MEMO["v"]
+    return tab_memo("theme_map", (src, len(themes), have // 300, recent_days, min_count),
+                    lambda: _theme_build(df, histories, quotes, themes, src))
+
+
+def _theme_build(df, histories, quotes, themes, src):
     sf, hsrc, q_all, prog = _nh_universe(df, histories, quotes)
     arrs = hsrc[0] if isinstance(hsrc, tuple) else {c: data.bars_to_arr(h[1]) for c, h in histories.items()
                                                     if data.is_kr(c) and h and h[1] is not None}
@@ -13547,7 +13592,6 @@ def theme_data(df: pd.DataFrame, histories: dict, quotes: dict) -> tuple[pd.Data
     n_live = sum(1 for c in S["code"] if (q_all.get(c) or {}).get("price")) if len(S) else 0
     meta = {"src": src, "at": data.now_kst(), "n": len(S), "live": n_live, "k20": k20, "prog": prog, "themes": themes,
             "status": data.market_status(q_all)}
-    _THEME_MEMO.update(k=key, v=(T, S, meta))
     return T, S, meta
 
 
@@ -14054,14 +14098,14 @@ def main_nav() -> str:
         except TypeError:          # 예전 Streamlit(required 없음)
             return st.segmented_control(lab, opts, key=key, label_visibility="collapsed", **kw)
     with st.container(key="main_nav"):
-        g = bar("메뉴", nav.PAGES, "nav_group")
+        g = bar("메뉴", nav.PAGES, "nav_group", format_func=nav.page_label)
         p = nav.PAGES.index(g) if g in nav.PAGES else nav.WHERE[want][0]
         secs = [n for n, _ in nav.NAV[p][1]]
         q = 0
         if len(secs) > 1:
             if ss.get(f"nav_tab_{p}") not in secs:
                 ss[f"nav_tab_{p}"] = secs[last.get(p, 0)]
-            x = bar("칸", secs, f"nav_tab_{p}")
+            x = bar("칸", secs, f"nav_tab_{p}", format_func=nav.sec_label)
             q = secs.index(x) if x in secs else last.get(p, 0)
         tabs = nav.NAV[p][1][q][1]
         cur = tabs[0]
@@ -14081,9 +14125,10 @@ def main_nav() -> str:
     return cur
 
 
-def render_board():
-    st.markdown('<div id="home-top" style="scroll-margin-top:70px"></div>', unsafe_allow_html=True)
+def _board_build() -> dict:
+    """📦 화면 전체가 쓰는 자료 한 벌: 시세 · 일봉 · 표(df) · 데이터 버전. 화면을 그리지 않아서 뒤 일꾼도 부를 수 있어요."""
     _m0 = rss_mb()
+    _tb = time.time()
     quotes, quote_error = load_quotes(KR_CODES + EXTRA_CODES)
     _m0 = _ph("시세", _m0)
     _QUOTES.clear()
@@ -14135,6 +14180,108 @@ def render_board():
                 _json.dump({"rss": rss_mb(), "items": mem_report()}, _f, ensure_ascii=False)
         except Exception:
             pass
+    df["cap_krw"] = pd.to_numeric(df["cap_krw"], errors="coerce")
+    df["cap_local"] = pd.to_numeric(df["cap_local"], errors="coerce")
+    _perf("보드 데이터", _tb)
+    return {"df": df, "quotes": quotes, "quote_error": quote_error, "histories": histories, "shares": shares_store,
+            "core_info": core_info, "ver": _TL.ver, "t": time.time(), "at": data.now_kst()}
+
+
+# ─────────────── ⚡ 계산 전담 일꾼: 새 시세 → 표 → 매수 판정 → 무거운 탭 순서로 미리 계산해 두고, 화면은 다 된 것만 꺼내 써요 ───────────────
+@st.cache_resource(show_spinner=False)
+def _prod_store() -> dict:
+    return {"lock": threading.Lock(), "items": {}, "run": {}, "seen": {}, "gen": None, "ring": 0, "views": {}}
+
+
+APP_GEN = os.path.getmtime(__file__) if os.path.exists(__file__) else 0.0
+PROD_EVERY = 25.0            # 한 바퀴 끝나고 쉬는 최소 시간(초)
+PROD_MAX_AGE = 150.0         # 이보다 묵은 자료는 화면에 쓰지 않고 바로 새로 만들어요
+HEAVY_TABS = ("🏁 신고가 후보", "🏭 인더스트리 액션", "🧺 바닥 줍기", "⚖️ 1:2:6 매매", "🚪 돌파 확인", "💥 거래량 폭발", "👑 주도주 찾기",
+              "🔥 섹터 강세", "🌱 회복 리더", "🔊 52주 최대 거래량", "🔭 차기 주도", "🪃 눌림 타점", "🪜 증거 쌓기", "🧭 시나리오")
+
+
+# 종목·분류를 고치면 값이 달라져서 새 자료를 만들어요(옛 분류로 계속 보이지 않게)
+_VIEW_SIG = hashlib.md5(repr(STOCKS_VIEW).encode()).hexdigest()[:12]
+
+
+def _prod_key() -> tuple:
+    return (APP_GEN, bool(scope_all), bool(scope_core), bo_mode, _VIEW_SIG, recent_days, min_count)
+
+
+def _prewarm(p: dict, tabs) -> None:
+    """화면 없이 탭 계산만 미리(그리기 명령은 접속자가 없어서 그냥 버려져요). 누가 화면을 쓰는 중이면 비켜 줘요."""
+    _TL.ver, _TL.warm = p["ver"], True
+    jobs = _make_jobs(p)
+    for t in tabs:
+        ui_yield()
+        t0 = time.time()
+        try:
+            (jobs["_strip"] if t == "_strip" else jobs[t])()
+        except Exception as e:  # noqa: BLE001 — 미리 계산은 실패해도 화면이 직접 계산해요
+            _log_tab_err("미리 계산 " + t, e)
+        _perf("미리 " + t, t0)
+
+
+def _prod_loop(key: tuple) -> None:
+    P, first = _prod_store(), False
+    try:
+        logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").setLevel(logging.ERROR)
+        while P["gen"] == key[0] and time.time() - P["seen"].get(key, 0) < 200:       # 보는 사람이 없으면 쉬어요
+            t0 = time.time()
+            try:
+                if rss_mb() < MEM_STOP:
+                    ui_yield()
+                    prev = P["items"].get(key)
+                    if prev is not None and not first and time.time() - prev["t"] < 15:
+                        p, prev = prev, None                          # 화면이 방금 만든 자료면 그걸로 미리 계산부터
+                    else:
+                        p = _board_build()
+                    first = True
+                    if prev is None or prev["ver"] != p["ver"]:
+                        now_v = [t for t, tt in list(P["views"].items()) if time.time() - tt < 120]      # 지금 누가 보고 있는 화면 먼저
+                        _prewarm(p, ["_strip", nav.HOME, "🧭 매매 판단", *[t for t in now_v if t not in (nav.HOME, "🧭 매매 판단")]])
+                        P["items"][key] = p                          # 판정까지 끝난 뒤에 화면에 내줘요
+                        n, r = 4, P["ring"]
+                        ring = [HEAVY_TABS[(r + i) % len(HEAVY_TABS)] for i in range(n)]
+                        P["ring"] = (r + n) % len(HEAVY_TABS)
+                        _prewarm(p, [t for t in ring if t not in now_v])
+                    else:
+                        prev.update(t=time.time(), at=data.now_kst())    # 값이 그대로면(장 마감 뒤) 확인 시각만
+            except Exception as e:  # noqa: BLE001
+                _log_tab_err("계산 일꾼", e)
+            d = time.time() - t0
+            _perf("일꾼 한 바퀴", t0)
+            time.sleep(min(max(PROD_EVERY, d), 60.0))          # 서버가 느리면 더 쉬어서 화면에 힘을 남겨요
+    finally:
+        P["run"].pop(key, None)
+        for k_ in [k_ for k_ in P["items"] if k_[0] != P["gen"]]:
+            P["items"].pop(k_, None)
+
+
+def board_product() -> dict:
+    """다 된 자료를 바로 돌려줘요. 없거나 묵었으면 여기서 한 번 만들고, 일꾼을 깨워 둬요."""
+    P, key = _prod_store(), _prod_key()
+    P["gen"], P["seen"][key] = key[0], time.time()
+    p = P["items"].get(key)
+    if p is None or time.time() - p["t"] > (PROD_MAX_AGE * 1.6 if key in P["run"] else PROD_MAX_AGE) or st.session_state.pop("_prod_force", False):
+        p = _board_build()
+        P["items"][key] = p
+    if len(P["items"]) > 3:
+        for k_ in sorted((k_ for k_ in P["items"] if k_ != key), key=lambda k_: P["seen"].get(k_, 0))[:-1]:
+            P["items"].pop(k_, None)
+    with P["lock"]:
+        if key not in P["run"] and not data.MOCK:
+            P["run"][key] = True
+            threading.Thread(target=_prod_loop, args=(key,), daemon=True, name="board-producer").start()
+    _TL.ver = p["ver"]
+    _QUOTES.update(p["quotes"])
+    return p
+
+
+def render_board():
+    st.markdown('<div id="home-top" style="scroll-margin-top:70px"></div>', unsafe_allow_html=True)
+    p = board_product()
+    df, quotes, core_info = p["df"], p["quotes"], p["core_info"]
     if core_info:
         bg = core_info["bg"]
         st.caption(f"⚡ 빠른 화면: 시가총액 3,000억↑ 주요 {core_info['core']}종목 + 시총이 작아도 최근 신고가 "
@@ -14142,13 +14289,10 @@ def render_board():
                    + (f" · 작은 종목 일봉 뒤에서 받는 중 {bg['done']:,}/{bg['total']:,}" if bg.get("running") else
                       f" · 작은 종목 {core_info['loaded']:,}/{core_info['rest']:,} 확인 완료")
                    + ("" if IS_STREAMLIT_CLOUD else " · 모두 보려면 사이드바 '전체'"))
-    df["cap_krw"] = pd.to_numeric(df["cap_krw"], errors="coerce")
-    df["cap_local"] = pd.to_numeric(df["cap_local"], errors="coerce")
-
     interval = REFRESH[refresh_label]
     refresh_text = f"{refresh_label}마다 새로 불러와요." if interval else "자동 새로고침은 꺼져 있어요."
     st.markdown(
-        f'<div class="status">{data.now_kst():%m/%d %H:%M:%S} · {data.market_status(quotes)} · {refresh_text}'
+        f'<div class="status">{p["at"]:%m/%d %H:%M:%S} 시세 · {data.market_status(quotes)} · {refresh_text}'
         + (f' · 넥장 반영(52주 고가 5% 안 {NXT_LIVE.get("checked", 0)}종목, 넥장 신고가 {NXT_LIVE.get("hits", 0)})'
            if _nxt_hours() and NXT_LIVE.get("t") else "") + _mkt_status_txt() + '</div>',
         unsafe_allow_html=True,
@@ -14156,6 +14300,15 @@ def render_board():
     if data.MOCK:
         st.info("가짜 데이터로 보여주는 테스트 모드예요. 실제 시세를 보려면 STOCK_MOCK 설정 없이 실행하세요.")
 
+    MAIN_TABS_LAZY["v"] = True
+    st.session_state["_tab_ver"] = p["ver"]
+    st.session_state["_tab_jobs"] = _make_jobs(p)          # ⚡ 탭 칸(따로 도는 조각)이 이 표(df)를 그대로 써요
+    _prefetch_scan_quotes()
+
+
+def _make_jobs(p: dict) -> dict:
+    """자료 한 벌(p) → 탭마다 그리는 일. 화면과 계산 일꾼이 똑같은 것을 써요."""
+    df, quotes, histories, quote_error, shares_store = p["df"], p["quotes"], p["histories"], p["quote_error"], p["shares"]
     leaders_now = {g for g, _ in lead_groups(df)}
     trends_all, fins_all = load_trends_all(), load_fins_all()
     _TRENDS_BG["v"] = trends_all
@@ -14200,10 +14353,8 @@ def render_board():
         "🎯 초기 매수": lambda: render_early(df, histories, quotes, fins_all),
         "🌙 종가배팅": lambda: render_zongbae(df),
     }
-    MAIN_TABS_LAZY["v"] = True
-    st.session_state["_strip_job"] = lambda: render_principle_strip(df, histories, quotes)
-    st.session_state["_tab_jobs"] = jobs          # ⚡ 탭 칸(따로 도는 조각)이 이 표(df)를 그대로 써요
-    _prefetch_scan_quotes()
+    jobs["_strip"] = lambda: render_principle_strip(df, histories, quotes)
+    return jobs
 
 
 def _snap_flow3(df, trends_all):
@@ -14239,14 +14390,18 @@ def render_tab_area():
 
 def _render_tab_area():
     jobs = st.session_state.get("_tab_jobs") or {}
+    _TL.ver, _TL.warm, _TL.old = st.session_state.get("_tab_ver"), False, 0.0
     st.markdown('<div id="tabs-top" style="scroll-margin-top:70px"></div>', unsafe_allow_html=True)
     cur = main_nav()
+    _prod_store()["views"][cur] = time.time()
     if not jobs:
         st.info("보드를 준비하는 중이에요. 잠시만요…")
         return
     if cur not in (nav.HOME, "🧭 매매 판단"):        # 어느 화면이든 원칙의 답을 먼저
         try:
-            (st.session_state.get("_strip_job") or (lambda: None))()
+            _t1 = time.time()
+            jobs["_strip"]()
+            _perf("원칙 한 줄", _t1)
         except Exception as _e:  # noqa: BLE001
             _log_tab_err("원칙 한 줄", _e)
         if NAV_DESC.get(cur):
@@ -14254,8 +14409,17 @@ def _render_tab_area():
     with st.container(key="main_body"):
         _t0 = rss_mb()
         try:
-            with st.container(key=f"tabin_{_TAB_IDX.get(cur, 0)}"):     # 탭마다 새 칸 → 바뀔 때 부드럽게 나타나요
+            # 탭이 바뀌었을 때만 자리를 비우고(지난 탭 내용이 남아 '안 눌린 것처럼' 보이지 않게) 뼈대를 먼저 보여줘요
+            _new = st.session_state.get("_tab_shown") != cur
+            st.session_state["_tab_shown"] = cur
+            _slot = st.empty().container(key=f"tabin_{_TAB_IDX.get(cur, 0)}") if _new else st.container(key=f"tabin_{_TAB_IDX.get(cur, 0)}")
+            with _slot:
+                st.markdown('<div class="skel"><i></i><i></i><i></i></div>', unsafe_allow_html=True)
+                _t1 = time.time()
                 jobs.get(cur, jobs[nav.HOME])()
+                _perf("화면 " + cur, _t1)
+                if _TL.old >= 20:
+                    st.caption(f"이 화면의 계산은 {_TL.old:.0f}초 전 시세 기준이에요. 새 계산이 끝나면 다음 새로고침 때 바뀌어요.")
         except Exception as _e:  # noqa: BLE001 — 한 탭이 실패해도 앱이 처음 화면으로 튕기지 않게
             st.warning(f"'{cur}' 탭을 그리는 중 문제가 생겼어요({type(_e).__name__}). 잠시 뒤 다시 눌러 주세요. "
                        "다른 탭은 그대로 쓸 수 있어요.")
@@ -14285,6 +14449,16 @@ def _trim_bg() -> None:
         finally:
             _TRIM_BUSY[0] = False
     threading.Thread(target=work, daemon=True).start()
+
+
+def _perf(name: str, t0: float) -> None:
+    """느린 곳을 서버 기록에 남겨요(1초 넘거나 PERF=1일 때만)."""
+    d = time.time() - t0
+    if d > 1.0 or os.environ.get("PERF"):
+        try:
+            os.write(1, f"[PERF] {name} {d:.2f}s\n".encode())
+        except OSError:
+            pass
 
 
 def _log_tab_err(tab: str, e: Exception) -> None:
