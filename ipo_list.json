@@ -1,7 +1,19 @@
 {
- "updated": "2026-12-23 02:15",
+ "updated": "2026-12-24 01:52",
  "source": "한국거래소 KIND",
  "items": [
+  {
+   "code": "0158J0",
+   "name": "제논",
+   "market": "코스닥",
+   "list_date": "2026-12-24",
+   "industry": "소프트웨어 개발 및 공급업",
+   "product": "AI 통합 플랫폼 GenOS, AI 컨설팅",
+   "broker": "삼성증권(주)",
+   "offer": null,
+   "offer_raw": null,
+   "open1": null
+  },
   {
    "code": "0159M0",
    "name": "엠디에스코리아",
@@ -10,9 +22,9 @@
    "industry": "기타 식품 제조업",
    "product": "샐러드류, 간편식류, 젤리류",
    "broker": "미래에셋증권 주식회사",
-   "offer": null,
-   "offer_raw": null,
-   "open1": null
+   "offer": 11500.0,
+   "offer_raw": 11500.0,
+   "open1": 23500.0
   },
   {
    "code": "273940",
@@ -835,10 +847,6 @@
   },
   {
    "name": "삼성스팩13호",
-   "why": "스팩·리츠"
-  },
-  {
-   "name": "미래에셋비전스팩10호",
    "why": "스팩·리츠"
   }
  ]
