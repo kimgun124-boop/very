@@ -336,7 +336,7 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
             "nav": ("NAV_VERSION", "2026-12-23-nav6"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
-            "thememap": ("THEME_VERSION", "2026-12-23-t1"), "theme": ("UI_VERSION", "2026-12-23-ui6b")}
+            "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui6b")}
 
 
 def _old_ver(alias, mod) -> bool:
@@ -13585,7 +13585,7 @@ def _theme_map_card(T, S, m, n: int, key: str, more: bool):
         st.markdown(
             thememap.map_html(T, col, _theme_url, n, q.strip() if hits else "", hits)
             + f'<div class="hm-foot"><span>오른 테마 <b style="color:{UP}">{up}</b> · 내린 테마 <b style="color:{DOWN}">{dn}</b></span>'
-              f'<span>크기 = 5일 평균 거래대금 · 색 = {per} 등락 · 👑 = 주도섹터 규칙 통과 · 구성 {html.escape(m["src"])}</span></div>'
+              f'<span>크기 = 5일 평균 거래대금(삼성전자·하이닉스 제외) · 색 = {per} 등락 · 👑 = 주도섹터 규칙 통과 · 구성 {html.escape(m["src"])}</span></div>'
             + f'<div class="mv2"><div><div class="t" style="color:{UP}">많이 오른 테마 · {per}</div>{"".join(row(r) for r in a.to_dict("records"))}</div>'
               f'<div><div class="t" style="color:{DOWN}">많이 내린 테마 · {per}</div>{"".join(row(r) for r in b.to_dict("records"))}</div></div>',
             unsafe_allow_html=True)

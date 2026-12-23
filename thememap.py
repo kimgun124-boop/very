@@ -13,9 +13,10 @@ import pandas as pd
 
 import data
 
-THEME_VERSION = "2026-12-23-t1"
+THEME_VERSION = "2026-12-23-t2"
 PERIODS = [("오늘", "chg"), ("5일", "r5"), ("20일", "r20"), ("60일", "r60"), ("120일", "r120"), ("1년", "r250")]
 _K = {"r5": 5, "r20": 20, "r60": 60, "r120": 120, "r250": 250}
+MARKET_IDX = ("005930", "000660")     # 삼성전자·SK하이닉스는 시장 자체라 테마의 돈(크기·비중)에서 빼요(등락 평균에는 넣어요)
 HOT_DIST = 20.0         # 테마 중앙값이 20일선에서 이만큼 떨어지면 '과열'(추격 금지)
 
 
@@ -86,6 +87,8 @@ def build(themes: dict, sf: pd.DataFrame, arrs: dict, quotes: dict, caps: dict, 
     s = s.set_index("code", drop=False)
     pos, num = {c: i for i, c in enumerate(s.index)}, lambda k: pd.to_numeric(s[k], errors="coerce").to_numpy(float)
     A = {k: num(k) for k in ("chg", "r5", "r20", "r60", "r120", "r250", "tv5", "tv5p", "d20", "rs", "days_since_high", "to_high")}
+
+    A["tv5"][s.index.isin(MARKET_IDX)] = A["tv5p"][s.index.isin(MARKET_IDX)] = 0.0
 
     def mean(x):
         x = x[np.isfinite(x)]
@@ -178,12 +181,15 @@ def map_html(T: pd.DataFrame, key: str, link, n: int = 50, find: str = "", hits:
     out = []
     for cls, k, W, H in (("pc", n, 100.0, 38.0), ("mo", min(n, 28), 100.0, 128.0)):
         d = T.head(k)
+        base = d["theme"].map(lambda t: t.split("(")[0].strip() or t)
+        dup = set(base[base.duplicated(keep=False)])            # 괄호 앞 이름이 겹치면(2차전지 …) 괄호까지 보여줘요
         cells = []
         for (x, y, w, h), r in zip(squarify([math.sqrt(v) for v in d["tv5"]], 0, 0, W, H), d.to_dict("records")):
             v = r[key]
             bg, fg = color(v, FULL[key])
             on = bool(hits and r["theme"] in hits)
-            nm = html.escape(r["theme"].split("(")[0].strip() or r["theme"])
+            nm = r["theme"].split("(")[0].strip() or r["theme"]
+            nm = html.escape(r["theme"] if nm in dup else nm)
             tip = html.escape(f"{r['theme']} · 오른 종목 {r['up']}/{r['n']} · RS {r['rs'] or 0:.0f} · {r['state']}: {r['why']}")
             px = w * (12.0 if cls == "pc" else 3.6)         # 칸의 대략 가로 px → 글자 크기
             fs = max(9.5, min(15.5 if cls == "pc" else 13.5, px / max(3.2, len(nm) * .62)))
