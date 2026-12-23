@@ -75,7 +75,7 @@ def build(themes: dict, sf: pd.DataFrame, arrs: dict, quotes: dict, caps: dict, 
     if sf is None or sf.empty or not themes:
         return pd.DataFrame(), pd.DataFrame()
     codes = {c for cs in themes.values() for c in cs}
-    s = sf[sf["code"].isin(codes)].drop_duplicates("code").copy()
+    s = sf[[c in codes for c in sf["code"]]].drop_duplicates("code").copy()
     st_ = stock_stats(arrs, quotes, s["code"])
     if st_.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -97,6 +97,19 @@ def build(themes: dict, sf: pd.DataFrame, arrs: dict, quotes: dict, caps: dict, 
     def med(x):
         x = x[np.isfinite(x)]
         return float(np.median(x)) if len(x) else None
+    gname = lambda name: "T" + name.replace("기타", "").replace("리포트", "")  # noqa: E731
+    # 신고가가 하나라도 있는 테마만 모아 주도섹터 규칙을 한 번에 판정(테마마다 따로 부르면 느려요)
+    fresh_all = (A["days_since_high"] <= recent_days) & (A["to_high"] <= data.LEAD_RULES["hold_pct"])
+    gi, gn = [], []
+    for name, cs in themes.items():
+        ix = sorted({pos[c] for c in cs if c in pos})
+        if ix and fresh_all[ix].any():
+            gi += ix
+            gn += [gname(name)] * len(ix)
+    reps = {}
+    if gi:
+        need = [c for c in ("code", "name", "halted", "cap_krw", "tv20", "tv_live", "rs", "to_high", "days_since_high") if c in s]
+        reps = data.leading_report(s[need].iloc[gi].reset_index(drop=True).assign(group=gn), recent_days, min_count, dedup=False)
     rows = []
     for name, cs in themes.items():
         if "밸류업" in name:                 # 산업이 아니라 공시·지수 명단(90종목 안팎)이라 테마 흐름이 아니에요
@@ -115,8 +128,7 @@ def build(themes: dict, sf: pd.DataFrame, arrs: dict, quotes: dict, caps: dict, 
         t["hot"] = bool(t["d20"] is not None and t["d20"] >= HOT_DIST)
         t.update(lead=False, lead_n=0, leader=None, miss="")
         if t["nh"]:
-            g = s.iloc[ix].assign(group="T" + name.replace("기타", "").replace("리포트", ""))
-            rep = next(iter(data.leading_report(g, recent_days, min_count).values()), None)
+            rep = reps.get(gname(name))
             if rep:
                 t.update(lead=bool(rep["ok"]), lead_n=rep["n"], leader=rep["leader"], miss=(rep["why"][0].split(" · ")[0] if rep["why"] else ""))
         t["state"], t["why"] = judge(t, idx20)

@@ -180,6 +180,7 @@ def resilient(df: pd.DataFrame, histories: dict, low_date, peak_date, top_pct: f
     if (pd.Timestamp.now() - low).days > max_age_days:
         return None
     peak = pd.Timestamp(peak_date) if peak_date is not None else low - pd.Timedelta(days=60)
+    low64, peak64 = np.datetime64(low, "ns"), np.datetime64(peak, "ns")
     rows = []
     import data
     for code in df["code"]:
@@ -188,16 +189,16 @@ def resilient(df: pd.DataFrame, histories: dict, low_date, peak_date, top_pct: f
         h = (histories.get(code) or (None, None, None))[1]
         if h is None or len(h) < 60:
             continue
-        dt = pd.to_datetime(h["date"])
+        dt = h["date"].values.astype("datetime64[ns]")
         c = pd.to_numeric(h["close"], errors="coerce").to_numpy(dtype=float)
         hi = pd.to_numeric(h["high"], errors="coerce").to_numpy(dtype=float)
-        i = int((dt <= low).sum()) - 1
+        i = int((dt <= low64).sum()) - 1
         if i < 20:
             continue
         hi52 = np.nanmax(hi[max(0, i - 249):i + 1])
         if not hi52 or not np.isfinite(c[i]):
             continue
-        j = int((dt <= peak).sum()) - 1
+        j = int((dt <= peak64).sum()) - 1
         rows.append({"code": code, "gap_low": (c[i] / hi52 - 1) * 100,
                      "dd_win": (c[i] / c[j] - 1) * 100 if j >= 0 and c[j] > 0 else None})
     if not rows:

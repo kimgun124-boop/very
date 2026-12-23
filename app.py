@@ -1663,9 +1663,9 @@ _UI = data.__dict__.setdefault("_UI_BUSY", {"run": {}, "wait": 0})
 sys.setswitchinterval(0.001)      # 뒤 계산이 도는 동안에도 화면 쪽이 0.001초마다 차례를 받아요(기본 0.005초)
 
 
-def ui_now() -> bool:
+def ui_now(within: float = 30) -> bool:
     t = time.time()
-    return any(t - x < 30 for x in list(_UI["run"].values()))
+    return any(t - x < within for x in list(_UI["run"].values()))
 
 
 _SLOW = data.__dict__.setdefault("_SLOW_LOG", [])       # 화면이 1초 넘게 멈춘 자리(주소 뒤에 ?perf=1 을 붙이면 맨 아래에 보여요)
@@ -1720,7 +1720,7 @@ def be_nice() -> None:
     def prof(frame, event, arg):
         n = time.perf_counter()
         if n - last[0] > 0.004:
-            if _UI["run"] and _UI["wait"] <= 0 and ui_now():
+            if _UI["run"] and _UI["wait"] <= 0 and ui_now(2.5):      # 그보다 오래 걸리면 화면이 이 계산을 기다리는 중일 수 있어요
                 time.sleep(0.035)
             last[0] = time.perf_counter()
     sys.setprofile(prof)
@@ -2713,8 +2713,8 @@ with st.sidebar:
     bo_mode = "line"   # 돌파선 = 돌파한 날 넘어선 직전 52주 최고가
 
     st.divider()
-    refresh_label = st.segmented_control("자동 새로고침", list(REFRESH), default="30초", required=True,
-                                         key="sb_refresh", width="stretch") or "30초"
+    refresh_label = st.segmented_control("자동 새로고침", list(REFRESH), default="1분", required=True,
+                                         key="sb_refresh", width="stretch") or "1분"
     b1, b2 = st.columns(2)
     if b1.button("시세 새로고침", width="stretch"):
         st.session_state["_prod_force"] = True
@@ -14319,7 +14319,7 @@ def _prod_loop(key: tuple) -> None:
                         now_v = [t for t, tt in list(P["views"].items()) if time.time() - tt < 120]      # 지금 누가 보고 있는 화면 먼저
                         _prewarm(p, ["_strip", nav.HOME, "🧭 매매 판단", *[t for t in now_v if t not in (nav.HOME, "🧭 매매 판단")]])
                         P["items"][key] = p                          # 판정까지 끝난 뒤에 화면에 내줘요
-                        n, r = 4, P["ring"]
+                        n, r = 2, P["ring"]
                         ring = [HEAVY_TABS[(r + i) % len(HEAVY_TABS)] for i in range(n)]
                         P["ring"] = (r + n) % len(HEAVY_TABS)
                         _prewarm(p, [t for t in ring if t not in now_v])
@@ -14329,7 +14329,7 @@ def _prod_loop(key: tuple) -> None:
                 _log_tab_err("계산 일꾼", e)
             d = time.time() - t0
             _perf("일꾼 한 바퀴", t0)
-            time.sleep(min(max(PROD_EVERY, d), 60.0))          # 서버가 느리면 더 쉬어서 화면에 힘을 남겨요
+            time.sleep(min(max(PROD_EVERY, d * 2), 90.0))          # 서버가 느리면 더 쉬어서 화면에 힘을 남겨요
     finally:
         P["run"].pop(key, None)
         for k_ in [k_ for k_ in P["items"] if k_[0] != P["gen"]]:
@@ -14365,6 +14365,11 @@ def board_product() -> dict:
 
 
 def render_board():
+    with click_first(soft=True):          # 누른 표시만 기억해 둬요(보드는 끝까지 그려요)
+        _render_board()
+
+
+def _render_board():
     st.markdown('<div id="home-top" style="scroll-margin-top:70px"></div>', unsafe_allow_html=True)
     p = board_product()
     df, quotes, core_info = p["df"], p["quotes"], p["core_info"]
@@ -14478,6 +14483,9 @@ class click_first:
     """⚡ 탭을 그리는 도중에 다른 탭을 누르면, 다 그릴 때까지 기다리지 않고 바로 누른 탭으로 넘어가요.
     (스트림릿은 원래 조각이 끝난 다음에야 다음 클릭을 처리해서, 느린 탭에서 다른 탭을 누르면 한참 멈춰 보였어요.)
     자동 새로고침 요청은 끼어들지 않아요. 스트림릿 속 구조가 바뀌면 조용히 원래 방식으로 돌아가요."""
+    def __init__(self, soft: bool = False):
+        self.soft = soft
+
     def __enter__(self):
         self.rq = None
         try:
@@ -14486,14 +14494,34 @@ class click_first:
             from streamlit.runtime.scriptrunner_utils.script_requests import ScriptRequestType
             rq = get_script_run_ctx().script_requests
             orig = type(rq).on_scriptrunner_yield
+            cf = rq.__dict__.get("_cf")
+            if cf is None:                    # 사람이 누른 요청인지 표시(자동 새로고침과 합쳐져도 잊지 않게)
+                cf = rq.__dict__["_cf"] = {"user": False}
+
+                def rr(nd, _o=rq.request_rerun):
+                    if not nd.is_auto_rerun:
+                        cf["user"] = True
+                    return _o(nd)
+
+                def rb(batch, _o=rq.request_rerun_batch):
+                    if any(not nd.is_auto_rerun for nd in batch):
+                        cf["user"] = True
+                    return _o(batch)
+                rq.request_rerun, rq.request_rerun_batch = rr, rb
+            if rq._state != ScriptRequestType.RERUN:
+                cf["user"] = False
+
+            if self.soft:
+                return
 
             def y():
                 try:
                     d = rq._rerun_data
-                    if rq._state == ScriptRequestType.RERUN and d.fragment_id_queue and not d.is_auto_rerun and not d.is_fragment_scoped_rerun:
+                    if rq._state == ScriptRequestType.RERUN and d.fragment_id_queue and (cf["user"] or not d.is_auto_rerun) and not d.is_fragment_scoped_rerun:
                         with rq._lock:
                             if rq._state == ScriptRequestType.RERUN:
                                 rq._rerun_data = replace(rq._rerun_data, is_fragment_scoped_rerun=True)
+                                cf["user"] = False
                 except Exception:  # noqa: BLE001
                     pass
                 return orig(rq)

@@ -2695,12 +2695,14 @@ def _real_group(g) -> bool:
     return bool(g) and g not in NON_SECTOR_GROUPS and not any(w in g for w in _FAKE_GROUP_WORDS)
 
 
-def leading_report(df: pd.DataFrame, recent_days: int, min_count: int = 2, rules: dict | None = None) -> dict:
+def leading_report(df: pd.DataFrame, recent_days: int, min_count: int = 2, rules: dict | None = None, dedup: bool = True) -> dict:
     """섹터별 주도섹터 판정 근거. {섹터: {ok, n, n_sec, ratio, med_rs, leader, why[], sub}} — 신고가 1개↑ 섹터만."""
     r_ = {**LEAD_RULES, **(rules or {})}
     if df is None or df.empty or "days_since_high" not in df:
         return {}
-    d = df[df["code"].map(is_kr)].drop_duplicates("code")
+    d = df[df["code"].map(is_kr)]
+    if dedup:                       # 테마처럼 한 종목이 여러 묶음에 드는 표는 dedup=False(줄 번호는 겹치지 않게)
+        d = d.drop_duplicates("code")
     if "halted" in d:
         d = d[d["halted"] != True]  # noqa: E712
     d = d[d["group"].map(_real_group)]
@@ -2710,9 +2712,12 @@ def leading_report(df: pd.DataFrame, recent_days: int, min_count: int = 2, rules
     big = cap >= r_["min_cap"]
     hit = (dsh <= recent_days) & big & (tv20.fillna(0) >= r_["min_tv20"]) & (toh.fillna(99) <= r_["hold_pct"])
     out = {}
+    where = d.groupby("group", sort=False).indices
+    alld = (d, cap, tv20, rs, dsh, big, hit)
     for g in d.loc[dsh <= recent_days, "group"].unique():
-        in_g = d["group"] == g
-        sub = d[in_g & hit]
+        d, cap, tv20, rs, dsh, big, hit = (x.iloc[where[g]] for x in alld)      # 이 섹터 줄만 꺼내서 계산(전체 표를 섹터마다 훑지 않게)
+        in_g = pd.Series(True, index=d.index)
+        sub = d[hit]
         n, n_sec = len(sub), int((in_g & big).sum())
         ratio = n / n_sec if n_sec else 0.0
         mrs = rs[in_g & big].median()
@@ -5073,6 +5078,66 @@ def ia_candidates(df: pd.DataFrame, scan: pd.DataFrame, day, ia_groups: set, p: 
 _breadth_memo: dict = {}
 
 
+def _roll_tail(c: np.ndarray, w: int, k: int) -> np.ndarray:
+    """마지막 k일의 w일 평균(빈 값이 섞인 날·날이 모자란 날은 NaN)."""
+    n, out = len(c), np.full(k, np.nan)
+    if n < w:
+        return out
+    ok = np.isfinite(c)
+    cs = np.concatenate(([0.0], np.cumsum(np.where(ok, c, 0.0))))
+    ct = np.concatenate(([0], np.cumsum(ok)))
+    m = min(k, n - w + 1)
+    e = np.arange(n - m + 1, n + 1)
+    out[k - m:] = np.where(ct[e] - ct[e - w] == w, (cs[e] - cs[e - w]) / w, np.nan)
+    return out
+
+
+def _health_tail(hist: pd.DataFrame, quote: dict | None, today: date, k: int):
+    """한 종목의 마지막 k일: (날짜, 20일선 아래, 200일선 아래, 52주 종가 신고가, 신저가, 상승, 하락) — 1/0, 모르면 NaN."""
+    d, _o, _h, _l, c, _v = _session_bars(hist, quote, today)
+    d, c = np.asarray(d).astype("datetime64[D]"), np.asarray(c, float)
+    if len(d) > 1 and (d[1:] <= d[:-1]).any():         # 같은 날이 두 번이면 뒤 것만(정렬도)
+        o = np.argsort(d, kind="stable")
+        d, c = d[o], c[o]
+        keep = np.append(d[1:] != d[:-1], True)
+        d, c = d[keep], c[keep]
+    k = min(k, len(c))
+    t = c[-k:]
+    flag = lambda x, ref: np.where(np.isfinite(ref), x.astype(float), np.nan)  # noqa: E731
+    m20, m200 = _roll_tail(c, 20, k), _roll_tail(c, 200, k)
+    W = np.lib.stride_tricks.sliding_window_view(np.concatenate((np.full(max(0, 250 + k - len(c)), np.nan), c))[-(250 + k):-1], 250)
+    n_ok = np.isfinite(W).sum(axis=1) >= 240
+    hi = np.where(n_ok, np.where(np.isfinite(W), W, -np.inf).max(axis=1), np.nan)
+    lo = np.where(n_ok, np.where(np.isfinite(W), W, np.inf).min(axis=1), np.nan)
+    ch = np.diff(np.concatenate(([np.nan], c)))[-k:]
+    with np.errstate(invalid="ignore"):
+        return d[-k:], (flag(t < m20 - 1e-9, m20), flag(t < m200 - 1e-9, m200), flag(t > hi, hi), flag(t < lo, lo),
+                        flag(ch > 0, ch), flag(ch < 0, ch))
+
+
+def _health_grid(histories: dict, quotes: dict, today: date, k: int):
+    """보드 국내 종목 전체의 날짜별 합계 → (날짜, 합 6줄, 셈 6줄). 표를 만들지 않고 배열로 바로 더해요(예전보다 약 15배 빨라요)."""
+    rows = []
+    for code, item in list(histories.items()):
+        if not is_kr(code) or not item:
+            continue
+        hist = item[1]
+        if hist is None or len(hist) < 60:
+            continue
+        rows.append(_health_tail(hist, quotes.get(code), today, k))
+    if not rows:
+        return None
+    days = np.unique(np.concatenate([r[0] for r in rows]))
+    tot, cnt = np.zeros((6, len(days))), np.zeros((6, len(days)))
+    for d, fs in rows:
+        ix = np.searchsorted(days, d)
+        F = np.array(fs)
+        ok = np.isfinite(F)
+        tot[:, ix] += np.where(ok, F, 0.0)
+        cnt[:, ix] += ok
+    return days, tot, cnt
+
+
 def breadth_series(histories: dict, quotes: dict, days: int = 120) -> pd.DataFrame:
     """보드 국내 종목 중 20일선·200일선 아래에 있는 종목 비율(%)을 날짜별로. 20 DOWN = 20일선 아래 비율.
     (전체 상장사가 아니라 보드에 올라온 종목 기준 근사치예요)"""
@@ -5080,28 +5145,14 @@ def breadth_series(histories: dict, quotes: dict, days: int = 120) -> pd.DataFra
     key = (today, now_kst().hour * 12 + now_kst().minute // 5, len(histories))
     if key in _breadth_memo:
         return _breadth_memo[key]
-    cols20, cols200 = {}, {}
-    for code, item in histories.items():
-        if not is_kr(code) or not item:
-            continue
-        hist = item[1]
-        if hist is None or len(hist) < 60:
-            continue
-        d, o, h, l, c, v = _session_bars(hist, quotes.get(code), today)
-        s = pd.Series(c, index=pd.DatetimeIndex(d))
-        s = s[~s.index.duplicated(keep="last")]
-        tail = s.iloc[-days:]
-        ma20 = s.rolling(20).mean().iloc[-days:]
-        ma200 = s.rolling(200).mean().iloc[-days:]
-        cols20[code] = (tail < ma20).where(ma20.notna())
-        cols200[code] = (tail < ma200).where(ma200.notna())
-    if not cols20:
+    g = _health_grid(histories, quotes, today, days)
+    if g is None:
         return pd.DataFrame(columns=["date", "down20", "down200", "n20", "n200"])
-    b20, b200 = pd.DataFrame(cols20), pd.DataFrame(cols200)
-    out = pd.DataFrame({
-        "down20": b20.mean(axis=1, skipna=True) * 100, "down200": b200.mean(axis=1, skipna=True) * 100,
-        "n20": b20.notna().sum(axis=1), "n200": b200.notna().sum(axis=1)})
-    out = out[out["n20"] >= max(30, out["n20"].max() * 0.5)].reset_index(names="date")
+    dd, tot, cnt = g
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = pd.DataFrame({"date": pd.DatetimeIndex(dd), "down20": tot[0] / cnt[0] * 100, "down200": tot[1] / cnt[1] * 100,
+                            "n20": cnt[0].astype(int), "n200": cnt[1].astype(int)})
+    out = out[out["n20"] >= max(30, out["n20"].max() * 0.5)].reset_index(drop=True)
     _breadth_memo.clear()
     _breadth_memo[key] = out
     return out
@@ -5118,44 +5169,21 @@ def market_health(histories: dict, quotes: dict, days: int = 120) -> pd.DataFram
     key = (today, now_kst().hour * 12 + now_kst().minute // 5, len(histories))
     if key in _health_memo:
         return _health_memo[key]
-    c20, c200, chi, clo, cup, cdn = {}, {}, {}, {}, {}, {}
-    for code, item in histories.items():
-        if not is_kr(code) or not item:
-            continue
-        hist = item[1]
-        if hist is None or len(hist) < 60:
-            continue
-        d, o, h, l, c, v = _session_bars(hist, quotes.get(code), today)
-        s = pd.Series(c, index=pd.DatetimeIndex(d))
-        s = s[~s.index.duplicated(keep="last")]
-        ma20, ma200 = s.rolling(20).mean(), s.rolling(200).mean()
-        prev_hi = s.shift(1).rolling(250, min_periods=240).max()
-        prev_lo = s.shift(1).rolling(250, min_periods=240).min()
-        ch = s.diff()
-        sl = slice(-(days + 20), None)
-        c20[code] = (s < ma20).where(ma20.notna()).iloc[sl]
-        c200[code] = (s < ma200).where(ma200.notna()).iloc[sl]
-        chi[code] = (s > prev_hi).where(prev_hi.notna()).iloc[sl]
-        clo[code] = (s < prev_lo).where(prev_lo.notna()).iloc[sl]
-        cup[code] = (ch > 0).where(ch.notna()).iloc[sl]
-        cdn[code] = (ch < 0).where(ch.notna()).iloc[sl]
     cols = ["date", "down20", "down200", "nh", "nl", "nh_pct", "nl_pct", "net", "adv", "dec", "adr", "n"]
-    if not c20:
+    g = _health_grid(histories, quotes, today, days + 20)
+    if g is None:
         return pd.DataFrame(columns=cols)
-    f = lambda x: pd.DataFrame(x).astype("float")  # noqa: E731
-    b20, b200, bhi, blo, bup, bdn = f(c20), f(c200), f(chi), f(clo), f(cup), f(cdn)
-    n = b20.notna().sum(axis=1)
-    nhl = bhi.notna().sum(axis=1).replace(0, np.nan)
-    adv, dec = bup.sum(axis=1), bdn.sum(axis=1)
-    out = pd.DataFrame({
-        "down20": b20.mean(axis=1) * 100, "down200": b200.mean(axis=1) * 100,
-        "nh": bhi.sum(axis=1), "nl": blo.sum(axis=1),
-        "nh_pct": bhi.sum(axis=1) / nhl * 100, "nl_pct": blo.sum(axis=1) / nhl * 100,
-        "adv": adv, "dec": dec,
-        "adr": adv.rolling(20).sum() / dec.rolling(20).sum().replace(0, np.nan) * 100, "n": n})
+    dd, tot, cnt = g
+    nhl = np.where(cnt[2] > 0, cnt[2], np.nan)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = pd.DataFrame({
+            "date": pd.DatetimeIndex(dd), "down20": tot[0] / cnt[0] * 100, "down200": tot[1] / cnt[1] * 100,
+            "nh": tot[2], "nl": tot[3], "nh_pct": tot[2] / nhl * 100, "nl_pct": tot[3] / nhl * 100, "adv": tot[4], "dec": tot[5]})
+    out["adr"] = out["adv"].rolling(20).sum() / out["dec"].rolling(20).sum().replace(0, np.nan) * 100
+    out["n"] = cnt[0].astype(int)
     out["net"] = out["nh"] - out["nl"]
-    out.loc[nhl.isna(), ["nh", "nl", "net", "nh_pct", "nl_pct"]] = np.nan
-    out = out[out["n"] >= max(30, out["n"].max() * 0.5)].iloc[-days:].reset_index(names="date")
+    out.loc[np.isnan(nhl), ["nh", "nl", "net", "nh_pct", "nl_pct"]] = np.nan
+    out = out[out["n"] >= max(30, out["n"].max() * 0.5)].iloc[-days:].reset_index(drop=True)
     _health_memo.clear()
     _health_memo[key] = out[cols]
     return out[cols]
@@ -5383,7 +5411,8 @@ def scan_frame(arrs: dict, quotes: dict, uni: dict, board: pd.DataFrame | None =
     """전 종목 배열 + 실시간 시세 → 신고가 후보 계산용 표.
     RS·RS1M은 보드 종목끼리가 아니라 코스피·코스닥 전 종목 안에서의 백분위(오닐 가중: 3M 0.4 · 6·9·12M 0.2씩)예요."""
     today = today or now_kst().date()
-    binfo = board.drop_duplicates("code").set_index("code") if board is not None and len(board) else None
+    binfo = {r["code"]: r for r in board.drop_duplicates("code")[["code", "name", "group", "sector"]].to_dict("records")} \
+        if board is not None and len(board) else {}
     rows = []
     for code, arr in arrs.items():
         # (2026.11.12) 예전엔 숫자 코드만 남겨 0153R0·0011T0 같은 새 형식 코드(2024년 이후 신규상장 대부분)가 통째로 빠졌어요.
@@ -5411,7 +5440,7 @@ def scan_frame(arrs: dict, quotes: dict, uni: dict, board: pd.DataFrame | None =
         tv = (c * v)[:-1][-20:]
         tv = tv[np.isfinite(tv)]
         prev = q.get("prev") or (float(c[-2]) if n >= 2 else None)
-        b = binfo.loc[code] if binfo is not None and code in binfo.index else None
+        b = binfo.get(code)
         u = uni.get(code) or {}
         rows.append({
             "code": code, "name": (b["name"] if b is not None else u.get("name")) or code,
