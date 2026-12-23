@@ -336,7 +336,7 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
             "nav": ("NAV_VERSION", "2026-12-23-nav6"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
-            "thememap": ("THEME_VERSION", "2026-12-23-t1"), "theme": ("UI_VERSION", "2026-12-23-ui6")}
+            "thememap": ("THEME_VERSION", "2026-12-23-t1"), "theme": ("UI_VERSION", "2026-12-23-ui6b")}
 
 
 def _old_ver(alias, mod) -> bool:
@@ -11838,13 +11838,14 @@ def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict, home: bo
                                        "살아서 3R 쪽으로 가면 그때 키우기"]),
                   ("#111827", "우선 검토", ["신고가는 갔지만 국면이 아직 허락 전"]),
                   ("#6B7280", "관찰 후보", ["신고가까지 3% 안 — 지켜보기"])]
+        top_html = "".join(o[_i0:]) + "</div>"          # 홈에서는 설명(읽는 법)을 빼고 짧게
         o.append('<div class="db-note"><div class="db-nt">읽는 법</div>' + "".join(
             f'<div class="db-dl"><b style="color:{c}">{t}</b><div>' + "".join(f'<span class="ln">{esc(x)}</span>' for x in ls) + '</div></div>'
             for c, t, ls in legend) + '</div>')
     else:
         o.append('<div class="db-empty">조건에 맞는 견조주 후보가 아직 없어요 — 📉 하락장 점검에서 버티는 종목부터 확인.</div>')
     o.append('</div>')
-    top_html = "".join(o[_i0:])
+    top_html = top_html if rows else "".join(o[_i0:])
     # 오른쪽: 판단 회로 — 단계마다 사실 → 원칙 → 판정, 맨 아래 결론
     live = data.market_status(quotes).startswith("장중")
     o.append(f'<div class="db-card"><div class="db-hd"><div><h3>판단 회로</h3><p>사실(숫자) → 원칙 → 판정 · 위에서부터 막히면 그 단계에서 멈춤</p></div>'

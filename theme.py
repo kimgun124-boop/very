@@ -5,7 +5,7 @@
 """
 import streamlit as st
 
-UI_VERSION = "2026-12-23-ui6"
+UI_VERSION = "2026-12-23-ui6b"
 
 # ── 색 정의(한 곳에서만 바꾸면 전체가 바뀌어요) ──
 PRI = "#5B47F5"        # 포인트 보라
@@ -46,7 +46,7 @@ CSS = f"""
 /* ── 바탕 ── */
 .stApp {{ background: var(--bg) !important; color: var(--ink); }}
 [data-testid="stHeader"] {{ background: transparent !important; }}
-.stApp .block-container {{ padding-top: 1.6rem; padding-left: 2rem; padding-right: 2rem; max-width: 1560px !important; }}
+.stApp .block-container {{ padding-top: 1.6rem; padding-left: 2rem; padding-right: 2rem; max-width: 1960px !important; }}
 .st-key-home_q [data-baseweb="input"], .st-key-home_q input, .st-key-home_q [data-testid="stTextInputRootElement"], [class*="st-key-tm_q_"] input, [class*="st-key-tm_q_"] [data-testid="stTextInputRootElement"], .st-key-theme_pick [data-baseweb="select"] > div, .st-key-theme_pick [role="group"], .st-key-theme_pick input, .st-key-theme_pick [data-testid="stSelectbox"] > div > div {{ background: #FFFFFF !important; }}
 .stApp h1, .stApp h2, .stApp h3 {{ color: var(--ink); letter-spacing: -0.025em; }}
 

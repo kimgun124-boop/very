@@ -312,6 +312,7 @@ def build_scan(out_path: str):
     if len(arrs) < 0.9 * len(codes) or len(codes) < 1500:
         raise SystemExit(f"받은 게 너무 적어서 저장 안 해요: {meta}")
     meta["n_ind"] = len(ind[0] or {})
+    meta["n_themes"], meta["theme_diag"] = len(themes or {}), dict(getattr(data, "THEME_DIAG", {}))
     raw = pack_scan(arrs, h52, uni, {**meta, "ind": ind[0] or {}, "ind_diag": ind[1] or {}, "themes": themes or {}})
     with open(out_path, "wb") as f:
         f.write(raw)

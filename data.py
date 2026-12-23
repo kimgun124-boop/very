@@ -1914,6 +1914,59 @@ def fetch_theme_map(max_pages: int = 10) -> dict[str, list[str]]:
         for name, codes in pool.map(one, themes):
             if codes:
                 out[name] = codes
+    return out if len(out) >= 30 else (_naver_mobile_theme_map() or out)     # 옛 네이버 금융 페이지가 막히면 모바일 API로
+
+
+THEME_DIAG: dict = {}
+
+
+def _naver_mobile_theme_map() -> dict[str, list[str]]:
+    """네이버 모바일 테마 API {테마: [코드]} — 목록을 끝쪽까지 받고, 테마마다 구성 종목을 받아요."""
+    base, groups = "https://m.stock.naver.com/api/stocks/theme", {}
+
+    def walk(n):
+        if isinstance(n, dict):
+            no = n.get("no") or n.get("themeCode") or n.get("groupCode")
+            name = n.get("name") or n.get("themeName") or n.get("groupName")
+            if no and name and not n.get("itemCode"):
+                groups[str(no)] = _html_unescape(str(name).strip())
+            for v in n.values():
+                walk(v)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v)
+    for page in range(1, 21):
+        have = len(groups)
+        try:
+            r = session.get(base, params={"page": page, "pageSize": 100}, headers=JSON_HEADERS, timeout=10)
+            THEME_DIAG.update(status=r.status_code, pages=page)
+            walk(r.json())
+        except (requests.RequestException, ValueError) as e:
+            THEME_DIAG["error"] = type(e).__name__
+            break
+        if len(groups) == have:
+            break
+
+    def one(g):
+        no, name = g
+        codes = set()
+        for page in range(1, 6):
+            try:
+                j = session.get(f"{base}/{no}", params={"page": page, "pageSize": 100}, headers=JSON_HEADERS, timeout=10).json()
+            except (requests.RequestException, ValueError):
+                break
+            found = set(re.findall(r'"itemCode"\s*:\s*"(\w{6})"', json.dumps(j)))
+            new = found - codes
+            codes |= found
+            if not new or len(found) < 20:
+                break
+        return name, sorted(codes)
+    out = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for name, codes in pool.map(one, list(groups.items())):
+            if codes:
+                out[name] = codes
+    THEME_DIAG.update(groups=len(groups), themes=len(out))
     return out
 
 
