@@ -19,6 +19,7 @@ from urllib.parse import quote_plus
 import re
 import logging
 import os
+import sys
 
 import altair as alt
 import numpy as np
@@ -1657,23 +1658,46 @@ def mem_guard(keep: set | None = None):
     return rss_mb()
 
 
-_UI = {"n": 0}       # 지금 화면을 그리는 중인 실행 수(모든 접속자)
+# 지금 화면을 그리는 중인 실행(모든 접속자): 실행 번호 → 시작 시각. 접속자마다 이 파일이 따로 돌아서 서버 공용 창고에 둬요
+_UI = data.__dict__.setdefault("_UI_BUSY", {"run": {}, "wait": 0})
+sys.setswitchinterval(0.001)      # 뒤 계산이 도는 동안에도 화면 쪽이 0.001초마다 차례를 받아요(기본 0.005초)
+
+
+def ui_now() -> bool:
+    t = time.time()
+    return any(t - x < 30 for x in list(_UI["run"].values()))
 
 
 class ui_busy:
     """화면을 그리는 동안 표시해 두면, 뒤에서 전 종목을 받는 일꾼들이 잠깐 비켜 줘요(파이썬은 한 번에 한 일만 해서
     뒤 작업이 바쁘면 탭 화면이 몇 초씩 늦게 떴어요)."""
     def __enter__(self):
-        _UI["n"] += 1
+        _UI["run"][id(self)] = time.time()
+        return self
+
     def __exit__(self, *a):
-        _UI["n"] = max(0, _UI["n"] - 1)
+        _UI["run"].pop(id(self), None)
 
 
 def ui_yield(max_wait: float = 6.0) -> None:
     """뒤 작업용: 누군가 화면을 그리는 중이면 끝날 때까지(최대 max_wait초) 잠깐 쉬어요."""
     t = time.time()
-    while _UI["n"] > 0 and time.time() - t < max_wait:
+    while ui_now() and time.time() - t < max_wait:
         time.sleep(0.05)
+
+
+def be_nice() -> None:
+    """이 스레드(뒤 계산)를 '양보하는 일꾼'으로: 누가 화면을 그리는 동안엔 계산 도중에도 힘의 10%만 써요.
+    화면이 이 계산 결과를 기다리는 중이면(wait) 양보하지 않고 끝까지 달려요."""
+    last = [time.perf_counter()]
+
+    def prof(frame, event, arg):
+        n = time.perf_counter()
+        if n - last[0] > 0.004:
+            if _UI["run"] and _UI["wait"] <= 0 and ui_now():
+                time.sleep(0.035)
+            last[0] = time.perf_counter()
+    sys.setprofile(prof)
 
 
 def _swr_seed(key, make):
@@ -2010,9 +2034,16 @@ def tab_memo(name: str, key, fn, stale: float | None = None):
     def calc():
         # 같은 계산을 화면과 일꾼이 동시에 하면 둘 다 두 배로 느려져요 → 먼저 시작한 쪽이 끝나면 그 값을 같이 써요
         lk, t_w = _MEMO_LOCKS.setdefault(name, threading.RLock()), time.time()
-        while not (got := lk.acquire(timeout=0.2)) and time.time() - t_w < 40:
-            if not getattr(_TL, "warm", False):
-                st.session_state.get("_tab_ver")      # 기다리는 동안 다른 탭을 누르면 바로 넘어가게(여기서 멈춤 신호를 확인해요)
+        got = lk.acquire(blocking=False)
+        if not got:
+            front = not getattr(_TL, "warm", False)
+            _UI["wait"] += front
+            try:
+                while not (got := lk.acquire(timeout=0.2)) and time.time() - t_w < 40:
+                    if front:
+                        st.session_state.get("_tab_ver")      # 기다리는 동안 다른 탭을 누르면 바로 넘어가게(여기서 멈춤 신호를 확인해요)
+            finally:
+                _UI["wait"] -= front
         try:
             for r in store.get(name) or []:
                 if r[0] == k:
@@ -2037,6 +2068,7 @@ def tab_memo(name: str, key, fn, stale: float | None = None):
 
         def work():
             _TL.ver, _TL.warm = ver, True
+            be_nice()
             try:
                 ui_yield()
                 calc()
@@ -14242,6 +14274,7 @@ def _prod_loop(key: tuple) -> None:
     P, first = _prod_store(), False
     try:
         logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").setLevel(logging.ERROR)
+        be_nice()
         time.sleep(1.5)
         ui_yield(45)                          # 처음 연 사람의 화면이 다 그려진 다음에 시작해요
         while P["gen"] == key[0] and time.time() - P["seen"].get(key, 0) < 200:       # 보는 사람이 없으면 쉬어요
