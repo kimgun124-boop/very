@@ -2035,7 +2035,7 @@ def quotes_sig(q: dict | None) -> int:
 _TL = threading.local()          # 이 실행(화면 조각·일꾼)이 쓰는 데이터 버전 — 접속자마다 달라서 전역 하나로 두면 서로 계산을 버렸어요
 _MEMO_BUSY: set = _memo_store().setdefault("tab_busy", set())
 _MEMO_LOCKS: dict = _memo_store().setdefault("tab_locks", {})
-STALE_OK = 240.0                 # 화면용 계산은 이만큼(초) 지난 값까지 바로 보여주고 뒤에서 새로 계산해요
+STALE_OK = 900.0                 # 화면용 계산은 이만큼(초) 지난 값까지 바로 보여주고 뒤에서 새로 계산해요
 # 매수 판정에 바로 쓰는 계산은 절대 지난 값을 안 써요(늘 지금 화면의 시세로 계산)
 MEMO_STRICT = ("ia_buy", "scout_res", "scout_cands", "early_buys", "leading_report", "leading_groups", "breadth60")
 
@@ -2087,7 +2087,29 @@ def tab_memo(name: str, key, fn, stale: float | None = None):
         return val
     old = max((r for r in rows if r[0][1] == key and time.time() - r[2] < lim), key=lambda r: r[2], default=None)
     if old is None:
-        return calc()
+        if getattr(_TL, "warm", False) or getattr(_TL, "helper", False) or not getattr(_TL, "front", False):
+            return calc()
+        # 화면 쪽 계산은 옆 스레드에서: 계산이 길어도 그동안 다른 탭을 누르면 바로 넘어가요(하던 계산은 끝까지 해서 기억해 둬요)
+        box: dict = {}
+
+        def side():
+            _TL.ver, _TL.warm, _TL.helper, _TL.old, _TL.late = ver, False, True, 0.0, []
+            try:
+                box["v"] = calc()
+            except Exception as e:  # noqa: BLE001 — 화면 쪽에서 다시 던져요
+                box["e"] = e
+            box["old"], box["late"] = _TL.old, _TL.late
+        th = threading.Thread(target=side, daemon=True)
+        th.start()
+        while th.is_alive():
+            th.join(0.1)
+            st.session_state.get("_tab_ver")          # 여기서 '다른 탭 누름'을 확인해요
+        _TL.old = max(getattr(_TL, "old", 0.0), box.get("old", 0.0))
+        _TL.late = getattr(_TL, "late", []) + box.get("late", [])
+        if "e" in box:
+            raise box["e"]
+        return box["v"]
+    _TL.late = getattr(_TL, "late", []) + [name]
     _TL.old = max(getattr(_TL, "old", 0.0), time.time() - old[2])
     if name not in _MEMO_BUSY:
         _MEMO_BUSY.add(name)
@@ -14538,7 +14560,8 @@ class click_first:
 
 def _render_tab_area():
     jobs = st.session_state.get("_tab_jobs") or {}
-    _TL.ver, _TL.warm, _TL.old = st.session_state.get("_tab_ver"), False, 0.0
+    _TL.ver, _TL.warm, _TL.old, _TL.late = st.session_state.get("_tab_ver"), False, 0.0, []
+    _TL.front = True
     st.markdown('<div id="tabs-top" style="scroll-margin-top:70px"></div>', unsafe_allow_html=True)
     cur = main_nav()
     _prod_store()["views"][cur] = time.time()
@@ -14567,6 +14590,7 @@ def _render_tab_area():
             st.session_state["_tab_shown"] = cur
             _slot = st.empty().container(key=f"tabin_{_TAB_IDX.get(cur, 0)}") if _new else st.container(key=f"tabin_{_TAB_IDX.get(cur, 0)}")
             with _slot:
+                _note = st.empty()
                 _body = st.container(key=f"tabbody_{_TAB_IDX.get(cur, 0)}")
                 _sk = st.empty()
                 if _new:
@@ -14575,8 +14599,9 @@ def _render_tab_area():
                 _t1 = time.time()
                 jobs.get(cur, jobs[nav.HOME])()
                 _perf("화면 " + cur, _t1)
-                if _TL.old >= 20:
-                    st.caption(f"이 화면의 계산은 {_TL.old:.0f}초 전 시세 기준이에요. 새 계산이 끝나면 다음 새로고침 때 바뀌어요.")
+            if _TL.old >= 45:
+                with _note.container():
+                    _late_note(_TL.old, list(_TL.late))
             _sk.empty()
         except Exception as _e:  # noqa: BLE001 — 한 탭이 실패해도 앱이 처음 화면으로 튕기지 않게
             st.warning(f"'{cur}' 탭을 그리는 중 문제가 생겼어요({type(_e).__name__}). 잠시 뒤 다시 눌러 주세요. "
@@ -14589,6 +14614,18 @@ def _render_tab_area():
     _trim_bg()                       # ⚡ 메모리 정리는 뒤에서(탭을 누른 사람이 정리 시간을 기다리지 않게)
     _PHASE["정리(gc·trim)"] = (_t0, rss_mb())
     _PHASE["_low"] = min(_PHASE.get("_low") or 1e9, rss_mb())
+
+
+@st.fragment(run_every=2)
+def _late_note(old: float, names: list) -> None:
+    """지난 계산을 먼저 보여준 화면: 몇 분 전 값인지 알리고, 새 계산이 끝나면 바로 새 값으로 바꿔요."""
+    ss = st.session_state
+    st.caption(f"⏳ {old / 60:.0f}분 전 시세로 계산한 결과를 먼저 보여드려요. 새 계산이 끝나면 바로 바뀌어요." if old >= 90 else
+               f"⏳ {old:.0f}초 전 시세로 계산한 결과를 먼저 보여드려요. 새 계산이 끝나면 바로 바뀌어요.")
+    k = "_late_at_" + "_".join(sorted(set(names)))
+    if not any(n in _MEMO_BUSY for n in names) and time.time() - ss.get(k, 0) > 40:
+        ss[k] = time.time()
+        st.rerun()
 
 
 _TRIM_BUSY = data.__dict__.setdefault("_TRIM_BUSY", [False])
