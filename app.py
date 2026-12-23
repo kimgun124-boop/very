@@ -174,6 +174,7 @@ import chart_draw
 import gauge
 import nav
 import thememap
+import newsfeed
 import recovery
 import tracker
 import cashflow
@@ -335,10 +336,10 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "zongbae": ("ZB_VERSION", "VIEWS", "checks", "verdict", "candidates", "market_type", "summary_line"),
             "gq": ("QUOTES_VERSION", "today_quote", "load", "CAT_COLOR"),
             "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
-            "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
+            "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
             "nav": ("NAV_VERSION", "2026-12-23-nav7"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
-            "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui8")}
+            "newsfeed": ("NEWS_VERSION", "2026-12-23-n1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui8")}
 
 
 def _old_ver(alias, mod) -> bool:
@@ -11635,29 +11636,29 @@ def _tb_holdings(df: pd.DataFrame, phase: str | None, histories: dict | None = N
 
 GQ_CSS = """
 <style>
-.gq-card{background:#fff;border:1px solid #ECEEF5;border-radius:20px;padding:1.3rem 1.5rem 1.15rem 1.7rem;margin:0 0 1rem;
+.gq-card{background:#fff;border:1px solid #ECEEF5;border-radius:16px;padding:.95rem 1.3rem .85rem 1.5rem;margin:0 0 .9rem;
          box-shadow:0 1px 2px rgba(16,24,40,.04),0 6px 22px rgba(43,127,240,.06);position:relative;overflow:hidden}
 .gq-card:before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:#2B7FF0}
-.gq-top{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin-bottom:.95rem}
-.gq-k{font-size:1.15rem!important;font-weight:850;color:#2B7FF0;letter-spacing:-.01em}
-.gq-chip{font-size:.95rem!important;font-weight:800;border-radius:999px;padding:.15rem .7rem}
+.gq-top{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin-bottom:.4rem}
+.gq-k{font-size:1rem!important;font-weight:850;color:#2B7FF0;letter-spacing:-.01em}
+.gq-chip{font-size:.82rem!important;font-weight:800;border-radius:999px;padding:.15rem .7rem}
 .gq-no{margin-left:auto;font-size:.88rem;color:#9CA3AF;font-weight:700}
-.gq-q{font-size:2.05rem!important;font-weight:850!important;color:#111827;line-height:1.65;letter-spacing:-.025em;margin:0 0 .9rem;
+.gq-q{font-size:1.5rem!important;font-weight:850!important;color:#111827;line-height:1.5;letter-spacing:-.025em;margin:0 0 .35rem;
       word-break:keep-all;overflow-wrap:break-word}
 .gq-q .l{display:block}
 .gq-q .l + .l{margin-top:.25rem}
 .gq-mark{color:#2B7FF0;font-weight:900;font-size:1.15em;line-height:0;margin:0 .12rem;vertical-align:-.08em}
-.gq-by{font-size:1.2rem!important;color:#6B7280;margin-bottom:.8rem;padding-top:.75rem;border-top:1px dashed #E5E7EB;line-height:1.6}
+.gq-by{font-size:1rem!important;color:#6B7280;margin:0;line-height:1.6;padding-right:7rem}
 .gq-by b{color:#374151;font-weight:850}
-.gq-card details summary{cursor:pointer;font-size:1.1rem!important;font-weight:800;color:#2B7FF0;list-style:none;
-     display:inline-flex;align-items:center;gap:.35rem;padding:.35rem .85rem;border-radius:999px;background:#EAF2FE}
+.gq-card details{margin-top:-1.85rem;text-align:right}.gq-card details summary{cursor:pointer;font-size:.92rem!important;font-weight:800;color:#2B7FF0;list-style:none;
+     display:inline-flex;align-items:center;gap:.35rem;padding:.25rem .75rem;border-radius:999px;background:#EAF2FE}
 .gq-card details summary::-webkit-details-marker{display:none}
 .gq-ar{display:inline-block;width:14px;height:14px;transition:transform .15s}
 .gq-card details[open] summary .gq-ar{transform:rotate(180deg)}
-.gq-m{margin-top:.7rem;background:#F5F8FF;border:1px solid #E1EBFD;border-radius:14px;padding:.9rem 1.05rem;
-      font-size:1.25rem!important;color:#1F2937;line-height:1.85!important;word-break:keep-all}
+.gq-m{text-align:left;margin-top:.7rem;background:#F5F8FF;border:1px solid #E1EBFD;border-radius:14px;padding:.9rem 1.05rem;
+      font-size:1.08rem!important;color:#1F2937;line-height:1.75!important;word-break:keep-all}
 .gq-m .l{display:block}
-@media (max-width:520px){.gq-card{padding:1.05rem 1rem .95rem 1.25rem}.gq-q{font-size:1.55rem!important}.gq-by{font-size:1.05rem!important}.gq-m{font-size:1.1rem!important}}
+@media (max-width:520px){.gq-card{padding:1.05rem 1rem .95rem 1.25rem}.gq-q{font-size:1.2rem!important}.gq-by{font-size:.92rem!important}.gq-m{font-size:1rem!important}}
 </style>
 """
 
@@ -13920,9 +13921,33 @@ def _leaders_card(df: pd.DataFrame) -> str:
     return f'<div class="hm-card">{o}</div>'
 
 
+def load_newsfeed():
+    """국내·해외 뉴스(5분마다 뒤에서 새로 받아요). 아직 없으면 None."""
+    return swr(("newsfeed", newsfeed.NEWS_VERSION), 300, newsfeed.fetch, first_wait=False)
+
+
+@st.fragment(run_every=2)
+def _newsfeed_wait() -> None:
+    """처음 켰을 때만: 뉴스를 받는 동안 빈 칸을 보여주다가 도착하면 바로 채워요."""
+    d = load_newsfeed()
+    st.markdown(newsfeed.html_view(d) if d else '<div class="skel"><i></i><i></i></div>', unsafe_allow_html=True)
+
+
+def _home_newsfeed() -> None:
+    d = load_newsfeed()
+    if d:
+        st.markdown(newsfeed.html_view(d), unsafe_allow_html=True)
+    else:
+        _newsfeed_wait()
+
+
 def render_home(df: pd.DataFrame, histories: dict, quotes: dict):
-    """🏠 홈: 원칙 결론 → 테마 지도 → 계기판 → 살 종목·주도섹터 → 국내·해외 흐름 → 뉴스."""
+    """🏠 홈: 명언 → 원칙 결론 → 테마 지도 → 국내·해외 뉴스 → 계기판 → 살 종목·주도섹터 → 국내·해외 흐름 → 강한 테마 뉴스."""
     st.markdown(HM_CSS, unsafe_allow_html=True)
+    try:
+        render_guru_quote()                # 명언이 맨 위
+    except Exception as e:  # noqa: BLE001
+        _log_tab_err("홈·명언", e)
     _home_search(df)
     _stale_warn()
     got = {}
@@ -13943,6 +13968,11 @@ def render_home(df: pd.DataFrame, histories: dict, quotes: dict):
         except Exception as e:  # noqa: BLE001
             st.caption(f"테마 지도를 그리지 못했어요({type(e).__name__}).")
             _log_tab_err("홈·테마 지도", e)
+    try:
+        _home_newsfeed()
+    except Exception as e:  # noqa: BLE001
+        st.caption(f"뉴스 칸을 그리지 못했어요({type(e).__name__}).")
+        _log_tab_err("홈·뉴스", e)
     hist, ov = load_indexes(), load_overview()
 
     def part(name, fn):
@@ -13957,11 +13987,7 @@ def render_home(df: pd.DataFrame, histories: dict, quotes: dict):
     part("살 종목", lambda: f'<div class="hm-2"><div class="db">{got.get("top", "")}</div>{_leaders_card(df)}</div>')
     part("국내 흐름", lambda: f'<div class="hm-card">{_hm_head("국내 지수·테마", "", "🏛️ 지수·수급", "국내시장 보기 →")}{_home_kr(T, ov, hist)}</div>')
     part("해외 흐름", lambda: f'<div class="hm-card">{_hm_head("해외 지수·테마", "보드 해외 종목 · 15분 지연", "🌏 글로벌 피어", "글로벌 피어 보기 →")}{_home_os(df, hist)}</div>')
-    part("뉴스", lambda: (lambda n: f'<div class="hm-card">{_hm_head("주요 뉴스", "오늘 강한 테마의 거래대금 1위 상승 종목")}{n}</div>' if n else "")(_home_news(T, S, m)))
-    try:
-        render_guru_quote()
-    except Exception:  # noqa: BLE001
-        pass
+    part("뉴스", lambda: (lambda n: f'<div class="hm-card">{_hm_head("강한 테마 종목 뉴스", "오늘 강한 테마의 거래대금 1위 상승 종목")}{n}</div>' if n else "")(_home_news(T, S, m)))
 
 
 def render_gauge(df: pd.DataFrame):
@@ -14750,4 +14776,4 @@ with _page:
 if st.query_params.get("perf"):
     st.fragment(lambda: st.code("\n".join([" · ".join(f"{k} {time.time() - v['t']:.0f}초 전" for k, v in [("자료", x) for x in _prod_store()["items"].values()])]
                 + [f"{a} {b}초\n" + "\n".join(f"   {v:>5.1f}  {k}" for k, v in c) for a, b, c in reversed(_SLOW)]
-                + _PERF_LOG[-60:][::-1]) or "느린 기록 없음"), run_every=5)()
+                + [f"뉴스 {k}: {v}" for k, v in newsfeed.DIAG.items()] + _PERF_LOG[-60:][::-1]) or "느린 기록 없음"), run_every=5)()
