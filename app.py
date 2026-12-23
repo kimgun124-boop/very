@@ -2035,7 +2035,7 @@ def quotes_sig(q: dict | None) -> int:
 _TL = threading.local()          # 이 실행(화면 조각·일꾼)이 쓰는 데이터 버전 — 접속자마다 달라서 전역 하나로 두면 서로 계산을 버렸어요
 _MEMO_BUSY: set = _memo_store().setdefault("tab_busy", set())
 _MEMO_LOCKS: dict = _memo_store().setdefault("tab_locks", {})
-STALE_OK = 150.0                 # 화면용 계산은 이만큼(초) 지난 값까지 바로 보여주고 뒤에서 새로 계산해요
+STALE_OK = 240.0                 # 화면용 계산은 이만큼(초) 지난 값까지 바로 보여주고 뒤에서 새로 계산해요
 # 매수 판정에 바로 쓰는 계산은 절대 지난 값을 안 써요(늘 지금 화면의 시세로 계산)
 MEMO_STRICT = ("ia_buy", "scout_res", "scout_cands", "early_buys", "leading_report", "leading_groups", "breadth60")
 
@@ -14317,8 +14317,9 @@ def _prod_loop(key: tuple) -> None:
                     first = True
                     if prev is None or prev["ver"] != p["ver"]:
                         now_v = [t for t, tt in list(P["views"].items()) if time.time() - tt < 120]      # 지금 누가 보고 있는 화면 먼저
-                        _prewarm(p, ["_strip", nav.HOME, "🧭 매매 판단", *[t for t in now_v if t not in (nav.HOME, "🧭 매매 판단")]])
-                        P["items"][key] = p                          # 판정까지 끝난 뒤에 화면에 내줘요
+                        _prewarm(p, ["_strip"])                      # 매수 판정까지 끝나면 바로 화면에 내줘요(시세가 늦지 않게)
+                        P["items"][key] = p
+                        _prewarm(p, [*[t for t in now_v if t != nav.HOME], nav.HOME, *(["🧭 매매 판단"] if "🧭 매매 판단" not in now_v else [])])
                         n, r = 2, P["ring"]
                         ring = [HEAVY_TABS[(r + i) % len(HEAVY_TABS)] for i in range(n)]
                         P["ring"] = (r + n) % len(HEAVY_TABS)
@@ -14329,7 +14330,7 @@ def _prod_loop(key: tuple) -> None:
                 _log_tab_err("계산 일꾼", e)
             d = time.time() - t0
             _perf("일꾼 한 바퀴", t0)
-            time.sleep(min(max(PROD_EVERY, d * 2), 90.0))          # 서버가 느리면 더 쉬어서 화면에 힘을 남겨요
+            time.sleep(min(max(PROD_EVERY, d), 45.0))          # 서버가 느리면 더 쉬어서 화면에 힘을 남겨요
     finally:
         P["run"].pop(key, None)
         for k_ in [k_ for k_ in P["items"] if k_[0] != P["gen"]]:
