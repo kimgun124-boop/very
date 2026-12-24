@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-24 01:52",
+ "updated": "2026-12-25 01:51",
  "source": "한국거래소 KIND",
  "items": [
   {
@@ -10,9 +10,9 @@
    "industry": "소프트웨어 개발 및 공급업",
    "product": "AI 통합 플랫폼 GenOS, AI 컨설팅",
    "broker": "삼성증권(주)",
-   "offer": null,
-   "offer_raw": null,
-   "open1": null
+   "offer": 8000.0,
+   "offer_raw": 8000.0,
+   "open1": 25300.0
   },
   {
    "code": "0159M0",
@@ -721,18 +721,6 @@
    "offer": 24000.0,
    "offer_raw": 24000.0,
    "open1": 41700.0
-  },
-  {
-   "code": "491000",
-   "name": "리브스메드",
-   "market": "코스닥",
-   "list_date": "2025-12-24",
-   "industry": "의료용 기기 제조업",
-   "product": "다관절 다자유도 복강경 수술기구인 ArtiSential, ArtiSeal, ArtiStapler, LivsCam, Stark",
-   "broker": "미래에셋증권 주식회사,삼성증권(주)",
-   "offer": 55000.0,
-   "offer_raw": 55000.0,
-   "open1": 66000.0
   }
  ],
  "upcoming": [
