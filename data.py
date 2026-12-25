@@ -2121,8 +2121,8 @@ def fetch_krx_universe() -> list[dict]:
                 break
         UNIVERSE_DIAG[label] = f"{src} {len(rows)}개" if rows else "못 받음"
         for x in rows:
-            if "스팩" in x["name"] or re.search(r"(ETF|ETN|리츠)$", x["name"]) or not x["code"].endswith("0"):
-                continue                      # 우선주(코드 끝이 0이 아님)·스팩·ETF 빼기
+            if "스팩" in x["name"] or re.search(r"(ETF|ETN|리츠|클래스)$", x["name"]) or not x["code"].endswith("0"):
+                continue                      # 우선주(코드 끝이 0이 아님)·스팩·ETF·상장 공모펀드(…X클래스) 빼기
             out.append({k: v for k, v in x.items() if k != "kind"} | {"market": label})
     if out and sum(1 for x in out if x.get("industry")) < len(out) * 0.5:     # 업종이 비었으면 네이버 업종으로 채워요
         up = fetch_upjong_map()

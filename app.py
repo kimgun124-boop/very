@@ -2236,7 +2236,8 @@ def _uni_seed() -> None:
     if not sp["ready"].wait(0.0 if not booting(20) else 8.0) or not sp.get("uni"):
         return
     with store["lock"]:
-        store["items"].setdefault(("krx_universe", "v2"), {"value": sp["uni"], "t": time.time() - 86400 + 600, "busy": False})
+        uni = [u for u in sp["uni"] if not str(u.get("name", "")).endswith("클래스")]     # 상장 공모펀드(…X클래스)는 주식이 아니라 빼요
+        store["items"].setdefault(("krx_universe", "v2"), {"value": uni, "t": time.time() - 86400 + 600, "busy": False})
 
 
 def load_universe() -> list[dict]:

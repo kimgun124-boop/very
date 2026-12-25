@@ -92,6 +92,10 @@ def main():
     if len(quotes) < len(codes) * 0.5:
         print("실시간 시세를 절반도 못 받았어요 — 이번엔 건너뛰어요")
         return
+    if not force and data.market_status(quotes) != "장중":
+        # 🔒 평일 휴장일(성탄절·신정·명절 등)엔 시세가 전 거래일 마감값이라, 어제 신호로 '매수하세요'를 또 보내지 않게
+        print("오늘은 장이 열리지 않았어요(휴장일) — 건너뛰어요:", data.market_status(quotes))
+        return
     idx = data.fetch_index_histories()
     df = data.build_table(stocks, histories, quotes, shares, {"KRW": 1.0})
     sig = data.ia_buy_signals(df, histories, quotes, idx)
