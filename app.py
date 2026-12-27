@@ -189,6 +189,7 @@ import bear_check
 import kangto
 import ipo as ipo_mod
 import warm as warm_mod
+import bt
 
 _TRIM_T = data.__dict__.setdefault("_TRIM_T", [0.0, {}, 0.0])   # [마지막 정리 시각, 정리 통계, 마지막 전체 훑기 시각]
 while len(_TRIM_T) < 3:                                            # 예전 코드가 만든 [시각]만 있는 경우
@@ -298,10 +299,10 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "kangto": ("KT5_VERSION", "bf_market", "bf_scan", "bf_sim", "env_sim", "bo_quality", "bo_scan", "bo_reason", "weekly_trend"),
             "zongbae": ("ZB_VERSION", "VIEWS", "checks", "verdict", "candidates", "market_type", "summary_line"),
             "gq": ("QUOTES_VERSION", "today_quote", "load", "CAT_COLOR"),
-            "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
+            "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "bt": ("FORMAT", "load", "situation", "sit_feats"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
             "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "guard": ("GUARD_VERSION", "kind", "hit", "JS"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
-            "nav": ("NAV_VERSION", "2026-12-23-nav8"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
+            "nav": ("NAV_VERSION", "2026-12-27-nav9"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
             "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9")}
 
 
@@ -13999,6 +14000,7 @@ def render_home(df: pd.DataFrame, histories: dict, quotes: dict):
         _log_tab_err("홈·명언", e)
     _home_search(df)
     _stale_warn()
+    _lab_warn()
     got = {}
     try:
         got = render_trade_board(df, histories, quotes, home=True) or {}
@@ -14172,6 +14174,258 @@ def render_theme_map(df: pd.DataFrame, histories: dict, quotes: dict):
                    "후보 = RS 60↑·코스피보다 강함·신고가 1개↑ · 관심 = 강하지만 신고가 없음. 시가총액을 확인한 종목만 신고가 종목으로 세요.")
 
 
+# ─────────────────────────── 🧪 원칙 검증 · AI 분업 ───────────────────────────
+LAB_CSS = """<style>
+.lb-r{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.1rem .8rem;align-items:center;padding:.62rem .1rem;border-bottom:1px solid var(--line2)}
+.lb-r:last-child{border-bottom:none}.lb-r b{font-size:.95rem;color:var(--ink)}.lb-r small{display:block;font-size:.82rem;color:var(--sub);line-height:1.5}
+.lb-r .v{text-align:right;font-weight:800;font-size:.95rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stApp .lb-r a,.stApp .lb-a{color:var(--pri-ink);font-weight:700;text-decoration:none}
+.lb-say{font-size:1.02rem;line-height:1.65;color:var(--ink);margin:.1rem 0 .7rem}.lb-say b{font-weight:800}
+.lb-n{font-size:.82rem;color:var(--sub);line-height:1.6;margin:.6rem 0 0}
+.lb-p{display:grid;grid-template-columns:11.5rem 5rem minmax(0,1fr) 9.5rem;gap:.2rem .9rem;align-items:center;padding:.42rem 0;border-bottom:1px solid var(--line2);font-size:.9rem;font-variant-numeric:tabular-nums}
+.lb-p:last-of-type{border-bottom:none}.lb-p .x{font-weight:800;text-align:right}.lb-p .t{font-size:.8rem;color:var(--sub);text-align:right}
+.lb-p .bar{position:relative;height:8px;border-radius:6px;background:linear-gradient(90deg,#F3C9CC 0 1%,#E9EBF2 1% 99%,#F3C9CC 99%)}
+.lb-p .bar i{position:absolute;top:-4px;width:4px;height:16px;border-radius:3px;background:var(--ink);transform:translateX(-2px)}.lb-p .bar i.o{background:#C0262E}
+.lb-w{overflow-x:auto}.lb-t{width:100%;border-collapse:collapse;font-size:.88rem;font-variant-numeric:tabular-nums;min-width:640px}
+.lb-t th{font-size:.78rem;color:var(--sub);font-weight:700;text-align:right;padding:.4rem .5rem;border-bottom:2px solid var(--line);white-space:nowrap}
+.lb-t td{text-align:right;padding:.48rem .5rem;border-bottom:1px solid var(--line2);white-space:nowrap}
+.stApp .lb-t th,.stApp .lb-t td{border-left:none!important;border-right:none!important;border-top:none!important;background:none!important}
+.stApp .lb-t th:first-child,.stApp .lb-t td:first-child{text-align:left!important}.stApp .lb-t tr.me td{background:var(--pri-soft)!important;font-weight:800}.lb-t tr.base td{color:var(--sub)}
+.st-key-lab_human,.st-key-lab_eq,.st-key-lab_yr,.st-key-lab_live{background:var(--card)!important;border:1px solid var(--line)!important;border-radius:16px!important;box-shadow:var(--shadow);padding:1rem 1.15rem 1.1rem!important}
+.st-key-lab_eq [data-testid="stVegaLiteChart"]{box-shadow:none!important;border:none!important;padding:0!important}
+@media(max-width:760px){.lb-p{grid-template-columns:minmax(0,1fr) auto}.lb-p .bar{grid-column:1/-1}.lb-p .t{grid-column:1/-1;text-align:left}}
+</style>"""
+
+
+def load_lab(wait: bool = False) -> dict | None:
+    """원칙 검증 결과(매주 토요일 새로 계산). 아직 못 받았으면 None, 실패면 {'error': …}."""
+    def get():
+        d = bt.load()
+        if d.get("error"):
+            raise RuntimeError(d["error"])
+        return d
+    try:
+        d = swr(("lab", bt.FORMAT), 6 * 3600, get, "원칙 검증 결과를 받는 중이에요.", first_wait=wait)
+    except Exception as e:  # noqa: BLE001 — 못 받아도 나머지 화면은 보이게
+        _log_tab_err("원칙 검증 받기", e)
+        d = None
+    return d if isinstance(d, dict) and d.get("steps") else None
+
+
+def lab_situation(d: dict | None = None) -> dict | None:
+    """오늘 코스피가 과거 분포의 어디쯤인지(2분마다). 자료가 없으면 None."""
+    d = d or load_lab()
+    if not d or data.MOCK:
+        return None
+    now = data.now_kst()
+    key = ("lab_sit", d.get("built"), now.date(), now.hour * 30 + now.minute // 2)
+    memo = _memo_store().setdefault("lab", {})
+    if key not in memo:
+        h = load_index_long("KOSPI")
+        c = pd.to_numeric(h["close"], errors="coerce").dropna().to_numpy() if len(h) else np.zeros(0)
+        v, day = (bt.sit_feats(c[-600:])[-1], pd.Timestamp(h["date"].iloc[-1])) if len(c) > 330 else (d["sit"]["x"][-1], pd.Timestamp(d["sit"]["d"][-1]))
+        r = bt.situation(v, d["sit"])
+        if r:
+            r["now"], r["day"] = [float(x) for x in v], day
+        memo.clear()
+        memo[key] = r
+    return memo[key]
+
+
+def _sit_word(s: dict) -> tuple[str, str]:
+    if len(s["odd"]) >= 2 or s["far"]:
+        return "과거에 거의 없던 상황", "#C0262E"
+    if s["odd"]:
+        return "드문 상황", "#B45309"
+    if any(p < 5 or p > 95 for p in s["pct"]):
+        return "과거에 있긴 했지만 흔하지 않은 상황", "#B45309"
+    return "과거에 자주 있던 상황", "#15803D"
+
+
+def _lab_warn() -> None:
+    """홈·매매 판단 위: 과거에 거의 없던 상황일 때만 한 줄(평소엔 아무것도 안 보여요)."""
+    try:
+        s = lab_situation()
+        if s and _sit_word(s)[1] == "#C0262E":
+            what = " · ".join(f"{bt.SIT[i][1]} {s['now'][i]:+.1f}%" for i in s["odd"]) or "여러 숫자의 조합"
+            st.markdown(HM_CSS + f'<div class="pstrip"><b style="color:#C0262E">지금은 과거에 거의 없던 상황</b><span>{what}</span>'
+                        f'<span>과거 통계가 잘 안 맞는 구간이라 숫자보다 직접 판단이 먼저예요</span>'
+                        f'<a class="r" href="{_tab_url("🧪 원칙 검증")}" target="_self" style="color:var(--pri-ink);text-decoration:none">자세히 →</a></div>', unsafe_allow_html=True)
+    except Exception as e:  # noqa: BLE001 — 참고 한 줄이라 실패해도 화면은 계속
+        _log_tab_err("과거에 없던 상황", e)
+
+
+LAB_HUMAN = [
+    ("future", "미래 예측", "오를지 내릴지는 아무도 몰라요. 틀렸을 때 팔 가격을 먼저 정했나요?"),
+    ("field", "현장 정보", "제품·매장·업계 사람 이야기처럼 숫자로 안 나오는 것을 확인했나요?"),
+    ("insight", "통찰", "이 종목이 오를 이유를 내 말로 한 문장으로 말할 수 있나요?"),
+    ("new", "과거에 없던 상황", "아래 '지금은 과거에 있던 상황인가'를 봤나요?"),
+    ("shock", "돌발 변수", "밤사이 악재로 손절가보다 훨씬 아래에서 시작해도 괜찮은 금액인가요?"),
+    ("crowd", "비합리적 수급", "남들이 몰려서 사는 자리를 뒤늦게 따라가는 건 아닌가요?"),
+]
+
+
+def _lab_split(df: pd.DataFrame, histories: dict, quotes: dict, d: dict | None) -> None:
+    """왼쪽: 대시보드가 지금 끝낸 일(실제 숫자) · 오른쪽: 내가 직접 확인할 6가지."""
+    kr = df[df["code"].map(data.is_kr)].drop_duplicates("code")
+    near = int((pd.to_numeric(kr["to_high"], errors="coerce") <= 5).sum()) if "to_high" in kr else 0
+    nq = int(kr["price"].notna().sum())
+    nh = sum(1 for v in histories.values() if v and v[1] is not None and len(v[1]))
+    nf = load_newsfeed() or {}
+    nn = sum(len(v) for v in nf.values() if isinstance(v, (list, tuple)))
+    oks = [(data.index_summary(load_indexes().get(sym, (data.empty_frame(), None))[0]) or {}).get("above60") for sym in data.MARKETS.values()]
+    nl, sg = len(lead_groups(df)), len(_ia_sig(df, histories, quotes).get("signals") or [])
+    if False in oks or not nl:
+        verdict = "본매매 쉼"
+    elif None in oks:
+        verdict = "지수 확인 중"
+    else:
+        verdict = "본매매 가능"
+    me = d["steps"][-1] if d else None
+    rows = [
+        ("데이터 정리", f"시세와 일봉{f" {nh:,}종목" if nh else ""}을 모아 한 표로", f"{nq:,}종목" if nq else "받는 중", "📋 리스트"),
+        ("시각화", "테마 지도 · 차트 · 수급 그림", "보기", "🗺️ 테마 지도"),
+        ("뉴스 정리", "국내·해외 뉴스를 5분마다 새로", f"{nn}건" if nn else "받는 중", nav.HOME),
+        ("과거 패턴 · 백테스트", "내 원칙을 과거에 그대로 돌려 성적을 냄", f"매매 {me['n']:,}번" if me else "준비 중", None),
+        ("여러 종목 동시 감시", "52주 고가 5% 안에 들어온 종목", f"{near}종목" if nq else "받는 중", "🏁 신고가 후보"),
+        ("감정 없는 원칙 판정", f"지수 60일선 → 주도섹터 {nl}개 → 매수 신호 {sg}종목", verdict, "🧭 매매 판단"),
+    ]
+    L, R = st.columns(2, gap="medium")
+    with L:
+        st.markdown('<div class="hm-card">' + _hm_head("대시보드가 대신하는 일", "지금 끝낸 것")
+                    + "".join(f'<div class="lb-r"><div><b>{a}</b><small>{b}</small></div><div class="v">'
+                              + (f'<a href="{_tab_url(t)}" target="_self">{v} →</a>' if t else v) + '</div></div>' for a, b, v, t in rows) + '</div>', unsafe_allow_html=True)
+    with R, st.container(key="lab_human", border=True):
+        st.markdown(_hm_head("내가 직접 판단할 일", "사기 전에 하나씩 확인"), unsafe_allow_html=True)
+        n = sum(st.checkbox(f"**{t}** — {q}", key=f"lab_ck_{k}") for k, t, q in LAB_HUMAN)
+        left = len(LAB_HUMAN) - n
+        st.caption(("여섯 가지를 모두 확인했어요. " if not left else f"아직 확인 안 한 것 {left}가지. ")
+                   + "이 여섯 가지는 AI도 대신 못 해요. 체크는 이 화면에만 남고 저장되지 않아요.")
+
+
+def _lab_sit(d: dict) -> None:
+    s = lab_situation(d)
+    head = _hm_head("지금은 과거에 있던 상황인가", f'코스피 {d["sit"]["d"][0][:4]}년부터 {len(d["sit"]["d"]):,}일과 비교')
+    if not s:
+        st.markdown(f'<div class="hm-card">{head}<div class="lb-say">코스피 자료를 확인하는 중이에요.</div></div>', unsafe_allow_html=True)
+        return
+    w, c = _sit_word(s)
+    o = f'<div class="lb-say"><b style="color:{c}">{w}</b>'
+    if s["odd"]:
+        o += "이에요. " + ", ".join(f"{bt.SIT[i][1]} {s['now'][i]:+.1f}%" for i in s["odd"]) + "는 과거 날의 1%도 안 되던 숫자예요."
+    elif s["far"]:
+        o += "이에요. 숫자 하나하나는 있던 값이지만, 이 조합과 닮은 날이 드물어요."
+    elif c != "#15803D":
+        o += "이에요. " + ", ".join(f"{bt.SIT[i][1]} {s['now'][i]:+.1f}%" for i, p in enumerate(s["pct"]) if p < 5 or p > 95) + "는 과거 날의 5%도 안 되던 숫자예요."
+    else:
+        o += "이에요."
+    o += '</div>'
+    for i, (_, nm, u) in enumerate(bt.SIT):
+        p, x = s["pct"][i], s["now"][i]
+        t = f"낮은 쪽 {max(p, .1):.0f}%" if p < 50 else f"높은 쪽 {max(100 - p, .1):.0f}%"
+        if p < 1 or p > 99:
+            t = "과거에 1% 미만"
+        o += (f'<div class="lb-p"><span>{nm}</span><span class="x">{x:.1f}{u}</span>' if i == 5 else f'<div class="lb-p"><span>{nm}</span><span class="x">{x:+.1f}{u}</span>')
+        o += f'<span class="bar"><i class="{"o" if i in s["odd"] else ""}" style="left:{min(max(p, .5), 99.5):.1f}%"></i></span><span class="t">{t}</span></div>'
+    o += (f'<div class="lb-n"><b>지금과 가장 닮은 과거 {s["n"]}번</b>의 그 뒤 20거래일: 오른 때 {s["up"]}번, 내린 때 {s["n"] - s["up"]}번. '
+          f'가운데 값 {s["mid"]:+.1f}%, 열에 여덟은 {s["lo"]:+.1f}% ~ {s["hi"]:+.1f}% 사이. 아무 날이나 골라도 오른 때가 {s["all_up"]:.0f}%였어요. '
+          f'범위가 이렇게 넓어서 방향 예측에는 못 써요. {s["day"]:%m/%d} 기준.</div>')
+    st.markdown(f'<div class="hm-card">{head}{o}</div>', unsafe_allow_html=True)
+
+
+def _lab_bt(d: dict) -> None:
+    S = {x["k"]: x for x in d["steps"]}
+    e, r, pf = S["e"], S["rand"], d.get("pf") or {}
+    f = lambda v, k=2: "-" if v is None else f"{v:+.{k}f}"  # noqa: E731
+    y0, y1 = d["from"][:7].replace("-", "."), d["to"].replace("-", ".")
+    beat = "" if not pf else (f' 같은 기간 계좌로 굴리면 {pf["total"]:+,.0f}%로 코스피({pf["k_total"]:+,.0f}%)보다 ' + ("나았어요." if pf["total"] > pf["k_total"] else "<b>못했어요</b>."))
+    head = _hm_head("내 원칙을 과거에 그대로 돌려 보면", f'{y0} ~ {y1} · 국내 {d["n_codes"]:,}종목')
+    if not e.get("n"):
+        st.markdown(f'<div class="hm-card">{head}<div class="lb-say">조건을 모두 통과한 매매가 없었어요.</div></div>', unsafe_allow_html=True)
+        return
+    if e["lo"] > max(r["R"], 0):
+        v = ("#15803D", "아무 날 산 것보다 나았고, 우연으로 보기 어려워요")
+    elif e["R"] > r["R"]:
+        v = ("#B45309", "아무 날 산 것보다 평균은 나았지만, 우연일 가능성을 지우지 못했어요")
+    else:
+        v = ("#C0262E", "아무 날 산 것보다 낫지 않았어요")
+    say = (f'<div class="lb-say"><b style="color:{v[0]}">{v[1]}.</b> {e["n"]:,}번 사서 이익 <b>{e["win"]:.0f}%</b>, 본전 {e.get("even") or 0:.0f}%, 나머지는 손절. 한 번에 평균 <b>{f(e["R"])}R</b>'
+           f'(손절 폭의 {abs(e["R"]):.2f}배 {"이익" if e["R"] >= 0 else "손실"})이에요. 이긴 매매는 평균 {f(e["aw"], 1)}R, 진 매매는 {f(e["al"], 1)}R. '
+           f'연속으로 진 최대 횟수는 <b>{e["streak"]}번</b>이에요.{beat}</div>')
+    tb = '<div class="lb-w"><table class="lb-t"><tr><th>조건을 하나씩 더하면</th><th>매매</th><th>이긴 비율</th><th>평균 수익률</th><th>평균 R</th><th>95% 범위</th><th>번 돈÷잃은 돈</th><th>보유(거래일)</th></tr>'
+    for x in d["steps"]:
+        if not x.get("n"):
+            continue
+        cl = "me" if x["k"] == "e" else "base" if x["k"] == "rand" else ""
+        tb += (f'<tr class="{cl}"><td>{x["name"]}</td><td>{x["n"]:,}</td><td>{x["win"]:.0f}%</td><td>{f(x["ret"])}%</td><td>{f(x["R"])}</td>'
+               f'<td>{f(x["lo"])} ~ {f(x["hi"])}</td><td>{"-" if x["pf"] is None else format(x["pf"], ".2f")}</td><td>{x["hold"]}</td></tr>')
+    tb += '</table></div>'
+    st.markdown(f'<div class="hm-card">{head}{say}{tb}<div class="lb-n">신호가 뜬 <b>다음 날 시가</b>에 사고, 손절 8%(또는 ATR), 3R에서 절반, 나머지는 5일선이 50일선 아래로 가면 정리. '
+                f'매매마다 비용 {d["cost"]}%를 뺐어요. 1R = 손절 폭만큼의 돈.</div></div>', unsafe_allow_html=True)
+    L, R = st.columns([1.35, 1], gap="medium")
+    with L, st.container(key="lab_eq", border=True):
+        if pf:
+            st.markdown(_hm_head("자금 규칙까지 넣은 계좌", "종목당 위험 1.5% · 최대 8종목"), unsafe_allow_html=True)
+            w = pd.DataFrame({"날짜": pd.to_datetime(pf["d"]), "내 원칙": pf["eq"], "코스피": pf["ks"]}).melt("날짜", var_name="구분", value_name="배")
+            st.altair_chart(alt.Chart(w).mark_line(strokeWidth=2).encode(
+                x=alt.X("날짜:T", title=None, axis=alt.Axis(format="%Y", grid=False, tickCount="year", labelOverlap=True)),
+                y=alt.Y("배:Q", title="처음 돈의 몇 배", scale=alt.Scale(type="log", nice=False), axis=alt.Axis(format=".1f", tickCount=5)),
+                color=alt.Color("구분:N", scale=alt.Scale(domain=["내 원칙", "코스피"], range=["#5B47F5", "#9AA3B2"]), legend=alt.Legend(orient="top", title=None)),
+                tooltip=[alt.Tooltip("날짜:T", format="%Y-%m-%d"), "구분:N", alt.Tooltip("배:Q", format=".2f")]).properties(height=270, width="container"))
+            st.markdown(f'<div class="lb-n">내 원칙 {pf["total"]:+,.0f}% (연 {f(pf["cagr"], 1)}%), 가장 깊이 빠졌을 때 {pf["mdd"]:.0f}% · '
+                        f'코스피 {pf["k_total"]:+,.0f}%, 가장 깊이 {pf["k_mdd"]:.0f}%</div>', unsafe_allow_html=True)
+    with R, st.container(key="lab_yr", border=True):
+        st.markdown(_hm_head("해마다 달라요", "평균 R"), unsafe_allow_html=True)
+        tb = '<div class="lb-w"><table class="lb-t" style="min-width:0"><tr><th>산 해</th><th>매매</th><th>이긴 비율</th><th>내 원칙</th><th>아무 날</th></tr>'
+        for y in d["years"]:
+            a, b = y["e"], y["r"]
+            col = "" if not a.get("n") else f' style="color:{"#C0262E" if a["R"] > 0 else "#1D4ED8"};font-weight:800"'
+            tb += (f'<tr><td>{y["y"]}</td><td>{a.get("n", 0):,}</td><td>{format(a["win"], ".0f") + "%" if a.get("n") else "-"}</td><td{col}>{f(a["R"]) if a.get("n") else "-"}</td>'
+                   f'<td>{f(b["R"]) if b.get("n") else "-"}</td></tr>')
+        st.markdown(tb + '</table></div>', unsafe_allow_html=True)
+    g = d.get("gap") or {}
+    st.markdown(f'<div class="hm-card">{_hm_head("이 숫자를 믿으면 안 되는 만큼")}<div class="lb-n" style="margin:0">'
+                f'· 지금 상장된 종목으로만 재서 사라진 회사가 빠졌어요. <b>실제보다 좋게 나온 숫자</b>예요.<br>'
+                f'· 영업이익 정배열과 섹터 대장주 조건은 그때 자료가 없어 뺐고, 업종은 지금 분류예요.<br>'
+                f'· 손절가를 정해도 {g.get("n", 0):,}번 중 {g.get("over", 0):,}번은 갭하락으로 더 잃었어요. 가장 나빴던 매매는 {f(g.get("worst"), 1)}%.<br>'
+                f'· 과거 성적은 앞날을 약속하지 않아요. 그래서 아래에 오늘 이후 성적을 따로 쌓아요.</div></div>', unsafe_allow_html=True)
+
+
+def _lab_live(d: dict) -> None:
+    fz, L = d["freeze"].replace("-", "."), d["live"]
+    st.markdown(_hm_head("진짜 실전 성적", f"{fz} 이후 새로 나온 신호만"), unsafe_allow_html=True)
+    x = L["stat"]
+    if x.get("n"):
+        st.markdown(f'<div class="lb-say">{x["n"]}번 사서 {x["win"]:.0f}%가 이익, 평균 <b>{x["R"]:+.2f}R</b> (아직 들고 있는 것 {x["open"]}개 포함).'
+                    + (" 30번이 안 돼서 아직 실력인지 운인지 말할 수 없어요." if x["n"] < 30 else "") + '</div>', unsafe_allow_html=True)
+    else:
+        st.markdown('<div class="lb-say">규칙을 굳힌 뒤 아직 새 신호가 없어요. 새로 나오는 신호가 매주 토요일 여기에 쌓여요. 지난 결과를 끼워 넣지 않아요.</div>', unsafe_allow_html=True)
+    rows = L["rows"] or d["recent"]
+    if not rows:
+        return
+    if not L["rows"]:
+        st.caption("참고로 규칙을 굳히기 전, 과거 검증에서 가장 최근에 나온 매매예요(실전 성적 아님).")
+    V = pd.DataFrame(rows)
+    V = pd.DataFrame({"종목": V["name"], "업종": V["group"], "산 날": V["d0"], "산 값": V["e"], "판 날": V["d1"].fillna("보유 중"), "손절 폭": V["s"], "수익률": V["ret"], "R": V["R"], "끝난 이유": V["why"]})
+    st.dataframe(V.style.format({"산 값": "{:,.0f}", "손절 폭": "{:.1f}%", "수익률": "{:+.1f}%", "R": "{:+.2f}"}).map(_won_c, subset=["수익률", "R"]), hide_index=True, width="stretch",
+                 height=min(38 * (len(V) + 1), 420), column_config={"종목": st.column_config.Column(pinned=True)})
+
+
+def render_lab(df: pd.DataFrame, histories: dict, quotes: dict):
+    """🧪 원칙 검증: 대시보드가 하는 일과 내가 할 일 → 지금은 과거에 있던 상황인가 → 과거 성적 → 실전 성적."""
+    st.markdown(HM_CSS + LAB_CSS, unsafe_allow_html=True)
+    d = load_lab(wait=True)
+    _lab_split(df, histories, quotes, d)
+    if not d:
+        st.info("검증 결과를 아직 못 받았어요. 1분쯤 뒤 화면을 다시 열어 주세요.")
+        return
+    _lab_sit(d)
+    _lab_bt(d)
+    with st.container(key="lab_live", border=True):
+        _lab_live(d)
+    st.caption(f'검증 계산 {d["built_kst"]} · 매주 토요일 새로 계산 · 공부용 통계이며 종목 추천이 아니에요.')
+
+
 def _stale_warn() -> None:
     """지수 일봉이 묵었으면 숨기지 않고 크게 알려요(그 값으로 60일선을 판정하면 안 되니까)."""
     d = "" if data.MOCK else index_stale(load_indexes())
@@ -14207,6 +14461,7 @@ def render_principle_strip(df: pd.DataFrame, histories: dict, quotes: dict):
 # ─────────────────────────── 메인 메뉴: 메뉴 6개 → 칸 → 보기(nav.py) ───────────────────────────
 NAV_DESC = {
     "🎛️ 계기판": "내 원칙이 보는 숫자와 시장 온도(예탁금·신용·변동성·금리·원자재)", "🏛️ 지수·수급": "코스피·코스닥 · 투자자별 수급 · 환율·금리 차트",
+    "🧪 원칙 검증": "대시보드가 대신하는 일과 내가 판단할 일 · 내 원칙의 과거 성적과 실전 성적",
     "🗺️ 테마 지도": "네이버 테마 전체의 등락·돈·신고가를 내 원칙으로 판정", "🧩 테마 쏠림": "상승 종목 · 거래대금 · 수급이 어느 테마에 몰렸나",
     "🔥 섹터 강세": "규칙을 통과한 주도섹터와 오늘 돈이 몰린 섹터", "🧭 매매 판단": "국면 → 60일선 → 주도섹터 → 종목 → 리스크 순서로 지금 살지 말지",
     "📋 리스트": "공부 자료 속 종목 전체 — 현재가·신고가 거리·수급", "⭐ 내 종목": "내(친구) 관심종목과 포트폴리오",
@@ -14509,6 +14764,7 @@ def _make_jobs(p: dict) -> dict:
     jobs = {
         "🏠 홈": lambda: render_home(df, histories, quotes),
         "🧭 매매 판단": lambda: render_trade_board(df, histories, quotes),
+        "🧪 원칙 검증": lambda: render_lab(df, histories, quotes),
         "🎛️ 계기판": lambda: render_gauge(df),
         "🏛️ 지수·수급": lambda: render_index_flow(df),
         "🗺️ 테마 지도": lambda: render_theme_map(df, histories, quotes),
