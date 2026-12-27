@@ -185,6 +185,7 @@ import scout
 import bigpicture
 import quotes as gq
 import zongbae
+import janfx
 import bear_check
 import kangto
 import ipo as ipo_mod
@@ -14097,11 +14098,114 @@ def render_index_flow(df: pd.DataFrame):
     render_econ()
 
 
-def render_sector_page(df: pd.DataFrame, quotes: dict):
+def render_sector_page(df: pd.DataFrame, quotes: dict, histories: dict | None = None):
     with st.container(key="snap_radar"):
         render_radar(df[df["code"].map(_mkt) == market])
     with st.container(key="snap_sector"):
         render_sector_movers(df, quotes)
+    if histories is not None:
+        with st.container(key="snap_janfx"):
+            render_jan_effect(df, histories, quotes)
+
+
+def _janfx_index(year: int, today: date) -> dict:
+    """코스피 지수 일봉으로 비교 기준(1월·2~6월) 수익률. 오늘 봉은 실시간 지수와 맞춰져 있어요."""
+    k = (load_indexes().get("KOSPI") or (None,))[0]
+    if k is None or k.empty:
+        return {"jan": np.nan, "post": np.nan}
+    arr = data.bars_to_arr(k, keep=400)
+    R = janfx.stock_returns({"KOSPI": arr}, {}, year, today)
+    return R.iloc[0].to_dict() if len(R) else {"jan": np.nan, "post": np.nan}
+
+
+def _janfx_build(df, histories, quotes, mode: str, today: date):
+    ph = janfx.phase(today)
+    sf, hsrc, q_all, prog = _nh_universe(df, histories, quotes)
+    arrs = dict(hsrc[0]) if isinstance(hsrc, tuple) else {}
+    for c, h in histories.items():                 # 전 종목 일봉을 아직 다 못 받았으면 보드 종목 일봉으로 채워요
+        if c not in arrs and data.is_kr(c) and h and h[1] is not None:
+            arrs[c] = data.bars_to_arr(h[1], keep=data.SCAN_BARS)
+    uni = {u["code"]: u for u in (load_universe() or [])}
+    names = {**{c: u.get("name") for c, u in uni.items()}, **dict(zip(df["code"], df["name"]))}
+    if mode == "업종":
+        codes = tuple(sorted(uni))
+        ind = (load_industry_map(codes) or ({},))[0] or {}
+        kospi = {c for c, u in uni.items() if u.get("market") == "코스피"}
+        groups: dict = {}
+        for c in kospi:
+            g = ind.get(c) or uni[c].get("industry")
+            if g:
+                groups.setdefault(g, []).append(c)
+    else:
+        groups = {t: list(cs) for t, cs in (theme_data(df, histories, quotes)[2].get("themes") or {}).items()}
+    want = {c for cs in groups.values() for c in cs}
+    R = janfx.stock_returns({c: a for c, a in arrs.items() if c in want}, q_all, ph["year"], today)
+    sh = load_shares().get("data") or {}
+    caps = {c: (sh.get(c) or 0) * r for c, r in zip(R["code"], R["now"])} if len(R) else {}
+    caps = {c: v for c, v in caps.items() if v}
+    T = janfx.group_table(R, groups, caps)
+    mkt = _janfx_index(ph["year"], today)
+    return {"T": T, "mkt": mkt, "ph": ph, "names": names, "n": len(R), "prog": prog, "at": data.now_kst()}
+
+
+def render_jan_effect(df: pd.DataFrame, histories: dict, quotes: dict):
+    """📅 1월 효과: 1월 최상위 2개 업종은 2~6월에도 강하고, 최하위 2개는 약했다(하나증권 2007~2026 통계)."""
+    _hp_title("📅 1월 효과 — 1월에 강한 업종이 상반기 주도섹터가 될까")
+    st.markdown(HM_CSS, unsafe_allow_html=True)
+    mode = st.segmented_control("묶기", ["업종", "테마"], default="업종", key="jfx_mode", label_visibility="collapsed",
+                                help="업종 = 코스피 종목의 네이버 업종(하나증권 통계와 같은 업종 기준) · 테마 = 보드 테마(코스피·코스닥)") or "업종"
+    today = data.now_kst().date()
+    ph = janfx.phase(today)
+    bucket = int(time.time() // 60) if ph["key"] in ("jan", "rest", "run") else 0      # 1~6월엔 1분마다 새 시세로
+    res = tab_memo("janfx", (mode, today.isoformat(), bucket, len(_scan_store()["arr"]) // 300), lambda: _janfx_build(df, histories, quotes, mode, today), stale=60)
+    T, mkt, names = res["T"], res["mkt"], res["names"]
+    if T is None or T.empty:
+        st.info("전 종목 일봉을 받는 중이에요. 잠시 뒤 다시 열어 주세요.")
+        return
+    y = ph["year"]
+    nm = lambda cs: ", ".join(html.escape(str(names.get(c) or c)) for c in cs)  # noqa: E731
+    mj, mp = mkt.get("jan"), mkt.get("post")
+    show_post = ph["key"] not in ("jan",)
+
+    def box(side, rows):
+        color = UP if side == "상위" else "#1A62CC"
+        body = ""
+        for r in rows:
+            post = ""
+            if show_post:
+                rel = r["post"] - mp if r["post"] == r["post"] and mp == mp else np.nan
+                post = (f'<small>2~6월 {_pv(r["post"], 1)}'
+                        + (f' · 코스피 대비 {_pv(rel, 1).replace("%", "%p")}' if rel == rel else "") + '</small>')
+            body += (f'<div class="ln-r"><div><b>{int(r["rank"])}위 {html.escape(str(r["group"]))}</b>'
+                     f'<small>{r["n"]}종목 · 1월 상승 비율 {r["jan_up"]:.0f}% · 대표 {nm(r["leaders"])}</small></div>'
+                     f'<div class="v">1월 {_pv(r["jan"], 1)}{post}</div></div>')
+        title = f'1월 수익률 {side} {janfx.TOP}개' + (" — 상반기 주도 후보" if side == "상위" else " — 상반기 피하기")
+        return f'<div class="hm-card" style="border-top:3px solid {color}">{_hm_head(title)}{body}</div>'
+    head = (f'{y}년 1월' + (" (진행 중)" if ph["key"] == "jan" else "") + f' · 코스피 1월 {_pv(mj, 1)}'
+            + (f' · 2~6월 {_pv(mp, 1)}' if show_post and mp == mp else ""))
+    st.markdown(
+        f'<div class="hm-card"><div style="font-weight:800;margin-bottom:.35rem">{html.escape(ph["label"])}</div>'
+        f'<div style="font-size:.9rem">{head}</div>'
+        f'<div style="font-size:.82rem;color:var(--sub);margin-top:.45rem;line-height:1.55">'
+        f'통계({html.escape(janfx.SRC)}): 2007~2026년 매년 1월 코스피 수익률 최상위 2개 업종은 2~6월에도 높은 수익률을 유지했고, '
+        f'2~3월엔 쉬더라도 4~6월에 다시 좋은 흐름을 보였어요. 최하위 2개 업종은 2~6월에도 절대·상대 모두 약했어요.<br>'
+        f'계산: 기준가 {y - 1}년 마지막 거래일 종가 → 1월 마지막 거래일 종가' + (" (지금은 실시간 현재가)" if ph["key"] == "jan" else "")
+        + ' · 2~6월은 1월 말 종가 → 6월 말 종가(그 전이면 현재가) · 업종 수익률은 기준일 시가총액 가중 · '
+        f'종목 {janfx.MIN_N}개 미만 업종과 기준일 종가가 없는 종목(신규상장·거래정지)은 빼요. '
+        f'이 순위는 참고용이고, 매수는 늘 내 원칙(주도섹터 = 52주 신고가 2종목↑, RS, 영업이익 정배열)을 통과해야 해요.</div></div>',
+        unsafe_allow_html=True)
+    st.markdown('<div class="hm-2">' + box("상위", T.head(janfx.TOP).to_dict("records"))
+                + box("하위", T.tail(janfx.TOP).iloc[::-1].to_dict("records")) + '</div>', unsafe_allow_html=True)
+    with st.expander(f"전체 {len(T)}개 {mode} 1월 순위", expanded=False):
+        view = pd.DataFrame({"순위": T["rank"], mode: T["group"], "종목": T["n"], "1월": T["jan"],
+                             "1월 코스피 대비": T["jan"] - mj if mj == mj else np.nan,
+                             **({"2~6월": T["post"], "2~6월 코스피 대비": T["post"] - mp if mp == mp else np.nan} if show_post else {}),
+                             "1월 상승 비율": T["jan_up"], "대표 종목": T["leaders"].map(lambda cs: ", ".join(str(names.get(c) or c) for c in cs))})
+        pc = [c for c in ("1월", "1월 코스피 대비", "2~6월", "2~6월 코스피 대비") if c in view]
+        st.dataframe(view.style.format({**{c: "{:+.1f}%" for c in pc}, "1월 상승 비율": "{:.0f}%"}, na_rep="-").map(_won_c, subset=pc),
+                     hide_index=True, width="stretch", height=420)
+    st.caption(f'{res["at"]:%m/%d %H:%M} 계산 · 비교 종목 {res["n"]:,}개 · 코스피 비교값은 코스피 지수 일봉'
+               + (" · 하나증권은 코스피 업종지수 기준이라 업종 이름·순위가 조금 다를 수 있어요" if mode == "업종" else ""))
 
 
 def _tag(state: str) -> str:
@@ -14463,7 +14567,7 @@ NAV_DESC = {
     "🎛️ 계기판": "내 원칙이 보는 숫자와 시장 온도(예탁금·신용·변동성·금리·원자재)", "🏛️ 지수·수급": "코스피·코스닥 · 투자자별 수급 · 환율·금리 차트",
     "🧪 원칙 검증": "대시보드가 대신하는 일과 내가 판단할 일 · 내 원칙의 과거 성적과 실전 성적",
     "🗺️ 테마 지도": "네이버 테마 전체의 등락·돈·신고가를 내 원칙으로 판정", "🧩 테마 쏠림": "상승 종목 · 거래대금 · 수급이 어느 테마에 몰렸나",
-    "🔥 섹터 강세": "규칙을 통과한 주도섹터와 오늘 돈이 몰린 섹터", "🧭 매매 판단": "국면 → 60일선 → 주도섹터 → 종목 → 리스크 순서로 지금 살지 말지",
+    "🔥 섹터 강세": "규칙을 통과한 주도섹터와 오늘 돈이 몰린 섹터 + 📅 1월 효과(1월 강세 업종 → 상반기)", "🧭 매매 판단": "국면 → 60일선 → 주도섹터 → 종목 → 리스크 순서로 지금 살지 말지",
     "📋 리스트": "공부 자료 속 종목 전체 — 현재가·신고가 거리·수급", "⭐ 내 종목": "내(친구) 관심종목과 포트폴리오",
     "🕯️ 차트": "종목 검색 → 일·주·월봉 차트", "📥 리포트": "리포트를 넣으면 종목이 보드에 반영",
     "💼 내 보유": "보유 종목을 내 원칙으로 점검", "👀 보유 살피기": "보유 종목 실시간 수급·뉴스 + AI 판단",
@@ -14769,7 +14873,7 @@ def _make_jobs(p: dict) -> dict:
         "🏛️ 지수·수급": lambda: render_index_flow(df),
         "🗺️ 테마 지도": lambda: render_theme_map(df, histories, quotes),
         "🧩 테마 쏠림": lambda: _snap_flow3(df, trends_all),
-        "🔥 섹터 강세": lambda: render_sector_page(df, quotes),
+        "🔥 섹터 강세": lambda: render_sector_page(df, quotes, histories),
         "📋 리스트": lambda: render_list(df, histories, quote_error, shares_store, fins_all),
         "⭐ 내 종목": lambda: render_watch_tab(df, quotes, histories),
         "💼 내 보유": lambda: render_holdings_tab(df, quotes),
