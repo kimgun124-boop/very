@@ -116,7 +116,7 @@ def trade(a, f: dict, i: int, rule: dict = RULE) -> dict | None:
         fills.append((n - 1, 1 - sum(q for _, q, _ in fills), float(c[-1])))
     ret = sum(q * (p / e - 1) for _, q, p in fills) * 100 - COST
     return {"i": i, "k": k, "x": fills[-1][0], "e": e, "s": s, "ret": ret, "R": ret / s, "half": half, "open": not done,
-            "why": "보유 중" if not done else ("5일선 이탈" if out == "ma" else "손절" if ret < 0 else "이익 보호"), "fills": fills}
+            "why": "보유 중" if not done else ("5일선 이탈" if out == "ma" else "손절" if ret < -COST - 0.01 else "본전" if ret <= 0 else "이익 보호"), "fills": fills}
 
 
 # ─────────────────────────── 전체 돌리기 ───────────────────────────
@@ -204,7 +204,7 @@ def stat(ts: list[dict], boot: int = 400) -> dict:
     bs = sm[g].sum(1) / ct[g].sum(1)
     loss = -R[ls].sum()
     f = lambda v, k=2: round(float(v), k)  # noqa: E731
-    return {"n": len(ts), "win": f(w.mean() * 100, 1), "ret": f(r.mean()), "R": f(R.mean(), 3), "med": f(np.median(R)),
+    return {"n": len(ts), "win": f(w.mean() * 100, 1), "even": f(((r >= -COST - 0.01) & (r <= 0)).mean() * 100, 1), "ret": f(r.mean()), "R": f(R.mean(), 3), "med": f(np.median(R)),
             "aw": f(R[w].mean()) if w.any() else None, "al": f(R[ls].mean()) if ls.any() else None,
             "pf": f(R[w].sum() / loss) if loss > 0 else None, "streak": int(best), "half": f(np.mean([t["half"] for t in ts]) * 100, 1),
             "hold": int(np.median([t["x"] - t["k"] + 1 for t in ts])), "open": int(sum(t["open"] for t in ts)),
@@ -383,9 +383,25 @@ def build(path: str):
                 return c, h
             time.sleep(1.5 * (k + 1))
         return c, None
+
+    def long_index(sym):
+        """지수는 1990년대부터(외환위기·금융위기까지 비교하려고). 두 자료의 겹치는 날 종가가 다르면 안 써요."""
+        base = clean(one(sym, 10000)[1], thru)
+        try:
+            r = data.session.get(data.SISEJSON_URL, timeout=40, params={"symbol": sym, "requestType": 1, "startTime": "19950101",
+                                                                         "endTime": now.strftime("%Y%m%d"), "timeframe": "day"})
+            r.raise_for_status()
+            far = clean(data.parse_sisejson(data.decode(r.content)), thru)
+            x, i, j = np.intersect1d(base[0], far[0], return_indices=True)
+            if len(far[0]) > len(base[0]) and len(x) > 500 and np.nanmax(np.abs(far[4][j] / base[4][i] - 1)) < 0.002:
+                return far
+            print("지수 긴 자료 안 씀", sym, len(far[0]), len(x))
+        except Exception as e:  # noqa: BLE001
+            print("지수 긴 자료 실패", sym, type(e).__name__, e)
+        return base
     idx, cut = {}, 0
     for nm, sym in data.MARKETS.items():
-        a = clean(one(sym, 10000)[1], thru)
+        a = long_index(sym)
         idx[nm] = a
     if any(a is None or len(a[0]) < 1000 for a in idx.values()):
         raise SystemExit("지수 일봉을 못 받아서 저장 안 해요")
