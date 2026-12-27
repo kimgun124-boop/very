@@ -1,0 +1,43 @@
+name: 🧪 원칙 검증(백테스트) 만들기
+
+on:
+  schedule:
+    # 한국 시간 매주 토요일 아침 8:41 (UTC 금요일 23:41) — 한 주 일봉이 확정된 뒤
+    - cron: "41 23 * * 5"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["bt.py", ".github/workflows/bt.yml"]
+
+concurrency:
+  group: bt-build
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: 전 종목 11년 일봉으로 내 원칙 돌려 보기
+        run: python -W ignore bt.py build /tmp/bt.json.gz
+      - name: lab 브랜치에 덮어쓰기(main 기록은 그대로)
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir /tmp/w && cd /tmp/w
+          git init -q
+          git checkout -q --orphan lab
+          cp /tmp/bt.json.gz .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add bt.json.gz
+          git commit -qm "🧪 원칙 검증 $(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M')"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" lab
