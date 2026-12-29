@@ -14297,7 +14297,25 @@ LAB_CSS = """<style>
 .stApp .lb-t th:first-child,.stApp .lb-t td:first-child{text-align:left!important}.stApp .lb-t tr.me td{background:var(--pri-soft)!important;font-weight:800}.lb-t tr.base td{color:var(--sub)}
 .st-key-lab_human,.st-key-lab_eq,.st-key-lab_yr,.st-key-lab_live{background:var(--card)!important;border:1px solid var(--line)!important;border-radius:16px!important;box-shadow:var(--shadow);padding:1rem 1.15rem 1.1rem!important}
 .st-key-lab_eq [data-testid="stVegaLiteChart"]{box-shadow:none!important;border:none!important;padding:0!important}
-@media(max-width:760px){.lb-p{grid-template-columns:minmax(0,1fr) auto}.lb-p .bar{grid-column:1/-1}.lb-p .t{grid-column:1/-1;text-align:left}}
+.st-key-lab_when{background:var(--card)!important;border:1px solid var(--line)!important;border-radius:16px!important;box-shadow:var(--shadow);padding:1rem 1.15rem 1.1rem!important}
+.lw-sum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.7rem;margin:.2rem 0 .9rem}
+.lw-sum>div{background:#FAFAFD;border:1px solid var(--line);border-radius:14px;padding:.75rem .9rem}.lw-sum .t{font-size:.8rem;color:var(--sub);font-weight:700;margin-bottom:.25rem}
+.lw-sum .x{font-size:.98rem;font-weight:800;color:var(--ink);line-height:1.45}.lw-sum small{display:block;font-size:.8rem;color:var(--sub);line-height:1.5;margin-top:.2rem}
+.lw-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:.7rem;margin-top:.5rem}
+.lw-c{border:1px solid var(--line);border-radius:14px;padding:.65rem .8rem .5rem;background:#FCFCFE}.lw-h{font-size:.88rem;font-weight:800;color:var(--ink);margin-bottom:.35rem}
+.lw-r{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr) minmax(0,1fr);gap:.5rem;align-items:center;padding:.32rem 0;border-top:1px solid var(--line2);font-size:.84rem}
+.lw-r.hd{border-top:none;padding:0 0 .15rem;font-size:.74rem;color:var(--muted);font-weight:700}.lw-r .b{color:var(--ink);line-height:1.3}
+.lw-v b{font-variant-numeric:tabular-nums;font-weight:800}.lw-v small{display:block;font-size:.72rem;color:var(--sub);font-variant-numeric:tabular-nums}
+.lw-v em{font-style:normal;font-size:.68rem;font-weight:800;border-radius:999px;padding:.05rem .4rem;margin-left:.25rem;white-space:nowrap}
+.lw-v em.g{color:#15803D;background:#E8F7EE}.lw-v em.b{color:#C0262E;background:#FDECEC}
+.lw-bar{position:relative;height:5px;border-radius:4px;background:#EEF0F5;margin:.18rem 0 .1rem}.lw-bar i{position:absolute;top:0;height:5px;border-radius:4px}
+.lw-bar::after{content:"";position:absolute;left:50%;top:-2px;width:1px;height:9px;background:#C7CBD6}
+.lb-t tr.best td{background:#EAF7EF!important;font-weight:800}.lb-t td small{color:var(--sub);font-weight:600;margin-left:.3rem}
+.lw-hist{display:grid;grid-template-columns:5.5rem minmax(0,1fr) 3.2rem;gap:.15rem .6rem;align-items:center;font-size:.84rem;font-variant-numeric:tabular-nums}
+.lw-hist .bar{height:10px;border-radius:5px;background:#E9EBF2;position:relative}.lw-hist .bar i{position:absolute;left:0;top:0;height:10px;border-radius:5px;background:#8B7CFF}
+.lw-2{display:grid;grid-template-columns:1fr 1fr;gap:1.2rem;margin:.4rem 0 .6rem}
+@media(max-width:760px){.lb-p{grid-template-columns:minmax(0,1fr) auto}.lb-p .bar{grid-column:1/-1}.lb-p .t{grid-column:1/-1;text-align:left}
+  .lw-sum,.lw-2{grid-template-columns:1fr}.lw-g{grid-template-columns:1fr}}
 </style>"""
 
 
@@ -14308,11 +14326,18 @@ def load_lab(wait: bool = False) -> dict | None:
         if d.get("error"):
             raise RuntimeError(d["error"])
         return d
+    key, ttl = ("lab", bt.FORMAT), 6 * 3600
     try:
-        d = swr(("lab", bt.FORMAT), 6 * 3600, get, "원칙 검증 결과를 받는 중이에요.", first_wait=wait)
+        d = swr(key, ttl, get, "원칙 검증 결과를 받는 중이에요.", first_wait=wait)
     except Exception as e:  # noqa: BLE001 — 못 받아도 나머지 화면은 보이게
         _log_tab_err("원칙 검증 받기", e)
         d = None
+    if isinstance(d, dict) and d.get("steps") and "timing" not in d and "timing_err" not in d:
+        store = _bg_store()          # 새 통계(언제 사고 언제 꺾였나)가 아직 없는 옛 결과면 15분마다 다시 받아 봐요
+        with store["lock"]:
+            it = store["items"].get(key)
+            if it and not it["busy"]:
+                it["t"] = min(it["t"], time.time() - ttl + 900)
     return d if isinstance(d, dict) and d.get("steps") else None
 
 
@@ -14495,6 +14520,235 @@ def _lab_bt(d: dict) -> None:
                 f'· 과거 성적은 앞날을 약속하지 않아요. 그래서 아래에 오늘 이후 성적을 따로 쌓아요.</div></div>', unsafe_allow_html=True)
 
 
+# ── 언제 사면 좋았나 · 추세는 언제 꺾였나 ──
+def _lw_mark(x: dict | None, base: float | None) -> str:
+    """칸의 95% 범위가 전체 평균(base)보다 통째로 위/아래면 '확실히' 표시(30번 미만은 표시 안 함)."""
+    if not x or (x.get("n") or 0) < 30 or base is None or x.get("lo") is None:
+        return ""
+    if x["lo"] > base:
+        return "g"
+    if x["hi"] < base:
+        return "b"
+    return ""
+
+
+def _lw_cell(x: dict | None, base: float | None, mx: float) -> str:
+    if not x or not x.get("n"):
+        return '<div class="lw-v"><small>없음</small></div>'
+    R = x["R"]
+    w = min(abs(R) / mx, 1) * 50
+    bar = (f'<i style="left:50%;width:{w:.1f}%;background:{UP}"></i>' if R >= 0 else f'<i style="right:50%;width:{w:.1f}%;background:{DOWN}"></i>')
+    m = _lw_mark(x, base)
+    tag = {"g": '<em class="g">확실히 좋음</em>', "b": '<em class="b">확실히 나쁨</em>'}.get(m, "")
+    few = " · 적어서 참고만" if x["n"] < 30 else ""
+    return (f'<div class="lw-v"><b style="color:{_sign_color(R)}">{R:+.2f}R</b>{tag}<div class="lw-bar">{bar}</div>'
+            f'<small>{x["n"]:,}번 · 이김 {x["win"]:.0f}%{few}</small></div>')
+
+
+def _lw_cond(cond: list, ba: float | None, be: float | None, la: str, le: str) -> str:
+    cards = []
+    for c in cond:
+        vals = [abs(v["R"]) for r in c["rows"] for v in (r["a"], r.get("e") or {}) if v and v.get("n")]
+        mx = max(vals + [0.25])
+        body = "".join(f'<div class="lw-r"><span class="b">{html.escape(r["b"])}</span>{_lw_cell(r["a"], ba, mx)}{_lw_cell(r.get("e"), be, mx)}</div>'
+                       for r in c["rows"] if (r["a"] or {}).get("n") or (r.get("e") or {}).get("n"))
+        cards.append(f'<div class="lw-c"><div class="lw-h">{html.escape(c["name"])}</div>'
+                     f'<div class="lw-r hd"><span></span><span>{la}</span><span>{le}</span></div>{body}</div>')
+    return '<div class="lw-g">' + "".join(cards) + '</div>'
+
+
+def _lw_picks(cond: list, base: float | None, side: str, kind: str, k: int = 3) -> list[tuple]:
+    """'확실히 좋음/나쁨' 칸 → [(조건, 칸, 칸 성적)] 평균 R 순."""
+    got = [(c["name"], r["b"], r[side]) for c in cond for r in c["rows"] if _lw_mark(r.get(side), base) == kind]
+    return sorted(got, key=lambda g: -g[2]["R"] if kind == "g" else g[2]["R"])[:k]
+
+
+def _lw_entry_best(rows: list) -> tuple[dict | None, dict | None]:
+    ok = [r for r in rows if (r.get("n") or 0) >= 30 and r.get("ev") is not None]
+    best = max(ok, key=lambda r: r["ev"], default=None)
+    cur = next((r for r in rows if r["k"] == "o1"), None)
+    return best, cur
+
+
+def _lw_entry(rows: list, note: str) -> str:
+    f = lambda v, k=2: "-" if v is None else f"{v:+.{k}f}"  # noqa: E731
+    best, cur = _lw_entry_best(rows)
+    tb = ('<div class="lb-w"><table class="lb-t"><tr><th>사는 방법</th><th>산 비율</th><th>매매</th><th>이긴 비율</th><th>평균 R</th><th>95% 범위</th>'
+          '<th>신호 하나당 기대</th><th>보유(거래일)</th></tr>')
+    for r in rows:
+        if not r.get("n"):
+            tb += f'<tr><td>{html.escape(r["name"])}</td><td>{r["fill"]:.0f}%</td><td colspan="6">산 적 없음</td></tr>'
+            continue
+        cl = "best" if best and r["k"] == best["k"] else ""
+        mark = "<small>가장 좋음</small>" if cl else ("<small>지금 방식</small>" if r["k"] == "o1" else "")
+        tb += (f'<tr class="{cl}"><td>{html.escape(r["name"])}{mark}</td><td>{r["fill"]:.0f}%</td><td>{r["n"]:,}</td><td>{r["win"]:.0f}%</td>'
+               f'<td style="color:{_sign_color(r["R"])}">{f(r["R"])}</td><td>{f(r["lo"])} ~ {f(r["hi"])}</td>'
+               f'<td style="color:{_sign_color(r["ev"])};font-weight:800">{f(r["ev"])}R</td><td>{r["hold"]}</td></tr>')
+    return tb + f'</table></div><div class="lb-n">{note}</div>'
+
+
+def _lw_entry_say(rows: list, what: str) -> str:
+    best, cur = _lw_entry_best(rows)
+    if not best:
+        return f'<div class="lb-say">{what} 신호가 적어서 사는 방법을 비교할 수 없었어요.</div>'
+    f2 = lambda v: f"{v:+.2f}"  # noqa: E731
+    s = f'<div class="lb-say">{what} {best["sig"]:,}번을 여러 방식으로 사 보면, 신호 하나당 기대가 가장 높았던 건 <b>{html.escape(best["name"])}</b>({f2(best["ev"])}R)이에요.'
+    if cur and cur.get("n") and best["k"] != "o1":
+        same = cur["R"] >= best["lo"]
+        s += (f' 지금 방식(다음 날 시가)은 {f2(cur["ev"])}R. ' + ("다만 차이가 95% 범위 안이라 <b>우연일 수 있어요</b>." if same else "차이가 95% 범위를 벗어나 <b>의미 있는 차이</b>로 보여요."))
+    elif cur and best["k"] == "o1":
+        s += " 지금 방식(다음 날 시가)이 가장 나았어요."
+    return s + "</div>"
+
+
+def _lw_cond_say(cond: list, ba: float | None, be: float | None, la: str, le: str) -> str:
+    out = []
+    for side, base, lab in (("a", ba, la), ("e", be, le)):
+        g, b = _lw_picks(cond, base, side, "g"), _lw_picks(cond, base, side, "b")
+        if not g and not b:
+            out.append(f'<b>{lab}</b>: 전체 평균과 확실히 다른 조건이 없었어요.')
+            continue
+        bits = []
+        if g:
+            bits.append("좋았던 때 — " + " · ".join(f'{html.escape(n)} <b>{html.escape(x)}</b>({v["R"]:+.2f}R)' for n, x, v in g))
+        if b:
+            bits.append("나빴던 때 — " + " · ".join(f'{html.escape(n)} <b>{html.escape(x)}</b>({v["R"]:+.2f}R)' for n, x, v in b))
+        out.append(f'<b>{lab}</b>: ' + " / ".join(bits))
+    return ('<div class="lb-n" style="font-size:.88rem;color:var(--ink)">' + "<br>".join(out)
+            + f'<br><span style="color:var(--sub)">평균: {la} {"-" if ba is None else format(ba, "+.2f")}R · {le} {"-" if be is None else format(be, "+.2f")}R. '
+              '‘확실히’ = 그 칸의 95% 범위가 전체 평균보다 통째로 위(또는 아래). 칸을 많이 나눌수록 우연히 좋아 보이는 칸도 생겨요.</span></div>')
+
+
+def _lw_brk(tm: dict) -> None:
+    B = tm["brk"]
+    ba, be = (B["base"]["a"] or {}).get("R"), (B["base"]["e"] or {}).get("R")
+    which = st.segmented_control("기준 신호", ["내 원칙 신호", "거래량·장대양봉 돌파 신호"], default="내 원칙 신호", key="lw_brk_set",
+                                 label_visibility="collapsed") or "내 원칙 신호"
+    rows = B["entry"] if which == "내 원칙 신호" else B.get("entry_b") or B["entry"]
+    st.markdown(_hm_head("언제 사면 좋았나", f"{which} · 청산은 같은 규칙") + _lw_entry_say(rows, which)
+                + _lw_entry(rows, "‘신호 하나당 기대’ = 평균 R × 산 비율. 눌림을 기다리다 못 산 신호는 0R로 쳐서, 못 산 기회까지 공정하게 비교해요. "
+                                  "‘당일 종가’는 장 마감 직전에 신호를 확인하고 사는 경우예요. 상한가로 잠긴 날은 못 산 것으로 쳐요."), unsafe_allow_html=True)
+    st.markdown(_hm_head("어떤 상황의 돌파가 좋았나", "신호가 뜬 날의 상황별 평균 R")
+                + _lw_cond_say(B["cond"], ba, be, "모든 돌파", "내 원칙")
+                + _lw_cond(B["cond"], ba, be, f'모든 돌파 {B["base"]["a"].get("n", 0):,}번', f'내 원칙 {B["base"]["e"].get("n", 0):,}번'), unsafe_allow_html=True)
+
+
+def _lw_ia(tm: dict) -> None:
+    A = tm["ia"]
+    ba, be = (A["base"]["a"] or {}).get("R"), (A["base"]["e"] or {}).get("R")
+    a, e = A["base"]["a"], A["base"]["e"]
+    r = tm.get("rule_ia") or {}
+    st.markdown(f'<div class="lb-say">과거에 업종 안 {r.get("min_n", 2)}종목↑가 같은 날 거래량 {r.get("vol", 1.5)}배↑ · {r.get("chg", 3):.0f}%↑ 양봉을 낸 날(인더스트리 액션)이 '
+                f'<b>{A["days"]:,}번</b>(업종×날) 있었어요. 그날 액션 종목을 다음 날 시가에 다 샀다면 {a.get("n", 0):,}번 · 평균 <b>{(a.get("R") or 0):+.2f}R</b>, '
+                f'내 원칙(주도섹터 가능성·저항 5% 안·종가 강도·RS·20일선)을 통과한 것만 샀다면 {e.get("n", 0):,}번 · 평균 <b>{(e.get("R") or 0):+.2f}R</b>이에요.</div>',
+                unsafe_allow_html=True)
+    st.markdown(_hm_head("액션이 뜬 뒤 언제 사면 좋았나", "내 원칙을 통과한 액션 종목 · 청산은 같은 규칙") + _lw_entry_say(A["entry"], "인더스트리 액션 신호")
+                + _lw_entry(A["entry"], "일봉 자료라 ‘아침 1차 매수’는 따로 못 재요. ‘당일 종가’가 종가 2차 매수에 해당해요. "
+                                        "‘신호 하나당 기대’ = 평균 R × 산 비율(못 산 신호는 0R)."), unsafe_allow_html=True)
+    st.markdown(_hm_head("어떤 액션이 좋았나", "액션이 뜬 날의 상황별 평균 R")
+                + _lw_cond_say(A["cond"], ba, be, "액션 종목 전부", "내 원칙")
+                + _lw_cond(A["cond"], ba, be, f'액션 종목 전부 {a.get("n", 0):,}번', f'내 원칙 {e.get("n", 0):,}번'), unsafe_allow_html=True)
+
+
+def _lw_trend_rank(T: dict) -> list:
+    """믿을 만한 순: 고점 근처에서 떴을 때 진짜 꺾인 비율이 '같은 자리(고점에서 비슷하게 빠진 아무 날)' 평소의 몇 배인지(100번 이상 먼저)."""
+    b = (T.get("base") or {}).get("down") or 0
+    rows = []
+    for s in T["sig"]:
+        if s.get("n"):
+            ex = s.get("exp") or b
+            rows.append({**s, "ex": ex, "lift": s["down"] / ex if ex else None})
+    return sorted(rows, key=lambda s: (s["n"] >= 100, s["lift"] or 0), reverse=True)
+
+
+def _lw_trend(tm: dict) -> None:
+    T = tm["trend"]
+    b = T.get("base") or {}
+    pct = lambda a, c: f"{a / c * 100:.0f}%" if c else "-"  # noqa: E731
+    st.markdown(f'<div class="lb-say">52주 신고가 돌파를 다음 날 시가에 산 {T["n"]:,}번을 1년(250거래일) 따라가 봤어요. '
+                f'<b>{T["trend"]:,}번({pct(T["trend"], T["n"])})</b>이 손절 폭의 {T["up_r"]:.0f}배(+{T["up_r"]:.0f}R) 넘게 오르는 추세가 됐고, '
+                f'그중 <b>{T["broke"]:,}번</b>이 고점(종가) 대비 -{T["drop"]:.0f}%로 꺾였어요({T["alive"]:,}번은 1년 안에 안 꺾임). '
+                f'꺾인 추세의 고점은 돌파 뒤 보통 <b>{T.get("days_med") or "-"}거래일째</b>, 그때 수익은 보통 <b>{T.get("R_med") or "-"}R</b>이었어요.</div>', unsafe_allow_html=True)
+
+    def hist(rows, title):
+        mx = max([r["n"] for r in rows] + [1])
+        tot = sum(r["n"] for r in rows) or 1
+        return (f'<div><div class="lw-h">{title}</div><div class="lw-hist">'
+                + "".join(f'<span>{r["b"]}</span><span class="bar"><i style="width:{r["n"] / mx * 100:.0f}%"></i></span><span>{r["n"] / tot * 100:.0f}%</span>' for r in rows)
+                + '</div></div>')
+    if T.get("days"):
+        st.markdown('<div class="lw-2">' + hist(T["days"], "언제 꺾였나: 돌파 뒤 고점까지 걸린 거래일") + hist(T["peakR"], "얼마나 오르고 꺾였나: 고점 수익(R)") + '</div>',
+                    unsafe_allow_html=True)
+    rows = _lw_trend_rank(T)
+    good = [s for s in rows if s["n"] >= 100 and (s["lift"] or 0) >= 1.5]
+    noise = [s for s in rows if s["n"] >= 100 and (s["lift"] or 0) < 1.15]
+    say = f'<div class="lb-say">추세가 살아 있을 때(고점 10% 안) 아무 날이나 보면, 그 뒤 신고가를 다시 가기 전에 -{T["drop"]:.0f}%까지 먼저 빠진 때가 <b>{b.get("down", 0):.0f}%</b>였어요(평소). '
+    if good:
+        g = good[0]
+        say += (f'가장 믿을 만한 경고는 <b>{html.escape(g["name"])}</b> — 떴을 때 {g["down"]:.0f}%가 진짜 꺾였어요(고점에서 비슷하게 빠진 평소 날 {g["ex"]:.0f}%의 {g["lift"]:.1f}배). '
+                + ('그다음은 ' + ", ".join(f'{html.escape(s["name"])}({s["down"]:.0f}%, {s["lift"]:.1f}배)' for s in good[1:3]) + '. ' if len(good) > 1 else ""))
+    else:
+        say += '같은 자리 평소보다 1.5배 넘게 잘 맞힌 경고는 없었어요. '
+    if noise:
+        say += '반대로 ' + ", ".join(html.escape(s["name"]) for s in noise[:3]) + '은(는) 평소와 거의 같아서 혼자서는 소음에 가까웠어요.'
+    st.markdown(say + '</div>', unsafe_allow_html=True)
+    f = lambda v, k=1, u="%": "-" if v is None else f"{v:+.{k}f}{u}"  # noqa: E731
+    tb = ('<div class="lb-w"><table class="lb-t" style="min-width:1060px"><tr><th>신호(고점 10% 안에서 처음 뜬 날)</th><th>뜬 횟수</th><th>그날 고점 대비</th><th>그 뒤 진짜 꺾임</th>'
+          '<th>같은 자리 평소</th><th>몇 배</th><th>다시 신고가</th><th>20일 뒤 수익(가운데)</th><th>꺾인 추세에서 먼저 뜬 비율</th><th>고점 뒤 며칠째</th><th>그 뒤 더 빠진 폭</th></tr>')
+    tb += (f'<tr class="base"><td>평소(아무 날)</td><td>{b.get("n", 0):,}</td><td>{f(b.get("ddf"))}</td><td>{b.get("down", 0):.0f}%</td><td>-</td><td>1.0배</td><td>{b.get("up", 0):.0f}%</td>'
+           f'<td>{f(b.get("r20"))}</td><td>-</td><td>-</td><td>-</td></tr>')
+    for s in rows:
+        hot = s["n"] >= 100 and (s["lift"] or 0) >= 1.5
+        lift = "-" if s["lift"] is None else f'{s["lift"]:.1f}배'
+        few = "<small>적어서 참고만</small>" if s["n"] < 100 else ""
+        tb += (f'<tr class="{"best" if hot else ""}"><td>{html.escape(s["name"])}{few}</td><td>{s["n"]:,}</td><td>{f(s.get("ddf"))}</td><td>{s["down"]:.0f}%</td>'
+               f'<td>{s["ex"]:.0f}%</td><td>{lift}</td><td>{s["up"]:.0f}%</td>'
+               f'<td style="color:{_sign_color(s.get("r20") or 0)}">{f(s.get("r20"))}</td><td>{"-" if s.get("recall") is None else format(s["recall"], ".0f") + "%"}</td>'
+               f'<td>{"-" if s.get("lead") is None else format(s["lead"], ".0f") + "일"}</td><td>{f(s.get("more"))}</td></tr>')
+    st.markdown(tb + '</table></div>'
+                f'<div class="lb-n">‘진짜 꺾임’ = 신호가 뜬 뒤 {T["look"]}거래일 안에, 다시 신고가(종가)를 가기 전에 고점 대비 -{T["drop"]:.0f}%까지 먼저 빠진 비율. '
+                '‘같은 자리 평소’ = 고점에서 비슷하게 빠져 있던 아무 날의 꺾임 비율(이미 많이 빠진 뒤 뜨는 신호는 -20%까지 남은 거리가 짧아 저절로 잘 맞아 보여서, 이것과 견줘 ‘몇 배’를 내요). '
+                '‘꺾인 추세에서 먼저 뜬 비율’ = 실제로 꺾인 추세 중 고점 뒤 · -20% 전에 그 신호가 뜬 비율(5일선 이탈처럼 흔한 신호는 거의 늘 떠요). '
+                '‘그 뒤 더 빠진 폭’ = 신호 날 종가에서 꺾인 뒤 60거래일 안 바닥까지(그날 팔았으면 피한 폭). '
+                '상태 신호(이평선 아래·RS·지수)는 처음 바뀐 날만, 한 번 뜬 뒤에는 새 고점이 나와야 다시 세요.</div>', unsafe_allow_html=True)
+
+
+def _lab_when(d: dict) -> None:
+    """🎯 인더스트리 액션·52주 신고가 돌파: 언제 사면 좋았나 + 추세가 어떤 신호 뒤에 꺾였나."""
+    tm = d.get("timing")
+    head = _hm_head("언제 사고, 언제 꺾였나", "같은 11년 자료 · 같은 청산 규칙")
+    if not tm:
+        why = "계산 중 오류가 나서 다음 계산 때 다시 해요." if d.get("timing_err") else "다음 검증 계산(매주 토요일, 또는 지금 새로 돌리는 중)에 나와요."
+        st.markdown(f'{head}<div class="lb-say">이 통계는 아직 없어요. {why}</div>', unsafe_allow_html=True)
+        return
+    B, A, T = tm["brk"], tm["ia"], tm["trend"]
+    bb, _ = _lw_entry_best(B["entry"])
+    ib, _ = _lw_entry_best(A["entry"])
+    tr = [s for s in _lw_trend_rank(T) if s["n"] >= 100 and (s["lift"] or 0) >= 1.5]
+    gpick = _lw_picks(B["cond"], (B["base"]["a"] or {}).get("R"), "a", "g", 1)
+    ipick = _lw_picks(A["cond"], (A["base"]["a"] or {}).get("R"), "a", "g", 1)
+    box = lambda t, x, s: f'<div><div class="t">{t}</div><div class="x">{x}</div><small>{s}</small></div>'  # noqa: E731
+    st.markdown(head + '<div class="lw-sum">'
+                + box("52주 신고가 돌파", f'{html.escape(bb["name"])} 매수가 가장 나았어요' if bb else "비교할 신호가 적어요",
+                      (f'신호 하나당 {bb["ev"]:+.2f}R' + (f' · 좋았던 때: {html.escape(gpick[0][0])} {html.escape(gpick[0][1])}' if gpick else "")) if bb else "")
+                + box("인더스트리 액션", f'{html.escape(ib["name"])} 매수가 가장 나았어요' if ib else "비교할 신호가 적어요",
+                      (f'신호 하나당 {ib["ev"]:+.2f}R' + (f' · 좋았던 때: {html.escape(ipick[0][0])} {html.escape(ipick[0][1])}' if ipick else "")) if ib else "")
+                + box("추세가 꺾일 때", f'{html.escape(tr[0]["name"])}' if tr else "확실히 잘 맞는 경고는 없었어요",
+                      (f'뜨면 {tr[0]["down"]:.0f}%가 -{T["drop"]:.0f}%까지 꺾임(같은 자리 평소 {tr[0]["ex"]:.0f}%) · 고점은 보통 돌파 뒤 {T.get("days_med")}거래일째')
+                      if tr else f'고점은 보통 돌파 뒤 {T.get("days_med")}거래일째')
+                + '</div>', unsafe_allow_html=True)
+    view = st.segmented_control("보기", ["52주 신고가 돌파", "인더스트리 액션", "추세 꺾임 신호"], default="52주 신고가 돌파", key="lw_view",
+                                label_visibility="collapsed") or "52주 신고가 돌파"
+    if view == "52주 신고가 돌파":
+        _lw_brk(tm)
+    elif view == "인더스트리 액션":
+        _lw_ia(tm)
+    else:
+        _lw_trend(tm)
+    st.markdown('<div class="lb-n">과거 통계는 앞날을 약속하지 않아요. 지금 상장된 종목만으로 쟀고(사라진 회사 빠짐), 영업이익·섹터 대장주 조건은 그때 자료가 없어 뺐어요. '
+                '여러 칸으로 나눠 보면 우연히 좋아 보이는 칸이 생기니 ‘확실히’ 표시와 매매 횟수를 같이 보세요.</div>', unsafe_allow_html=True)
+
+
 def _lab_live(d: dict) -> None:
     fz, L = d["freeze"].replace("-", "."), d["live"]
     st.markdown(_hm_head("진짜 실전 성적", f"{fz} 이후 새로 나온 신호만"), unsafe_allow_html=True)
@@ -14525,6 +14779,12 @@ def render_lab(df: pd.DataFrame, histories: dict, quotes: dict):
         return
     _lab_sit(d)
     _lab_bt(d)
+    with st.container(key="lab_when", border=True):
+        try:
+            _lab_when(d)
+        except Exception as e:  # noqa: BLE001 — 새 통계가 깨져도 나머지 검증 화면은 보이게
+            _log_tab_err("언제 사고 언제 꺾였나", e)
+            st.caption("이 통계를 그리다 문제가 생겼어요. 나머지 검증 결과는 그대로예요.")
     with st.container(key="lab_live", border=True):
         _lab_live(d)
     st.caption(f'검증 계산 {d["built_kst"]} · 매주 토요일 새로 계산 · 공부용 통계이며 종목 추천이 아니에요.')
