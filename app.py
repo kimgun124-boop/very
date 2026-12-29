@@ -14666,7 +14666,7 @@ def _lw_trend(tm: dict) -> None:
     b = T.get("base") or {}
     pct = lambda a, c: f"{a / c * 100:.0f}%" if c else "-"  # noqa: E731
     st.markdown(f'<div class="lb-say">52주 신고가 돌파를 다음 날 시가에 산 {T["n"]:,}번을 1년(250거래일) 따라가 봤어요. '
-                f'<b>{T["trend"]:,}번({pct(T["trend"], T["n"])})</b>이 손절 폭의 {T["up_r"]:.0f}배(+{T["up_r"]:.0f}R) 넘게 오르는 추세가 됐고, '
+                f'<b>{T["trend"]:,}번({pct(T["trend"], T["n"])})</b>이 손절가를 깨기 전에 손절 폭의 {T["up_r"]:.0f}배(+{T["up_r"]:.0f}R) 넘게 오르는 추세가 됐고, '
                 f'그중 <b>{T["broke"]:,}번</b>이 고점(종가) 대비 -{T["drop"]:.0f}%로 꺾였어요({T["alive"]:,}번은 1년 안에 안 꺾임). '
                 f'꺾인 추세의 고점은 돌파 뒤 보통 <b>{T.get("days_med") or "-"}거래일째</b>, 그때 수익은 보통 <b>{T.get("R_med") or "-"}R</b>이었어요.</div>', unsafe_allow_html=True)
 
@@ -14679,6 +14679,14 @@ def _lw_trend(tm: dict) -> None:
     if T.get("days"):
         st.markdown('<div class="lw-2">' + hist(T["days"], "언제 꺾였나: 돌파 뒤 고점까지 걸린 거래일") + hist(T["peakR"], "얼마나 오르고 꺾였나: 고점 수익(R)") + '</div>',
                     unsafe_allow_html=True)
+    lad = T.get("ladder") or []
+    if lad:
+        mx = max([x["down"] for x in lad] + [1])
+        st.markdown('<div class="lw-h" style="margin-top:.4rem">고점에서 얼마나 빠졌을 때 진짜 꺾였나</div><div class="lw-hist" style="grid-template-columns:7.5rem minmax(0,1fr) 9.5rem">'
+                    + "".join(f'<span>{x["b"]}</span><span class="bar"><i style="width:{x["down"] / mx * 100:.0f}%;background:{DOWN}"></i></span>'
+                              f'<span>-{T["drop"]:.0f}%까지 {x["down"]:.0f}%</span>' for x in lad)
+                    + f'</div><div class="lb-n">추세가 생긴 뒤 꺾이기 전 날들 중, 그날 고점(종가)에서 이만큼 빠져 있을 때 다시 신고가를 가기 전에 -{T["drop"]:.0f}%까지 먼저 빠진 비율이에요.</div>',
+                    unsafe_allow_html=True)
     rows = _lw_trend_rank(T)
     good = [s for s in rows if s["n"] >= 100 and (s["lift"] or 0) >= 1.5]
     noise = [s for s in rows if s["n"] >= 100 and (s["lift"] or 0) < 1.15]
@@ -14688,22 +14696,28 @@ def _lw_trend(tm: dict) -> None:
         say += (f'가장 믿을 만한 경고는 <b>{html.escape(g["name"])}</b> — 떴을 때 {g["down"]:.0f}%가 진짜 꺾였어요(고점에서 비슷하게 빠진 평소 날 {g["ex"]:.0f}%의 {g["lift"]:.1f}배). '
                 + ('그다음은 ' + ", ".join(f'{html.escape(s["name"])}({s["down"]:.0f}%, {s["lift"]:.1f}배)' for s in good[1:3]) + '. ' if len(good) > 1 else ""))
     else:
-        say += '같은 자리 평소보다 1.5배 넘게 잘 맞힌 경고는 없었어요. '
-    if noise:
-        say += '반대로 ' + ", ".join(html.escape(s["name"]) for s in noise[:3]) + '은(는) 평소와 거의 같아서 혼자서는 소음에 가까웠어요.'
+        lifts = [s["lift"] for s in rows if s["n"] >= 100 and s["lift"]]
+        say += (f'그런데 고점에서 <b>이미 빠진 폭</b>이 같은 평소 날과 견주면, 어떤 신호도 꺾임을 1.5배 넘게 더 잘 맞히지 못했어요'
+                + (f'(모두 {min(lifts):.1f}~{max(lifts):.1f}배)' if lifts else "") + '. 꺾일지는 신호 종류보다 <b>고점에서 얼마나 빠졌나</b>가 거의 다 말해 줬어요. ')
+    use = [s for s in rows if s["n"] >= 100 and (s.get("recall") or 0) >= 40 and s.get("lead") is not None and s.get("dd") is not None]
+    if len(use) >= 2:
+        e1, e2 = min(use, key=lambda s: s["lead"]), max(use, key=lambda s: s["lead"])
+        if e1["k"] != e2["k"]:
+            say += (f'빨리 뜨는 신호일수록 헛신호가 많고, 늦게 뜰수록 잘 맞지만 이미 많이 빠진 뒤예요 — <b>{html.escape(e1["name"])}</b>는 꺾인 추세에서 고점 뒤 보통 {e1["lead"]:.0f}일째(고점 대비 {e1["dd"]:+.0f}%) 떴고 '
+                    f'고점 근처에서 떴을 때 {e1["down"]:.0f}%만 진짜 꺾였어요. <b>{html.escape(e2["name"])}</b>는 {e2["lead"]:.0f}일째({e2["dd"]:+.0f}%) 떴고 {e2["down"]:.0f}%가 꺾였어요.')
     st.markdown(say + '</div>', unsafe_allow_html=True)
     f = lambda v, k=1, u="%": "-" if v is None else f"{v:+.{k}f}{u}"  # noqa: E731
     tb = ('<div class="lb-w"><table class="lb-t" style="min-width:1060px"><tr><th>신호(고점 10% 안에서 처음 뜬 날)</th><th>뜬 횟수</th><th>그날 고점 대비</th><th>그 뒤 진짜 꺾임</th>'
-          '<th>같은 자리 평소</th><th>몇 배</th><th>다시 신고가</th><th>20일 뒤 수익(가운데)</th><th>꺾인 추세에서 먼저 뜬 비율</th><th>고점 뒤 며칠째</th><th>그 뒤 더 빠진 폭</th></tr>')
+          '<th>같은 자리 평소</th><th>몇 배</th><th>다시 신고가</th><th>20일 뒤 수익 평균(가운데)</th><th>꺾인 추세에서 먼저 뜬 비율</th><th>고점 뒤 며칠째</th><th>그 뒤 더 빠진 폭</th></tr>')
     tb += (f'<tr class="base"><td>평소(아무 날)</td><td>{b.get("n", 0):,}</td><td>{f(b.get("ddf"))}</td><td>{b.get("down", 0):.0f}%</td><td>-</td><td>1.0배</td><td>{b.get("up", 0):.0f}%</td>'
-           f'<td>{f(b.get("r20"))}</td><td>-</td><td>-</td><td>-</td></tr>')
+           f'<td>{f(b.get("r20m"))} ({f(b.get("r20"))})</td><td>-</td><td>-</td><td>-</td></tr>')
     for s in rows:
         hot = s["n"] >= 100 and (s["lift"] or 0) >= 1.5
         lift = "-" if s["lift"] is None else f'{s["lift"]:.1f}배'
         few = "<small>적어서 참고만</small>" if s["n"] < 100 else ""
         tb += (f'<tr class="{"best" if hot else ""}"><td>{html.escape(s["name"])}{few}</td><td>{s["n"]:,}</td><td>{f(s.get("ddf"))}</td><td>{s["down"]:.0f}%</td>'
                f'<td>{s["ex"]:.0f}%</td><td>{lift}</td><td>{s["up"]:.0f}%</td>'
-               f'<td style="color:{_sign_color(s.get("r20") or 0)}">{f(s.get("r20"))}</td><td>{"-" if s.get("recall") is None else format(s["recall"], ".0f") + "%"}</td>'
+               f'<td><span style="color:{_sign_color(s.get("r20m") or 0)}">{f(s.get("r20m"))}</span> ({f(s.get("r20"))})</td><td>{"-" if s.get("recall") is None else format(s["recall"], ".0f") + "%"}</td>'
                f'<td>{"-" if s.get("lead") is None else format(s["lead"], ".0f") + "일"}</td><td>{f(s.get("more"))}</td></tr>')
     st.markdown(tb + '</table></div>'
                 f'<div class="lb-n">‘진짜 꺾임’ = 신호가 뜬 뒤 {T["look"]}거래일 안에, 다시 신고가(종가)를 가기 전에 고점 대비 -{T["drop"]:.0f}%까지 먼저 빠진 비율. '
@@ -14733,9 +14747,10 @@ def _lab_when(d: dict) -> None:
                       (f'신호 하나당 {bb["ev"]:+.2f}R' + (f' · 좋았던 때: {html.escape(gpick[0][0])} {html.escape(gpick[0][1])}' if gpick else "")) if bb else "")
                 + box("인더스트리 액션", f'{html.escape(ib["name"])} 매수가 가장 나았어요' if ib else "비교할 신호가 적어요",
                       (f'신호 하나당 {ib["ev"]:+.2f}R' + (f' · 좋았던 때: {html.escape(ipick[0][0])} {html.escape(ipick[0][1])}' if ipick else "")) if ib else "")
-                + box("추세가 꺾일 때", f'{html.escape(tr[0]["name"])}' if tr else "확실히 잘 맞는 경고는 없었어요",
+                + box("추세가 꺾일 때", f'{html.escape(tr[0]["name"])}' if tr else "신호보다 ‘고점에서 빠진 폭’이 중요했어요",
                       (f'뜨면 {tr[0]["down"]:.0f}%가 -{T["drop"]:.0f}%까지 꺾임(같은 자리 평소 {tr[0]["ex"]:.0f}%) · 고점은 보통 돌파 뒤 {T.get("days_med")}거래일째')
-                      if tr else f'고점은 보통 돌파 뒤 {T.get("days_med")}거래일째')
+                      if tr else (" · ".join(f'{x["b"]} → {x["down"]:.0f}%' for x in (T.get("ladder") or [])[1::2][:3])
+                                  + f' 꺾임 · 고점은 보통 돌파 뒤 {T.get("days_med")}거래일째'))
                 + '</div>', unsafe_allow_html=True)
     view = st.segmented_control("보기", ["52주 신고가 돌파", "인더스트리 액션", "추세 꺾임 신호"], default="52주 신고가 돌파", key="lw_view",
                                 label_visibility="collapsed") or "52주 신고가 돌파"

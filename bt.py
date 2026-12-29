@@ -489,7 +489,7 @@ def trend_study(trades: list, arrs: dict, F: dict, ctx: dict, seed: int = 11) ->
     sig_keys = [k for k, _ in SIGNALS]
     fire = {k: [] for k in sig_keys}          # 고점 근처에서 처음 뜬 신호의 결과
     rec = {k: [] for k in sig_keys}           # 꺾인 추세에서 고점 뒤·꺾이기 전에 먼저 떴는지
-    base = []
+    base, ladder = [], []
     n_all = n_trend = n_break = 0
     peak_days, peak_R, alive = [], [], 0
     sig_cache = {}
@@ -508,8 +508,10 @@ def trend_study(trades: list, arrs: dict, F: dict, ctx: dict, seed: int = 11) ->
         hit = np.flatnonzero(rp >= e * (1 + TREND_UP_R * s / 100))
         if not len(hit):
             continue
-        n_trend += 1
         ts = int(hit[0])
+        if (seg[:ts] <= e * (1 - s / 100)).any():      # +2R 전에 손절가(종가)를 먼저 깼으면 추세로 안 쳐요(실제로는 이미 손절)
+            continue
+        n_trend += 1
         brk = np.flatnonzero((seg <= rp * (1 - TREND_DROP / 100)) & (np.arange(len(seg)) > ts))
         if c not in sig_cache:
             if len(sig_cache) > 400:
@@ -537,6 +539,10 @@ def trend_study(trades: list, arrs: dict, F: dict, ctx: dict, seed: int = 11) ->
         for q in idx[near[ts + 1:]]:
             if rng.random() < 0.1:
                 base.append((*_outcome(cl, k + int(q), float(rp[q])), (seg[q] / rp[q] - 1) * 100))
+        end = int(brk[0]) if len(brk) else len(seg)
+        for q in range(ts + 1, end):                   # 고점에서 얼마나 빠졌을 때 꺾일 확률(꺾이기 전 날들)
+            if rng.random() < 0.05:
+                ladder.append((*_outcome(cl, k + q, float(rp[q])), (seg[q] / rp[q] - 1) * 100))
         # (2) 꺾인 추세: 고점 뒤 ~ -20% 날 사이에 먼저 떴나
         if len(brk):
             n_break += 1
@@ -591,12 +597,23 @@ def trend_study(trades: list, arrs: dict, F: dict, ctx: dict, seed: int = 11) ->
         sig.append({"k": key, "name": name, **summ(fire[key]),
                     "recall": round(len(got) / len(rec[key]) * 100, 1) if rec[key] else None,
                     "lead": m(0), "dd": m(1), "more": m(2), "early": m(3)})
+    lad = []
+    if ladder:
+        ld = np.array([x[3] for x in ladder], dtype=float)
+        lr = np.array([x[0] for x in ladder])
+        l20 = np.array([x[1] for x in ladder], dtype=float)
+        for lo, hi, nm in ((-3, 0.01, "고점 0~3% 아래"), (-6, -3, "3~6% 아래"), (-10, -6, "6~10% 아래"), (-15, -10, "10~15% 아래"), (-20, -15, "15~20% 아래")):
+            m = (ld > lo) & (ld <= hi)
+            if m.sum() >= 30:
+                lad.append({"b": nm, "n": int(m.sum()), "down": round(float((lr[m] == "down").mean() * 100), 1),
+                            "up": round(float((lr[m] == "up").mean() * 100), 1),
+                            "r20": round(float(np.nanmean(l20[m])), 2) if np.isfinite(l20[m]).any() else None})
     pdays = np.array(peak_days)
     pr = np.array(peak_R)
     dbins = [(1, 10), (11, 20), (21, 40), (41, 60), (61, 120), (121, 250)]
     rbins = [(2, 3), (3, 5), (5, 10), (10, 1e9)]
     return {"n": n_all, "trend": n_trend, "broke": n_break, "alive": alive, "up_r": TREND_UP_R, "drop": TREND_DROP, "look": LOOK,
-            "base": summ(base), "sig": sig,
+            "base": summ(base), "sig": sig, "ladder": lad,
             "days": [{"b": f"{lo}~{hi}일", "n": int(((pdays >= lo) & (pdays <= hi)).sum())} for lo, hi in dbins] if len(pdays) else [],
             "peakR": [{"b": (f"{lo:.0f}~{hi:.0f}R" if hi < 1e8 else f"{lo:.0f}R↑"), "n": int(((pr >= lo) & (pr < hi)).sum())} for lo, hi in rbins] if len(pr) else [],
             "days_med": int(np.median(pdays)) if len(pdays) else None, "R_med": round(float(np.median(pr)), 1) if len(pr) else None}
