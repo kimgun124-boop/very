@@ -14592,7 +14592,7 @@ def _lw_entry_say(rows: list, what: str) -> str:
     if not best:
         return f'<div class="lb-say">{what} 신호가 적어서 사는 방법을 비교할 수 없었어요.</div>'
     f2 = lambda v: f"{v:+.2f}"  # noqa: E731
-    s = f'<div class="lb-say">{what} {best["sig"]:,}번을 여러 방식으로 사 보면, 신호 하나당 기대가 가장 높았던 건 <b>{html.escape(best["name"])}</b>({f2(best["ev"])}R)이에요.'
+    s = f'<div class="lb-say">{what} {best["sig"]:,}번을 여러 방식으로 사 봤어요. 신호 하나당 기대가 가장 높았던 방법: <b>{html.escape(best["name"])}</b>({f2(best["ev"])}R).'
     if cur and cur.get("n") and best["k"] != "o1":
         same = cur["R"] >= best["lo"]
         s += (f' 지금 방식(다음 날 시가)은 {f2(cur["ev"])}R. ' + ("다만 차이가 95% 범위 안이라 <b>우연일 수 있어요</b>." if same else "차이가 95% 범위를 벗어나 <b>의미 있는 차이</b>로 보여요."))
@@ -14703,8 +14703,8 @@ def _lw_trend(tm: dict) -> None:
     if len(use) >= 2:
         e1, e2 = min(use, key=lambda s: s["lead"]), max(use, key=lambda s: s["lead"])
         if e1["k"] != e2["k"]:
-            say += (f'빨리 뜨는 신호일수록 헛신호가 많고, 늦게 뜰수록 잘 맞지만 이미 많이 빠진 뒤예요 — <b>{html.escape(e1["name"])}</b>는 꺾인 추세에서 고점 뒤 보통 {e1["lead"]:.0f}일째(고점 대비 {e1["dd"]:+.0f}%) 떴고 '
-                    f'고점 근처에서 떴을 때 {e1["down"]:.0f}%만 진짜 꺾였어요. <b>{html.escape(e2["name"])}</b>는 {e2["lead"]:.0f}일째({e2["dd"]:+.0f}%) 떴고 {e2["down"]:.0f}%가 꺾였어요.')
+            say += (f'빨리 뜨는 신호일수록 헛신호가 많고, 늦게 뜰수록 잘 맞지만 이미 많이 빠진 뒤예요 — <b>{html.escape(e1["name"])}</b> 신호는 꺾인 추세에서 고점 뒤 보통 {e1["lead"]:.0f}일째(고점 대비 {e1["dd"]:+.0f}%) 떴고 '
+                    f'고점 근처에서 떴을 때 {e1["down"]:.0f}%만 진짜 꺾였어요. <b>{html.escape(e2["name"])}</b> 신호는 {e2["lead"]:.0f}일째({e2["dd"]:+.0f}%) 떴고 {e2["down"]:.0f}%가 꺾였어요.')
     st.markdown(say + '</div>', unsafe_allow_html=True)
     f = lambda v, k=1, u="%": "-" if v is None else f"{v:+.{k}f}{u}"  # noqa: E731
     tb = ('<div class="lb-w"><table class="lb-t" style="min-width:1060px"><tr><th>신호(고점 10% 안에서 처음 뜬 날)</th><th>뜬 횟수</th><th>그날 고점 대비</th><th>그 뒤 진짜 꺾임</th>'
