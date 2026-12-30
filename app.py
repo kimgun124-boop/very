@@ -29,6 +29,7 @@ import streamlit as st
 import importlib
 import threading
 import time
+import uuid
 from datetime import date, time as dtime, timedelta
 
 # (메모리) 리눅스 메모리 할당기 설정 — 무거운 import 전에.
@@ -165,6 +166,7 @@ def trim_maybe(every: float = 60.0) -> None:
 
 import data
 import holdings
+import ports
 import security
 import friends
 import reports
@@ -300,10 +302,10 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "kangto": ("KT5_VERSION", "bf_market", "bf_scan", "bf_sim", "env_sim", "bo_quality", "bo_scan", "bo_reason", "weekly_trend"),
             "zongbae": ("ZB_VERSION", "VIEWS", "checks", "verdict", "candidates", "market_type", "summary_line"),
             "gq": ("QUOTES_VERSION", "today_quote", "load", "CAT_COLOR"),
-            "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "bt": ("FORMAT", "load", "situation", "sit_feats"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
+            "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "ports": ("PORTS_VERSION", "Remote", "position", "atr20", "add_trade"), "bt": ("FORMAT", "load", "situation", "sit_feats"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
             "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "guard": ("GUARD_VERSION", "kind", "hit", "JS"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
-            "nav": ("NAV_VERSION", "2026-12-27-nav9"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
+            "nav": ("NAV_VERSION", "2026-12-30-nav10"), "ports": ("PORTS_VERSION", "2026-12-30-p1"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
             "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9")}
 
 
@@ -5605,6 +5607,172 @@ def render_holdings_tab(df: pd.DataFrame, quotes: dict):
     if stt["gh"]:
         st.caption("보유 종목은 GitHub 저장소의 user_holdings.json에 저장돼요. 저장소가 공개(Public)면 누구나 볼 수 있으니 "
                    "GitHub에서 저장소를 비공개(Private)로 바꿔 두세요.")
+
+
+# ─────────────────────────── 👥 포트폴리오(카톡방 매매 기록) ───────────────────────────
+@st.cache_data(ttl=20, show_spinner=False, max_entries=2)
+def _ports_load(sig: str) -> dict:
+    return _ports_remote().load()[0]
+
+
+def _ports_remote():
+    """카톡봇과 같이 쓰는 장부(GitHub ports 브랜치, 암호화)."""
+    return ports.Remote(_secret("GITHUB_TOKEN"), _friends_keys(), _secret("GITHUB_REPO", ports.REPO))
+
+
+@st.cache_resource(show_spinner=False)
+def _ports_mock() -> dict:
+    s = {"people": {"홍길동": {"aliases": []}, "성춘향": {"aliases": []}}, "trades": []}
+    for i, (who, c, nm, side, px, q, d) in enumerate((
+            ("홍길동", "005930", "삼성전자", "buy", 70000, 10, "2026-12-01"), ("홍길동", "005930", "삼성전자", "buy", 74000, 5, "2026-12-10"),
+            ("홍길동", "000660", "SK하이닉스", "buy", 200000, 3, "2026-12-15"), ("성춘향", "000660", "SK하이닉스", "buy", 210000, 2, "2026-12-15"))):
+        s["trades"].append({"id": str(i), "date": d, "time": "", "who": who, "side": side, "code": c, "name": nm,
+                            "price": px, "qty": q, "atr": 5.0, "by": who, "src": "카톡"})
+    return s
+
+
+def _ports_update(fn):
+    """장부 고치기 → (결과, 오류 글)."""
+    try:
+        out = fn(_ports_mock()) if data.MOCK else _ports_remote().update(fn)
+        _ports_load.clear()
+        return out, ""
+    except ports.StoreError as e:
+        return None, str(e)
+
+
+def _ports_bars(code: str, quotes: dict) -> list[dict]:
+    b = data.chart_with_live(load_chart(code, "일봉"), quotes.get(code), "일봉")
+    if b is None or b.empty:
+        return []
+    b = b.dropna(subset=["high", "low", "close"])
+    return [{"d": str(d)[:10], "h": float(h), "l": float(l), "c": float(c)}
+            for d, h, l, c in zip(b["date"], b["high"], b["low"], b["close"])]
+
+
+def _ports_table(rows: list[dict]):
+    tone = {"stop": UP, "target": "#1E7A45"}
+    cols = ("종목", "수량", "평단", "현재가", "수익률", "손절가", "익절가", "평가손익")
+    head = "".join(f"<th>{x}</th>" for x in cols)
+    body = ""
+    for r in rows:
+        p = r["p"]
+        col = "#26343E" if not p["ret"] else UP if p["ret"] > 0 else DOWN
+        st_ = {"stop": "손절가 아래", "target": "익절가 도달"}.get(p["state"], "")
+        chip = f'<br><span style="color:{tone[p["state"]]};font-size:12px;font-weight:700">{st_}</span>' if st_ else ""
+        lock = "" if p["lock"] is None else ("본전으로 올림" if p["lock"] == 0 else f"+{p['lock']}R로 올림")
+        cells = [f'<b>{html.escape(r["name"])}</b>{chip}', f'{p["qty"]:,}주', f'{p["avg"]:,.0f}',
+                 "-" if p["price"] is None else f'{p["price"]:,.0f}',
+                 "-" if p["ret"] is None else f'<b style="color:{col}">{p["ret"]:+.1f}%</b>',
+                 f'{p["stop"]:,.0f}<br><small>{lock or "%+.1f%%" % ((p["stop"] / p["avg"] - 1) * 100)}</small>',
+                 f'{p["target"]:,.0f}<br><small>{(p["target"] / p["avg"] - 1) * 100:+.1f}%</small>',
+                 "-" if p["price"] is None else f'<b style="color:{col}">{(p["price"] - p["avg"]) * p["qty"]:+,.0f}</b>']
+        body += "<tr>" + "".join(f'<td data-k="{k}"><div>{c}</div></td>' for k, c in zip(cols, cells)) + "</tr>"
+    st.markdown("<style>.ptb{overflow-x:auto}.ptb table{width:100%;border-collapse:collapse;font-size:14px;white-space:nowrap}"
+                ".ptb th{color:#7A8791;font-weight:600;font-size:12px}.ptb th,.ptb td{padding:9px 10px;text-align:right;border:0;"
+                "border-bottom:1px solid #EDF0F3}.ptb th:first-child,.ptb td:first-child{text-align:left}.ptb small{color:#7A8791}"
+                "@media(max-width:640px){.ptb thead{display:none}.ptb tbody,.ptb table{display:block}"
+                ".ptb tr{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 6px;background:#fff;border-radius:14px;padding:14px;margin-bottom:10px}"
+                ".ptb td,.ptb td:first-child{border:0;padding:0;text-align:left;white-space:normal}.ptb td:before{content:attr(data-k);display:block;color:#7A8791;font-size:11px}"
+                ".ptb td:first-child{grid-column:1/3;font-size:16px}.ptb td:first-child:before{display:none}}</style>"
+                f'<div class="ptb"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>', unsafe_allow_html=True)
+
+
+@st.fragment
+def render_ports_tab(quotes: dict):
+    """👥 포트폴리오: 카톡방에 적은 매매를 이름별로 — 평단·손절가·익절가."""
+    _sec_h("👥 포트폴리오", "카톡방에 적은 매매를 이름별로 모아 평단·손절가·익절가를 보여줘요")
+    if not _lock_gate(_rep_status()):
+        return
+    if not _secret("GITHUB_TOKEN") and not data.MOCK:
+        st.info("Streamlit Secrets에 GITHUB_TOKEN이 있어야 카톡봇과 장부를 같이 쓸 수 있어요.")
+        return
+    try:
+        store = _ports_mock() if data.MOCK else _ports_load(hashlib.sha256(_secret("GITHUB_TOKEN").encode()).hexdigest()[:12])
+    except ports.StoreError as e:
+        st.error(f"장부를 못 열었어요 — {e}")
+        return
+    names = list(store["people"]) or sorted({t["who"] for t in store["trades"]})
+    if not names:
+        st.info("아직 등록된 이름이 없어요. PC에서 카톡봇 설치(봇_설치.bat)를 하면 거기서 넣은 이름이 여기에 나와요.")
+        return
+    c1, c2 = st.columns([4, 1])
+    who = c1.segmented_control("이름", names, default=names[0], required=True, key="ports_who", label_visibility="collapsed")
+    if c2.button("새로 받기", key="ports_reload", width="stretch"):
+        _ports_load.clear()
+        _rerun_frag()
+
+    book = ports.by_person(store, who)
+    q = {**quotes, **(load_quotes(tuple(sorted(set(book) - set(quotes))))[0] if set(book) - set(quotes) else {})}
+    rows, realized = [], 0.0
+    for code, ts in book.items():
+        p = ports.position(ts, _ports_bars(code, q))
+        realized += p["realized"]
+        if p["qty"] > 0:
+            rows.append({"code": code, "name": ts[-1]["name"], "p": p})
+    rows.sort(key=lambda r: -(r["p"]["price"] or r["p"]["avg"]) * r["p"]["qty"])
+    ok = [r["p"] for r in rows if r["p"]["price"] is not None]
+    cost, val = sum(p["avg"] * p["qty"] for p in ok), sum(p["price"] * p["qty"] for p in ok)
+    k = st.columns(4)
+    k[0].metric("보유 종목", f"{len(rows)}개")
+    k[1].metric("평가금액", f"{val:,.0f}원")
+    k[2].metric("평가손익", f"{val - cost:+,.0f}원", f"{(val / cost - 1) * 100:+.2f}%" if cost else None, delta_color="inverse")
+    k[3].metric("실현손익", f"{realized:+,.0f}원")
+    if len(ok) < len(rows):
+        st.caption(f"현재가를 못 받은 {len(rows) - len(ok)}종목은 평가금액·손익에서 뺐어요.")
+    if rows:
+        _ports_table(rows)
+        st.caption("손절가 = 평단 -8%(첫 매수일 ATR이 8%보다 크면 ATR), +2R에 본전으로 올리고 내리지 않아요 · "
+                   "익절가 = 첫 매수가 기준 3R, 추가 매수해도 그대로예요 · 수수료·세금은 뺀 숫자예요.")
+    else:
+        st.info(f"{who} 보유 종목이 없어요. 카톡방에 '삼성전자 70000원 10주 매수'처럼 적으면 여기에 나와요.")
+
+    with st.expander("직접 적기"):
+        with st.form("ports_add", clear_on_submit=True):
+            c = st.columns([2, 1, 1.2, 1, 1.2])
+            nm = c[0].text_input("종목명 또는 코드")
+            sd = c[1].selectbox("구분", ["매수", "매도"])
+            px = c[2].number_input("가격", min_value=0, step=100)
+            qt = c[3].number_input("수량", min_value=0, step=1)
+            dy = c[4].date_input("날짜", value=data.now_kst().date(), max_value=data.now_kst().date())
+            go = st.form_submit_button("기록하기", type="primary")
+        if go:
+            try:
+                hit, cand = ports.resolve(nm.strip(), naver_search) if nm.strip() else (None, [])
+            except ports.StoreError as e:
+                hit, cand = None, [str(e)]
+            if not hit or px <= 0 or qt <= 0:
+                st.error("종목명·가격·수량을 확인해 주세요." + (f" 혹시 {' · '.join(cand)}?" if cand else ""))
+            else:
+                t = {"id": uuid.uuid4().hex[:16], "date": str(dy), "time": f"{data.now_kst():%H:%M}", "who": who,
+                     "side": "buy" if sd == "매수" else "sell", "code": hit[0], "name": hit[1], "price": float(px), "qty": int(qt),
+                     "atr": ports.atr20(_ports_bars(hit[0], q), str(dy)), "by": "앱", "src": "앱"}
+                out, err = _ports_update(lambda s: ports.add_trade(s, t))
+                if err or isinstance(out, str):
+                    st.error(err or out)
+                else:
+                    _rerun_frag()
+
+    mine = [t for t in store["trades"] if t["who"] == who][::-1]
+    with st.expander(f"매매 기록 {len(mine)}건"):
+        if mine:
+            st.dataframe(pd.DataFrame([{"날짜": t["date"], "시각": t.get("time") or "", "구분": "매수" if t["side"] == "buy" else "매도",
+                                        "종목": t["name"], "가격": f"{t['price']:,.0f}", "수량": f"{t['qty']:,}", "적은 사람": t.get("by") or ""}
+                                       for t in mine]), hide_index=True, width="stretch")
+            c1, c2 = st.columns([3, 1])
+            pick = c1.selectbox("지울 기록", [t["id"] for t in mine], index=None, placeholder="잘못 적은 기록 고르기", key="ports_del",
+                                label_visibility="collapsed", format_func=lambda i: next(
+                                    f"{t['date']} {t['name']} {t['price']:,.0f}원 {t['qty']:,}주 {'매수' if t['side'] == 'buy' else '매도'}"
+                                    for t in mine if t["id"] == i))
+            if c2.button("지우기", key="ports_del_go", width="stretch", disabled=pick is None):
+                _, err = _ports_update(lambda s: s.update(trades=[t for t in s["trades"] if t["id"] != pick]))
+                if err:
+                    st.error(err)
+                else:
+                    st.session_state.pop("ports_del", None)
+                    _rerun_frag()
+        else:
+            st.caption("아직 기록이 없어요.")
 
 
 # ─────────────────────────── 👀 보유 살피기 ───────────────────────────
@@ -14894,6 +15062,7 @@ NAV_DESC = {
     "🔥 섹터 강세": "규칙을 통과한 주도섹터와 오늘 돈이 몰린 섹터 + 📅 1월 효과(1월 강세 업종 → 상반기)", "🧭 매매 판단": "국면 → 60일선 → 주도섹터 → 종목 → 리스크 순서로 지금 살지 말지",
     "📋 리스트": "코스피·코스닥 전 종목(사이드바에서 내 보드만도 가능) — 현재가·신고가 거리·수급", "⭐ 내 종목": "내(친구) 관심종목과 포트폴리오",
     "🕯️ 차트": "종목 검색 → 일·주·월봉 차트", "📥 리포트": "리포트를 넣으면 종목이 보드에 반영",
+    "👥 포트폴리오": "카톡방에 적은 매매를 이름별로 — 평단·손절가·익절가",
     "💼 내 보유": "보유 종목을 내 원칙으로 점검", "👀 보유 살피기": "보유 종목 실시간 수급·뉴스 + AI 판단",
     "🏁 신고가 후보": "넥장까지 반영한 진짜 돌파·찍고 밀림", "🏔️ 신고가": "역사적·52주 신고가를 섹터별로",
     "🆕 신규상장": "최근 1년 신규상장(KIND 공식) — 공모가·상장 후 고점 돌파",
@@ -15272,6 +15441,7 @@ def _make_jobs(p: dict) -> dict:
         "🔥 섹터 강세": lambda: render_sector_page(df, quotes, histories),
         "📋 리스트": lambda: render_list(df, histories, quote_error, shares_store, fins_all),
         "⭐ 내 종목": lambda: render_watch_tab(df, quotes, histories),
+        "👥 포트폴리오": lambda: render_ports_tab(quotes),
         "💼 내 보유": lambda: render_holdings_tab(df, quotes),
         "👀 보유 살피기": lambda: render_monitor_tab(df, quotes),
         "🕯️ 차트": lambda: render_chart_tab(df, quotes),

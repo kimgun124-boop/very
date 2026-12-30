@@ -41,7 +41,7 @@ try:
 except Exception:  # noqa: BLE001
     pass
 
-VERSION = "2026-12-23k"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
+VERSION = "2026-12-30a"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
 ROOM = os.environ.get("KAKAO_ROOM", "시황 및 정보 전달 카톡방")      # 카톡방 이름(창 제목과 똑같이)
 BASE = "https://raw.githubusercontent.com/kimgun124-boop/very/snapshots"
 APP = "https://hyoseok.streamlit.app"
@@ -574,6 +574,27 @@ def install() -> int:
     return 0
 
 
+class ui_lock:
+    """카톡 창은 한 번에 한 프로그램만 만져요(사진 전송기 ↔ 카톡봇). 윈도우 뮤텍스라 프로그램이 죽으면 저절로 풀려요."""
+
+    def __init__(self, wait_s: float = 300):
+        self.wait = int(wait_s * 1000)
+        self.h = None
+
+    def __enter__(self):
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateMutexW.restype = ctypes.c_void_p
+        self.k32, self.h = k32, ctypes.c_void_p(k32.CreateMutexW(None, False, "ValueChainBoard_KakaoUI"))
+        if k32.WaitForSingleObject(self.h, self.wait) not in (0, 0x80):      # 0x80 = 앞 프로그램이 풀지 않고 꺼짐
+            k32.CloseHandle(self.h)
+            raise RuntimeError("다른 프로그램이 카톡 창을 쓰는 중이에요")
+        return self
+
+    def __exit__(self, *_):
+        self.k32.ReleaseMutex(self.h)
+        self.k32.CloseHandle(self.h)
+
+
 def main() -> int:
     args = set(sys.argv[1:])
     log(f"시작 (판 {VERSION})")
@@ -589,8 +610,9 @@ def main() -> int:
     mark = os.path.join(HERE, f"sent_{day}.txt")
     try:
         if "--test" in args:
-            room = open_room(ROOM)
-            send_text(room, "🤖 신고가 보드 자동 전송 연결 시험이에요")
+            with ui_lock():
+                room = open_room(ROOM)
+                send_text(room, "🤖 신고가 보드 자동 전송 연결 시험이에요")
             log("시험 글 보냄")
             return 0
         if os.path.exists(mark) and "--force" not in args:
@@ -602,27 +624,28 @@ def main() -> int:
         stamp, pics = fetch_today(day)
         if not pics:
             raise RuntimeError("사진 목록은 있는데 받은 사진이 0장이에요")
-        room = open_room(ROOM)
-        names = " · ".join(n.rsplit(".", 1)[0].split("_", 1)[-1] for n, _ in pics)
-        try:
-            send_text(room, f"📸 {stamp} 신고가 보드 {len(pics)}장 — {names} · {APP}")
-            log("제목 보냄")
-        except RuntimeError as e:                       # 제목이 안 가도 사진은 보내요
-            log(f"제목 실패(사진은 계속): {e}")
-        bundled = False
-        if BUNDLE and "--each" not in args and len(pics) > 1:
+        with ui_lock():
+            room = open_room(ROOM)
+            names = " · ".join(n.rsplit(".", 1)[0].split("_", 1)[-1] for n, _ in pics)
             try:
-                bundled = send_bundle(room, pics)
-            except Exception as e:  # noqa: BLE001
-                log(f"묶음 실패(한 장씩 보낼게요): {type(e).__name__}: {e}")
-        unsure = 0
-        if bundled:
-            log(f"묶음으로 보냄: {', '.join(n for n, _ in pics)}")
-        else:
-            for n, b in pics:
-                ok = send_image(room, b, n)
-                unsure += not ok
-                log(f"보냄: {n}" + ("" if ok else " (확인 창은 못 봄 — 방에 올라갔는지 봐 주세요)"))
+                send_text(room, f"📸 {stamp} 신고가 보드 {len(pics)}장 — {names} · {APP}")
+                log("제목 보냄")
+            except RuntimeError as e:                       # 제목이 안 가도 사진은 보내요
+                log(f"제목 실패(사진은 계속): {e}")
+            bundled = False
+            if BUNDLE and "--each" not in args and len(pics) > 1:
+                try:
+                    bundled = send_bundle(room, pics)
+                except Exception as e:  # noqa: BLE001
+                    log(f"묶음 실패(한 장씩 보낼게요): {type(e).__name__}: {e}")
+            unsure = 0
+            if bundled:
+                log(f"묶음으로 보냄: {', '.join(n for n, _ in pics)}")
+            else:
+                for n, b in pics:
+                    ok = send_image(room, b, n)
+                    unsure += not ok
+                    log(f"보냄: {n}" + ("" if ok else " (확인 창은 못 봄 — 방에 올라갔는지 봐 주세요)"))
         with open(mark, "w", encoding="utf-8") as f:
             f.write(stamp)
         for old in os.listdir(HERE):                    # 오래된 표시 파일 정리

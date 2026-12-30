@@ -1,0 +1,486 @@
+"""👥 이름별 포트폴리오: 카톡 매매 글 해석 · 평단/손절/익절 계산 · 암호화 저장.
+
+보드 앱(app.py)과 PC 카톡봇(kakao_sender/kakao_bot.py)이 이 파일 하나를 같이 써서, 두 곳의 숫자가 늘 같아요.
+
+계산 원칙(계좌 관리 앱 core.py · holdings.judge와 같은 식)
+- 손절률 = MAX(8%, 첫 매수일 ATR20%) · 손절가 = 평단 × (1 − 손절률), 한 번 올라간 손절가는 내려가지 않아요
+- 익절가 = 첫 매수가 × (1 + 3 × 손절률) → 추가 매수해도 바뀌지 않아요
+- 마지막 매수 뒤 최고가가 +2R이면 손절가를 본전, +4R이면 +1R, +5R이면 +2R …
+
+저장: GitHub 저장소의 ports 브랜치 user_ports.json(암호화). main이 아니라서 매매를 적어도 앱이 다시 켜지지 않아요.
+저장소가 공개라서 사람 이름은 코드에 적지 않아요 — 암호화된 파일 안에만 있어요.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import math
+import re
+import time
+from datetime import datetime, timedelta, timezone
+
+import requests
+from cryptography.fernet import Fernet, InvalidToken
+
+PORTS_VERSION = "2026-12-30-p1"
+KST = timezone(timedelta(hours=9))
+REPO, BRANCH, PATH = "kimgun124-boop/very", "ports", "user_ports.json"
+BASE_STOP, TARGET_R, BE_R = 8.0, 3.0, 2.0
+PRICE_GAP = 0.31                    # 지금 가격과 이만큼 넘게 다르면 오타로 보고 되물어요(하루 가격제한폭 30%)
+MAX_TRADES = 5000
+BOT = "🤖"                          # 봇이 쓴 글의 첫 글자 — 봇은 이 글자로 시작하는 글을 다시 읽지 않아요
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0",
+      "Referer": "https://m.stock.naver.com/"}
+
+
+def now_kst() -> datetime:
+    return datetime.now(KST)
+
+
+# ─────────────────────────── 저장(암호화 + GitHub ports 브랜치) ───────────────────────────
+class StoreError(RuntimeError):
+    pass
+
+
+def empty() -> dict:
+    return {"people": {}, "trades": []}
+
+
+def key_from_token(token: str) -> str:
+    return "gh:" + token
+
+
+def _fernet(key: str) -> Fernet:
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(("very-ports:" + key).encode("utf-8")).digest()))
+
+
+def encrypt(store: dict, key: str) -> dict:
+    return {"v": 1, "enc": _fernet(key).encrypt(json.dumps(store, ensure_ascii=False).encode("utf-8")).decode()}
+
+
+def decrypt(blob: dict, keys: list[str]) -> dict | None:
+    for k in keys:
+        try:
+            d = json.loads(_fernet(k).decrypt(blob["enc"].encode()).decode("utf-8"))
+            if isinstance(d, dict) and isinstance(d.get("trades"), list):
+                d.setdefault("people", {})
+                return d
+        except (InvalidToken, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return None
+
+
+class Remote:
+    """GitHub에 있는 장부. 앱과 봇이 동시에 고쳐도 서로 덮어쓰지 않게, 받은 판(sha)이 그대로일 때만 저장해요."""
+
+    def __init__(self, token: str, keys: list[str] | None = None, repo: str = REPO):
+        self.token = token
+        self.key = key_from_token(token)
+        self.keys = [self.key] + [k for k in (keys or []) if k and k != self.key]
+        self.url = f"https://api.github.com/repos/{repo}/contents/{PATH}"
+        self.head = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                     "X-GitHub-Api-Version": "2022-11-28", "Cache-Control": "no-cache"}
+
+    def load(self) -> tuple[dict, str | None]:
+        try:
+            r = requests.get(self.url, headers=self.head, params={"ref": BRANCH}, timeout=15)
+        except requests.RequestException as e:
+            raise StoreError(f"GitHub 연결 실패({e.__class__.__name__})") from e
+        if r.status_code == 404:
+            return empty(), None
+        if r.status_code in (401, 403):
+            raise StoreError("GitHub 토큰이 맞지 않거나 권한이 없어요")
+        if r.status_code != 200:
+            raise StoreError(f"GitHub 응답 {r.status_code}")
+        j = r.json()
+        d = decrypt(json.loads(base64.b64decode(j["content"])), self.keys)
+        if d is None:                       # 열쇠가 다르면 절대 덮어쓰지 않아요
+            raise StoreError("장부를 열 열쇠가 달라요(GITHUB_TOKEN이 바뀌었는지 확인)")
+        return d, j["sha"]
+
+    def update(self, fn):
+        """받기 → fn(store) → 저장. fn의 결과를 돌려줘요. fn이 store를 안 바꾸면 저장하지 않아요."""
+        for i in range(5):
+            store, sha = self.load()
+            before = json.dumps(store, sort_keys=True)
+            out = fn(store)
+            if json.dumps(store, sort_keys=True) == before:
+                return out
+            body = {"message": f"포트폴리오 기록 ({now_kst():%m/%d %H:%M})", "branch": BRANCH,
+                    "content": base64.b64encode(json.dumps(encrypt(store, self.key)).encode()).decode()}
+            if sha:
+                body["sha"] = sha
+            try:
+                r = requests.put(self.url, headers=self.head, json=body, timeout=20)
+            except requests.RequestException as e:
+                raise StoreError(f"GitHub 연결 실패({e.__class__.__name__})") from e
+            if r.status_code in (200, 201):
+                return out
+            if r.status_code not in (409, 422):
+                raise StoreError(f"GitHub 저장 실패({r.status_code}) — 토큰에 Contents 쓰기 권한이 있는지 확인")
+            time.sleep(0.6 * (i + 1))           # 그사이 다른 쪽이 먼저 저장함 → 새로 받아 다시
+        raise StoreError("동시에 저장이 겹쳐서 실패했어요. 다시 해 주세요")
+
+
+# ─────────────────────────── 시세(네이버) ───────────────────────────
+def norm(s: str) -> str:
+    return re.sub(r"[\s()·.&-]", "", s or "").upper()
+
+
+def search(name: str) -> list[tuple[str, str]]:
+    """네이버 자동완성 → [(코드, 이름)] 국내 종목만."""
+    out: list[tuple[str, str]] = []
+
+    def walk(n):
+        if isinstance(n, dict):
+            c, nm = n.get("code"), n.get("name")
+            if isinstance(c, str) and isinstance(nm, str) and re.fullmatch(r"\d[0-9A-Z]{5}", c) and (c, nm) not in out:
+                out.append((c, nm))
+            for v in n.values():
+                walk(v)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v)
+
+    err = None
+    for url, p in (("https://m.stock.naver.com/front-api/search/autoComplete", {"query": name, "target": "stock"}),
+                   ("https://ac.stock.naver.com/ac", {"q": name, "target": "stock"})):
+        try:
+            walk(requests.get(url, params=p, headers=UA, timeout=8).json())
+            err = None
+        except (requests.RequestException, ValueError) as e:
+            err = e
+        if out:
+            return out
+    if err:
+        raise StoreError("네이버 종목 검색이 안 돼요. 잠시 뒤 다시 적어 주세요")
+    return out
+
+
+def fetch_bars(code: str, count: int = 400) -> list[dict]:
+    """일봉 [{d, h, l, c}] 오래된 것부터(장중이면 오늘 봉 포함). 실패하면 []."""
+    try:
+        r = requests.get("https://fchart.stock.naver.com/sise.nhn", headers=UA, timeout=10,
+                         params={"symbol": code, "timeframe": "day", "count": count, "requestType": 0})
+        out = []
+        for row in re.findall(r'data="([^"]+)"', r.text):
+            d, _o, h, l, c, _v = row.split("|")
+            h, l, c = float(h or 0), float(l or 0), float(c or 0)
+            if c > 0:
+                out.append({"d": f"{d[:4]}-{d[4:6]}-{d[6:8]}", "h": h or c, "l": l or c, "c": c})
+        return out
+    except (requests.RequestException, ValueError):
+        return []
+
+
+def atr20(bars: list[dict], upto: str) -> float | None:
+    """그날까지의 ATR20%(보드·계좌 관리 앱과 같은 식)."""
+    b = [x for x in bars if x["d"] <= upto][-21:]
+    if len(b) < 21:
+        return None
+    tr = [max(x["h"], p["c"]) - min(x["l"], p["c"]) for p, x in zip(b, b[1:])]
+    return round(sum(tr) / 20 / b[-1]["c"] * 100, 1)
+
+
+def tick(p: float) -> int:
+    for lim, t in ((2000, 1), (5000, 5), (20000, 10), (50000, 50), (200000, 100), (500000, 500)):
+        if p < lim:
+            return t
+    return 1000
+
+
+def _up(p: float) -> float:
+    return math.ceil(p / tick(p) - 1e-9) * tick(p)
+
+
+def _down(p: float) -> float:
+    return math.floor(p / tick(p) + 1e-9) * tick(p)
+
+
+# ─────────────────────────── 평단 · 손절 · 익절 ───────────────────────────
+def lock_r(peak: float) -> int | None:
+    lv = math.floor(peak + 1e-9)
+    return lv - 3 if lv >= 4 else (0 if lv >= BE_R else None)
+
+
+def position(trades: list[dict], bars: list[dict] | None = None) -> dict:
+    """한 사람·한 종목의 매매 기록(적은 순서) → 지금 상태. 다 팔고 다시 사면 새 포지션이에요."""
+    p = {"qty": 0, "avg": 0.0, "realized": 0.0, "stop": None, "target": None, "stop_pct": None, "first": None,
+         "lock": None, "price": None, "ret": None, "r": None, "state": "", "last_buy": None}
+    bars = bars or []
+
+    def trail(a: str, b: str | None) -> None:
+        """마지막 매수일 다음 날(a 뒤)부터 b까지의 최고가로 손절가를 올려요. 산 날의 고가는 사기 전 값일 수 있어 빼요."""
+        hs = [x["h"] for x in bars if x["d"] > a and (b is None or x["d"] < b)]
+        if b is None and bars and bars[-1]["d"] == a:
+            hs.append(bars[-1]["c"])
+        unit = p["avg"] * p["stop_pct"] / 100
+        k = lock_r((max(hs) - p["avg"]) / unit) if hs and unit > 0 else None
+        if k is not None and _up(p["avg"] + k * unit) > p["stop"]:
+            p["stop"], p["lock"] = _up(p["avg"] + k * unit), k
+
+    for t in sorted(trades, key=lambda t: t["date"]):          # 같은 날은 적은 순서 그대로(안정 정렬)
+        price, qty = float(t["price"]), int(t["qty"])
+        if t["side"] == "buy":
+            if p["qty"] <= 0:
+                sp = max(BASE_STOP, float(t.get("atr") or 0))
+                p.update(qty=0, avg=0.0, stop=0.0, lock=None, first=price, stop_pct=sp,
+                         target=_down(price * (1 + TARGET_R * sp / 100)))
+            else:
+                trail(p["last_buy"], t["date"])
+            p["avg"] = (p["avg"] * p["qty"] + price * qty) / (p["qty"] + qty)
+            p["qty"] += qty
+            s = _up(p["avg"] * (1 - p["stop_pct"] / 100))
+            if s > p["stop"]:
+                p["stop"], p["lock"] = s, None
+            p["last_buy"] = t["date"]
+        else:
+            qty = min(qty, p["qty"])
+            p["realized"] += (price - p["avg"]) * qty
+            p["qty"] -= qty
+            if p["qty"] <= 0:
+                p.update(avg=0.0, stop=None, target=None, stop_pct=None, first=None, lock=None)
+    if p["qty"] > 0:
+        trail(p["last_buy"], None)
+        if bars:
+            c = bars[-1]["c"]
+            p["price"], p["ret"] = c, (c / p["avg"] - 1) * 100
+            p["r"] = p["ret"] / p["stop_pct"]
+            p["state"] = "stop" if c <= p["stop"] else "target" if c >= p["target"] else ""
+    return p
+
+
+def by_person(store: dict, who: str) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    for t in store["trades"]:
+        if t["who"] == who:
+            out.setdefault(t["code"], []).append(t)
+    return out
+
+
+# ─────────────────────────── 카톡 글 해석 ───────────────────────────
+BUY = {"매수", "매수함", "매수했어", "매수했음", "매수했다", "매수완료", "추매", "추가매수", "샀어", "샀음", "샀다", "샀습니다", "매수했습니다", "매수했어요", "샀어요"}
+SELL = {"매도", "매도함", "매도했어", "매도했음", "매도했다", "매도완료", "팔았어", "팔았음", "팔았다", "익절", "손절", "익절함", "손절함", "팔았습니다", "매도했습니다", "매도했어요", "팔았어요"}
+REG = {"등록"}
+SKIP = {"에", "평단", "평단가", "단가", "가격", "원에", "만"}
+_NUM = r"\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?"
+_PRICE = re.compile(rf"(?:평단가?)?(?:(?P<man>{_NUM})만(?:(?P<chun>\d)천)?|(?P<n>{_NUM}))(?P<won>원)?(?:에)?")
+_QTY = re.compile(rf"(?P<q>\d{{1,3}}(?:,\d{{3}})+|\d+)주(?:를|씩)?")
+
+
+def _f(s: str) -> float:
+    return float(s.replace(",", ""))
+
+
+def _price(tok: str) -> tuple[float, bool] | None:
+    """(가격, 원·만이 붙어 확실한지)"""
+    m = _PRICE.fullmatch(tok)
+    if not m:
+        return None
+    if m["man"]:
+        return _f(m["man"]) * 10000 + int(m["chun"] or 0) * 1000, True
+    return _f(m["n"]), bool(m["won"])
+
+
+def parse(text: str, people: dict) -> dict | None:
+    """카톡 글 한 개 → 명령. 매매 글·명령이 아니면 None(그냥 대화라서 대답하지 않아요).
+    {'cmd': 'trade', who, side, stock, price, qty, reg, sure} / {'cmd': 'port'|'all'|'undo'|'help', who}"""
+    text = (text or "").strip()
+    if not text or text.startswith((BOT, "📸")) or "\n" in text or len(text) > 60 or "?" in text:
+        return None
+    lookup = {norm(a): n for n, v in people.items() for a in [n, *(v.get("aliases") or [])]}
+    toks = text.replace("!", " ").split()
+    who = None
+    if toks and norm(re.sub(r"[:：]$", "", toks[0])) in lookup:
+        who = lookup[norm(re.sub(r"[:：]$", "", toks.pop(0)))]
+    rest = "".join(toks)
+    if rest in ("포트", "포트폴리오", "내포트", "보유종목"):
+        return {"cmd": "port", "who": who}
+    if rest in ("전체포트", "모두포트", "전체포트폴리오") and not who:
+        return {"cmd": "all", "who": None}
+    if rest in ("기록취소", "매매취소", "방금기록취소"):
+        return {"cmd": "undo", "who": who}
+    if rest in ("봇도움말", "포트도움말") and not who:
+        return {"cmd": "help", "who": None}
+
+    side, reg, sure, qty, prices, stock = None, False, False, None, [], []
+    for tk in toks:
+        w = tk.rstrip(".~ㅋㅎ")
+        q = _QTY.fullmatch(w)
+        p = _price(w)
+        if w in BUY or w in SELL or w in REG:
+            if side:
+                return None
+            side, reg = ("sell" if w in SELL else "buy"), w in REG
+        elif w == "확인":
+            sure = True
+        elif q:
+            if qty is not None:
+                return None
+            qty = int(_f(q["q"]))
+        elif p and (p[1] or p[0] >= 100):
+            # 6자리 숫자가 종목 코드일 수도 있어요: 아직 종목이 없고 뒤에 다른 가격이 나오면 코드로 봐요(아래에서 정리)
+            prices.append((w, *p))
+        elif w in SKIP:
+            continue
+        else:
+            stock.append(w)
+    if not side:
+        return None
+    if not stock and len(prices) == 2 and re.fullmatch(r"\d{6}", prices[0][0]):
+        stock = [prices.pop(0)[0]]
+    if not stock or len(stock) > 4 or len(prices) != 1:
+        return None                                   # "하이닉스 매수 가자" 같은 대화
+    if qty is None and not prices[0][2] and not reg:
+        return None
+    return {"cmd": "trade", "who": who, "side": side, "stock": " ".join(stock), "price": prices[0][1],
+            "qty": qty, "reg": reg, "sure": sure}
+
+
+HELP = (f"{BOT} 이렇게 적으면 장부에 기록해요\n"
+        "· 삼성전자 70000원 10주 매수\n"
+        "· 삼성전자 7만5천원 5주 매도\n"
+        "· 삼성전자 평단 65000원 30주 등록 (이미 갖고 있던 종목)\n"
+        "· 앞에 이름을 붙이면 그 사람 장부로 들어가요\n"
+        "· 포트 / 전체 포트 / 기록 취소")
+
+
+# ─────────────────────────── 답장 문구 ───────────────────────────
+def won(v: float) -> str:
+    return f"{v:,.0f}원"
+
+
+def stop_text(p: dict) -> str:
+    if p["lock"] is None:
+        d = (p["stop"] / p["avg"] - 1) * 100
+        return f"{won(p['stop'])} ({d:+.1f}%)"
+    return f"{won(p['stop'])} ({'본전' if p['lock'] == 0 else '+%dR' % p['lock']}으로 올림)"
+
+
+def state_text(p: dict) -> str:
+    return {"stop": "🛑 손절가 아래예요", "target": "🎯 익절가에 닿았어요 — 원칙은 절반 익절"}.get(p["state"], "")
+
+
+def port_text(store: dict, who: str, bars_of) -> str:
+    rows, cost, val, known = [], 0.0, 0.0, True
+    for ts in by_person(store, who).values():
+        p = position(ts, bars_of(ts[-1]["code"]))
+        if p["qty"] <= 0:
+            continue
+        cost += p["avg"] * p["qty"]
+        val += (p["price"] or 0) * p["qty"]
+        known &= p["price"] is not None
+        now = f" · 현재 {won(p['price'])} ({p['ret']:+.1f}%)" if p["price"] else ""
+        rows.append(f"\n▪ {ts[-1]['name']} {p['qty']:,}주{now}\n  평단 {won(p['avg'])}\n  손절 {stop_text(p)}\n  익절 {won(p['target'])}"
+                    + (f"\n  {state_text(p)}" if p["state"] else ""))
+    if not rows:
+        return f"{BOT} {who} 포트: 보유 종목이 없어요"
+    tail = f"\n\n평가 {won(val)} · 손익 {val - cost:+,.0f}원 ({(val / cost - 1) * 100:+.1f}%)" if known and cost else ""
+    return f"{BOT} {who} 포트 {len(rows)}종목" + "".join(rows) + tail
+
+
+def trade_text(t: dict, p: dict, before: dict) -> str:
+    side = "매수" if t["side"] == "buy" else "매도"
+    out = [f"{BOT} {t['who']} · {t['name']} {t['qty']:,}주 {side} 기록",
+           f"{side}가 {won(t['price'])} × {t['qty']:,}주 = {won(t['price'] * t['qty'])}"]
+    if t["side"] == "sell":
+        out.append(f"이번 손익 {(t['price'] - before['avg']) * t['qty']:+,.0f}원 ({(t['price'] / before['avg'] - 1) * 100:+.1f}%)")
+        if p["qty"] <= 0:
+            return "\n".join(out + ["전량 매도 — 포트에서 뺐어요"])
+    out += [f"평단 {won(p['avg'])} · 보유 {p['qty']:,}주", f"손절가 {stop_text(p)}",
+            f"익절가 {won(p['target'])} (3R{', 첫 매수가 기준' if p['avg'] != p['first'] else ''})"]
+    if t["side"] == "buy" and not t.get("atr"):
+        out.append("※ 일봉을 못 받아 손절폭은 기본 8%로 계산했어요")
+    if t["side"] == "buy" and before["qty"] > 0 and t["price"] < before["avg"]:
+        out.append("⚠️ 평단보다 낮은 추가 매수(물타기)예요. 손절가는 내리지 않았어요")
+    if p["state"]:
+        out.append(state_text(p))
+    return "\n".join(out)
+
+
+# ─────────────────────────── 글 한 개 처리 ───────────────────────────
+def msg_id(date: str, sender: str, clock: str, text: str) -> str:
+    return hashlib.sha256("|".join((date, sender, clock, text)).encode("utf-8")).hexdigest()[:16]
+
+
+def resolve(stock: str, finder=search) -> tuple[tuple[str, str] | None, list[str]]:
+    """이름(띄어쓰기 무시)이나 코드가 똑같은 종목만 인정. 아니면 후보 이름들."""
+    found = finder(stock)
+    for c, n in found:
+        if c == stock.upper() or norm(n) == norm(stock):
+            return (c, n), []
+    return None, [n for _, n in found[:3]]
+
+
+def handle(remote, people: dict, sender: str, text: str, date: str, clock: str,
+           finder=search, bars_of=fetch_bars) -> str | None:
+    """카톡 글 한 개 → 장부에 반영하고 답장 글(대답할 필요 없으면 None)."""
+    cmd = parse(text, people)
+    if not cmd:
+        return None
+    lookup = {norm(a): n for n, v in people.items() for a in [n, *(v.get("aliases") or [])]}
+    me = lookup.get(norm(sender))
+    who = cmd["who"] or me
+    if cmd["cmd"] == "help":
+        return HELP
+    if cmd["cmd"] == "all":
+        store, _ = remote.load()
+        return "\n\n".join(port_text(store, n, bars_of) for n in people)
+    if not who:
+        return f"{BOT} 누구 장부인지 몰라요. 앞에 이름을 붙여 주세요 ({' · '.join(people)})"
+    if cmd["cmd"] == "port":
+        return port_text(remote.load()[0], who, bars_of)
+    mid = msg_id(date, sender, clock, text)
+    if cmd["cmd"] == "undo":
+        def undo(store):
+            if mid in store.setdefault("undone", []):          # 같은 취소 글을 두 번 읽어도 한 번만
+                return None
+            for i in range(len(store["trades"]) - 1, -1, -1):
+                if store["trades"][i]["who"] == who:
+                    store["undone"] = (store["undone"] + [mid])[-200:]
+                    return store["trades"].pop(i)
+            return False
+        t = remote.update(undo)
+        if t is None:
+            return None
+        return (f"{BOT} 취소했어요: {t['who']} · {t['name']} {won(t['price'])} {t['qty']:,}주 {'매수' if t['side'] == 'buy' else '매도'}"
+                if t else f"{BOT} {who} 장부에 취소할 기록이 없어요")
+
+    hit, cands = resolve(cmd["stock"], finder)
+    if not hit:
+        if not cmd["qty"]:
+            return None                               # 몇 주인지도 없고 종목도 아니면 그냥 대화
+        return f"{BOT} '{cmd['stock']}' 종목을 못 찾았어요." + (f" 혹시 {' · '.join(cands)}?" if cands else " 정식 종목명으로 적어 주세요")
+    code, name = hit
+    if not cmd["qty"]:
+        return f"{BOT} {name} 몇 주인지 같이 적어 주세요 (예: {name} {cmd['price']:,.0f}원 10주 {'매수' if cmd['side'] == 'buy' else '매도'})"
+    if cmd["price"] <= 0:
+        return None
+    bars = bars_of(code)
+    last = next((b["c"] for b in reversed(bars) if b["d"] <= date), None)
+    if last and not cmd["reg"] and not cmd["sure"] and abs(cmd["price"] / last - 1) > PRICE_GAP:
+        return f"{BOT} {name} 현재가 {won(last)}와 차이가 커요. 맞으면 끝에 '확인'을 붙여 다시 적어 주세요"
+    trade = {"id": mid, "date": date, "time": clock, "who": who, "side": cmd["side"], "code": code, "name": name,
+             "price": cmd["price"], "qty": cmd["qty"], "atr": atr20(bars, date), "by": sender, "src": "카톡"}
+    r = remote.update(lambda s: add_trade(s, trade))
+    if r is None:
+        return None                                   # 이미 적은 글
+    if isinstance(r, str):
+        return f"{BOT} {r}"
+    before, after = r
+    return trade_text(trade, position(after, bars), position(before, bars))
+
+
+def add_trade(store: dict, t: dict) -> tuple[list, list] | str | None:
+    """장부에 한 줄 더하기 → (그 종목의 이전 기록, 이후 기록) / 이미 있으면 None / 안 되면 이유 글."""
+    if any(x["id"] == t["id"] for x in store["trades"]):
+        return None
+    if len(store["trades"]) >= MAX_TRADES:
+        return "장부가 가득 찼어요"
+    before = [x for x in store["trades"] if x["who"] == t["who"] and x["code"] == t["code"]]
+    have = position(before)["qty"]
+    if t["side"] == "sell" and t["qty"] > have:
+        return f"{t['who']} 장부에 {t['name']}은(는) {have:,}주뿐이라 {t['qty']:,}주 매도를 적지 않았어요"
+    store["trades"].append(t)
+    return before, before + [t]
