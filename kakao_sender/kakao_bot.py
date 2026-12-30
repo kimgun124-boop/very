@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import ctypes
 import datetime as dt
-import getpass
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
+import webbrowser
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]           # zip이면 같은 폴더, 저장소면 바로 위 폴더의 ports.py
@@ -38,7 +39,7 @@ import chatlog
 import kakao_send as ks
 import ports
 
-VERSION = "2026-12-30a"
+VERSION = "2026-12-30b"
 CONF, STATE = os.path.join(HERE, "bot_config.json"), os.path.join(HERE, "bot_state.json")
 ks.LOG = os.path.join(HERE, "kakao_bot.log")
 log = ks.log
@@ -73,6 +74,31 @@ def _unlock(h: str) -> str:
     return win32crypt.CryptUnprotectData(bytes.fromhex(h), None, None, None, 0)[1].decode()
 
 
+def find_token(text: str) -> str:
+    """복사한 글에서 GitHub 토큰만 골라요. GITHUB_TOKEN 줄이 있으면 그 값을, 없으면 하나뿐인 토큰을 써요."""
+    t = r"(github_pat_\w{20,}|gh[pousr]_\w{20,})"
+    m = re.search(r"^\s*GITHUB_TOKEN\s*=\s*[\"']?" + t, text or "", re.M)
+    if m:
+        return m[1]
+    found = set(re.findall(t, text or ""))
+    return found.pop() if len(found) == 1 else ""
+
+
+def wait_token(limit: int = 600) -> str:
+    """사용자가 토큰을 복사할 때까지 기다렸다 읽고, 클립보드에서 지워요. 화면·기록에는 남기지 않아요."""
+    t0 = time.time()
+    while time.time() - t0 < limit:
+        try:
+            tok = find_token(_clip_read().get(win32con.CF_UNICODETEXT) or "")
+        except Exception:  # noqa: BLE001 — 클립보드가 바쁘면 다시
+            tok = ""
+        if tok:
+            ks._clip_set(win32con.CF_UNICODETEXT, "")
+            return tok
+        time.sleep(1)
+    return ""
+
+
 def setup() -> int:
     c = _json(CONF)
     names = ", ".join(c.get("people") or {})
@@ -89,9 +115,18 @@ def setup() -> int:
         a = input(f"  {n}의 카톡 이름 [{', '.join(v.get('aliases') or []) or '같음'}]: ").strip()
         if a:
             v["aliases"] = [x.strip() for x in a.split(",") if x.strip()]
-    print("\n[2/2] GitHub 토큰: 보드 앱의 Streamlit Secrets에 있는 GITHUB_TOKEN 값을 붙여넣고 Enter")
-    print("  (화면에는 안 보여요. 이 PC에만 잠가서 저장해요)")
-    tok = getpass.getpass("  토큰: ").strip().strip('"')
+    tok = ""
+    if not c.get("token") or input("\n[2/2] 저장된 토큰을 그대로 쓰려면 Enter, 바꾸려면 1: ").strip() == "1":
+        print("\n[2/2] GitHub 토큰 — 복사만 하면 여기서 저절로 읽어요")
+        print("  1. 지금 열리는 페이지에서 hyoseok 앱 오른쪽 점 세 개(⋮) → Settings → Secrets")
+        print("  2. GITHUB_TOKEN 이 있는 줄을 마우스로 긁어 Ctrl+C (줄 전체를 복사해도 돼요)")
+        print("  복사를 기다리는 중이에요... (최대 10분, 그만두려면 이 창을 닫으세요)")
+        webbrowser.open("https://share.streamlit.io/")
+        tok = wait_token()
+        if not tok:
+            print("  복사된 토큰을 못 찾았어요. 봇_설치.bat을 다시 실행해 주세요.")
+            return 1
+        print("  토큰을 받았어요. 확인하는 중...")
     if tok:
         olds = [ports.key_from_token(_unlock(c["token"]))] if c.get("token") else []
         try:
