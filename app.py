@@ -306,7 +306,7 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "ports": ("PORTS_VERSION", "Remote", "position", "atr20", "add_trade"), "bt": ("FORMAT", "load", "situation", "sit_feats"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
             "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "homeboard": ("HOMEBOARD_VERSION", "index_pos", "day_posts", "ai_stories"), "guard": ("GUARD_VERSION", "kind", "hit", "JS"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
-            "nav": ("NAV_VERSION", "2026-12-30-nav11"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-30-h1"), "ports": ("PORTS_VERSION", "2026-12-30-p1"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
+            "nav": ("NAV_VERSION", "2026-12-30-nav11"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-30-h1"), "ports": ("PORTS_VERSION", "2026-12-30-p2"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
             "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9p")}
 
 
@@ -528,6 +528,14 @@ def _guard_ip() -> str:
         return guard.key(_client_ip(), security.claimed_ip(st.context.headers))
     except Exception:  # noqa: BLE001
         return _client_ip()
+
+
+PORT_IDLE_H = 12          # 간편 비밀번호로 한 번 열면 이 시간 동안 다시 묻지 않아요(새로 접속하면 다시 물어요)
+
+
+def _pin_open() -> bool:
+    """간편 비밀번호로 연 화면인지. 포트폴리오·내 보유는 보이지만, 비밀번호 바꾸기·보안·친구 관리는 주인 비밀번호가 따로 있어야 해요."""
+    return time.time() - st.session_state.get("port_open", 0) < PORT_IDLE_H * 3600
 
 
 def _is_owner() -> bool:
@@ -5265,6 +5273,8 @@ def _lock_gate(stt: dict) -> bool:
             st.info(f"연 지 {LOCK_IDLE_MIN}분이 지나서 다시 잠갔어요.")
         else:
             return True
+    if _pin_open():                                     # 간편 비밀번호로 연 화면
+        return True
     cfg = holdings.load_settings()
     has_hold = bool(holdings.load().get("holdings"))
     reset_key = _secret("RESET_KEY") or _secret("APP_PASSWORD")
@@ -5323,6 +5333,11 @@ def _lock_gate(stt: dict) -> bool:
                 _sec_log("내 보유 열기", ip, True)
                 _rehash_if_old(cfg, pw)
                 st.session_state.update(hold_unlocked=True, hold_seen=now, lk_fail=0)
+                _rerun_frag()
+            elif holdings._check(pw, _ports_pin()):       # 포트폴리오와 같이 쓰는 간편 비밀번호
+                security.success("hold", ip)
+                _sec_log("내 보유 열기(간편)", ip, True)
+                st.session_state["port_open"] = now
                 _rerun_frag()
             else:
                 _sec_log("내 보유 비밀번호", ip, False)
@@ -5515,8 +5530,9 @@ def render_holdings_tab(df: pd.DataFrame, quotes: dict):
     _sec_h("💼 내 보유 종목", "평단가를 넣으면 내 매매 원칙으로 점검해요 · 매수·매도 추천이 아니라 원칙 점검표예요")
     if not _lock_gate(stt):
         return
-    _lock_settings(stt)
-    _security_panel(stt)
+    if _is_owner():
+        _lock_settings(stt)
+        _security_panel(stt)
     store = holdings.load()
     board_labels = {s["code"]: s["name"] for s in STOCKS}
 
@@ -5679,17 +5695,27 @@ def _ports_table(rows: list[dict]):
                 f'<div class="ptb"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>', unsafe_allow_html=True)
 
 
-PORT_IDLE_H = 12          # 이 화면에서 한 번 열면 이 시간 동안 다시 묻지 않아요(새로 접속하면 다시 물어요)
+def _ports_pin() -> dict | None:
+    """간편 비밀번호 해시(암호화된 장부 안). 없거나 장부를 못 열면 None."""
+    try:
+        if data.MOCK:
+            return _ports_mock().get("pin")
+        return _ports_load(hashlib.sha256(_secret("GITHUB_TOKEN").encode()).hexdigest()[:12]).get("pin") if _secret("GITHUB_TOKEN") else None
+    except ports.StoreError:
+        return None
 
 
 def _port_gate(store: dict) -> bool:
     """포트폴리오 전용 비밀번호. 해시는 공개 저장소가 아니라 암호화된 장부 안에만 둬요(짧은 숫자라 공개되면 바로 풀려요).
-    이 비밀번호로는 포트폴리오만 열리고 💼 내 보유는 안 열려요. 주인 비밀번호로 연 화면은 그냥 통과해요."""
+    이 간편 비밀번호 하나로 💼 내 보유까지 열려요(보안 설정·친구 관리는 주인 비밀번호만)."""
     ss = st.session_state
-    if _is_owner() or time.time() - ss.get("port_open", 0) < PORT_IDLE_H * 3600:
+    if _is_owner() or _pin_open():
         return True
     if not store.get("pin"):                            # 아직 안 정했으면 주인 비밀번호로만
-        return _lock_gate(_rep_status())
+        st.info("비밀번호를 아직 정하지 않았어요. PC의 카톡봇 폴더에서 **봇_업데이트.bat**을 실행하면 새 비밀번호를 물어봐요. "
+                "거기서 정한 비밀번호로 여기와 내 보유가 모두 열려요.")
+        with st.expander("내 보유 비밀번호를 알고 있어요"):
+            return _lock_gate(_rep_status())
     ip = _client_ip()
     ok, wait, why = security.status("port", ip)
     if not ok:
@@ -5741,7 +5767,7 @@ def render_ports_tab(quotes: dict, home: bool = False):
         st.error(f"장부를 못 열었어요 — {e}")
         return
     if home and not store.get("pin") and not _is_owner():
-        st.caption("맨 앞 '포트폴리오' 메뉴에서 비밀번호를 한 번 정하면 여기에 바로 보여요.")
+        st.caption("PC의 카톡봇 폴더에서 봇_업데이트.bat을 실행해 비밀번호를 정하면 여기에 바로 보여요.")
         return
     if not _port_gate(store):
         return
@@ -6091,7 +6117,7 @@ def render_monitor_tab(df: pd.DataFrame, quotes: dict):
     if MAIN_TABS_LAZY["v"]:
         if not _lock_gate(stt):
             return
-    elif not st.session_state.get("hold_unlocked"):
+    elif not (_is_owner() or _pin_open()):
         st.info("🔐 ‘내 계좌 › 보유 점검’ 탭에서 비밀번호로 잠금을 먼저 풀어 주세요.")
         return
     st.markdown(MON_CSS, unsafe_allow_html=True)
@@ -11918,7 +11944,7 @@ def _tb_holdings(df: pd.DataFrame, phase: str | None, histories: dict | None = N
     """보유 종목 매도·대응 요약(잠금이 풀렸을 때만). (행 [(이모지, 이름, 손익, 할 일)], 안내문, 급한 수)"""
     ss = st.session_state
     try:
-        locked = holdings.has_password(holdings.load_settings()) and not ss.get("hold_unlocked")
+        locked = holdings.has_password(holdings.load_settings()) and not (ss.get("hold_unlocked") or _pin_open())
     except Exception:  # noqa: BLE001
         locked = True
     if locked:
@@ -14288,7 +14314,7 @@ def _wl_done(msg: str) -> None:
 
 def _wl_unlock() -> bool:
     """첫 화면은 링크를 아는 누구나 보니까, 넣고 빼기는 앱 주인만(내 보유와 같은 비밀번호)."""
-    if _is_owner():
+    if _is_owner() or _pin_open():
         return True
     cfg, ip = holdings.load_settings(), _client_ip()
     if not holdings.has_password(cfg):
@@ -14309,6 +14335,11 @@ def _wl_unlock() -> bool:
             _sec_log("관심종목 고치기 열기", ip, True)
             _rehash_if_old(cfg, pw)
             st.session_state.update(hold_unlocked=True, hold_seen=time.time())
+            _rerun_frag()
+        if holdings._check(pw, _ports_pin()):
+            security.success("hold", ip)
+            _sec_log("관심종목 고치기 열기(간편)", ip, True)
+            st.session_state["port_open"] = time.time()
             _rerun_frag()
         _sec_log("관심종목 비밀번호", ip, False)
         st.error(security.fail("hold", ip, _alert_hook(), "관심종목 비밀번호") or "비밀번호가 달라요.")

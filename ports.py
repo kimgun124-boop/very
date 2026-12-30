@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import math
+import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -23,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 from cryptography.fernet import Fernet, InvalidToken
 
-PORTS_VERSION = "2026-12-30-p1"
+PORTS_VERSION = "2026-12-30-p2"
 KST = timezone(timedelta(hours=9))
 REPO, BRANCH, PATH = "kimgun124-boop/very", "ports", "user_ports.json"
 BASE_STOP, TARGET_R, BE_R = 8.0, 3.0, 2.0
@@ -45,6 +46,12 @@ class StoreError(RuntimeError):
 
 def empty() -> dict:
     return {"people": {}, "trades": []}
+
+
+def pin_hash(text: str) -> dict:
+    """보드 앱 holdings._check와 같은 모양의 해시."""
+    salt = os.urandom(16).hex()
+    return {"salt": salt, "iter": 600_000, "hash": hashlib.pbkdf2_hmac("sha256", text.encode("utf-8"), bytes.fromhex(salt), 600_000).hex()}
 
 
 def key_from_token(token: str) -> str:

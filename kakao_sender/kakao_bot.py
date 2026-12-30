@@ -7,6 +7,7 @@
 
 쓰는 법: python kakao_bot.py --setup   → 이름·GitHub 토큰 넣기(처음 한 번)
          python kakao_bot.py --check   → 방 읽기·장부 열기가 되는지 점검(방에 글을 올리지 않아요)
+         python kakao_bot.py --pin     → 앱 비밀번호 바꾸기
          python kakao_bot.py --install → 윈도우에 로그인하면 저절로 켜지게 등록 + 지금 켜기
          python kakao_bot.py           → 봇 돌리기
 기록: kakao_bot.log
@@ -38,7 +39,7 @@ import chatlog
 import kakao_send as ks
 import ports
 
-VERSION = "2026-12-30c"
+VERSION = "2026-12-30d"
 CONF, STATE = os.path.join(HERE, "bot_config.json"), os.path.join(HERE, "bot_state.json")
 ks.LOG = os.path.join(HERE, "kakao_bot.log")
 log = ks.log
@@ -379,12 +380,29 @@ def load_conf() -> tuple[dict, ports.Remote]:
     return c, ports.Remote(_unlock(c["token"]))
 
 
+def set_pin(remote) -> None:
+    """앱에서 포트폴리오·내 보유를 여는 간편 비밀번호. 해시만 암호화된 장부에 저장해요."""
+    print("\n앱에서 포트폴리오와 내 보유를 여는 비밀번호를 정해 주세요 (4자 이상, 나중에 하려면 그냥 Enter)")
+    while True:
+        pw = input("  새 비밀번호: ").strip()
+        if not pw:
+            return
+        if len(pw) >= 4:
+            break
+        print("  4자 이상으로 넣어 주세요.")
+    rec = ports.pin_hash(pw)
+    remote.update(lambda s: s.update(pin=rec))
+    log("앱 비밀번호를 저장했어요")
+
+
 def check() -> int:
     ok = True
     try:
         c, remote = load_conf()
         store, _ = remote.load()
         log(f"장부 열기 OK: 이름 {', '.join(c['people'])} · 기록 {len(store['trades'])}건")
+        if not store.get("pin") and sys.stdin and sys.stdin.isatty():
+            set_pin(remote)
     except (Exception, SystemExit) as e:  # noqa: BLE001
         log(f"장부 열기 실패: {e}")
         ok = False
@@ -500,4 +518,7 @@ def install() -> int:
 
 if __name__ == "__main__":
     a = set(sys.argv[1:])
+    if "--pin" in a:
+        set_pin(load_conf()[1])
+        sys.exit(0)
     sys.exit(setup() if "--setup" in a else check() if "--check" in a else install() if "--install" in a else run())
