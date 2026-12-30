@@ -307,7 +307,7 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "homeboard": ("HOMEBOARD_VERSION", "index_pos", "day_posts", "ai_stories"), "guard": ("GUARD_VERSION", "kind", "hit", "JS"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
             "nav": ("NAV_VERSION", "2026-12-30-nav11"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-30-h1"), "ports": ("PORTS_VERSION", "2026-12-30-p1"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
-            "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9")}
+            "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9p")}
 
 
 def _old_ver(alias, mod) -> bool:
@@ -5679,12 +5679,59 @@ def _ports_table(rows: list[dict]):
                 f'<div class="ptb"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>', unsafe_allow_html=True)
 
 
-@st.fragment
-def render_ports_tab(quotes: dict):
-    """👥 포트폴리오: 카톡방에 적은 매매를 이름별로 — 평단·손절가·익절가."""
-    _sec_h("👥 포트폴리오", "카톡방에 적은 매매를 이름별로 모아 평단·손절가·익절가를 보여줘요")
-    if not _lock_gate(_rep_status()):
+PORT_IDLE_H = 12          # 이 화면에서 한 번 열면 이 시간 동안 다시 묻지 않아요(새로 접속하면 다시 물어요)
+
+
+def _port_gate(store: dict) -> bool:
+    """포트폴리오 전용 비밀번호. 해시는 공개 저장소가 아니라 암호화된 장부 안에만 둬요(짧은 숫자라 공개되면 바로 풀려요).
+    이 비밀번호로는 포트폴리오만 열리고 💼 내 보유는 안 열려요. 주인 비밀번호로 연 화면은 그냥 통과해요."""
+    ss = st.session_state
+    if _is_owner() or time.time() - ss.get("port_open", 0) < PORT_IDLE_H * 3600:
+        return True
+    if not store.get("pin"):                            # 아직 안 정했으면 주인 비밀번호로만
+        return _lock_gate(_rep_status())
+    ip = _client_ip()
+    ok, wait, why = security.status("port", ip)
+    if not ok:
+        st.error("보안 점검 중이라 잠시 비밀번호를 받지 않아요." if why == "defense" else f"너무 많이 틀려서 잠깐 멈췄어요. {wait // 60 + 1}분 뒤에 다시 넣어 주세요.")
+        return False
+    with st.form("port_pin", border=False):
+        c1, c2 = st.columns([3, 1])
+        pw = c1.text_input("포트폴리오 비밀번호", type="password", label_visibility="collapsed", placeholder="포트폴리오 비밀번호")
+        go = c2.form_submit_button("열기", type="primary", width="stretch")
+    if go and pw:
+        if holdings._check(pw, store["pin"]):
+            security.success("port", ip)
+            ss["port_open"] = time.time()
+            _rerun_frag()
+        msg = security.fail("port", ip, _alert_hook(), "포트폴리오 비밀번호")
+        st.error(msg or f"비밀번호가 달라요. ({security.tries('port', ip)}/{security.PER_KEY_MAX})")
+    return False
+
+
+def _port_pin_form(store: dict):
+    """주인 비밀번호로 연 화면에서만: 포트폴리오 비밀번호 정하기·바꾸기."""
+    if not _is_owner():
         return
+    has = bool(store.get("pin"))
+    with st.expander("포트폴리오 비밀번호 바꾸기" if has else "포트폴리오 비밀번호 정하기 (한 번만)", expanded=not has):
+        with st.form("port_pin_set", clear_on_submit=True, border=False):
+            c1, c2 = st.columns([3, 1])
+            pw = c1.text_input("새 비밀번호(4자 이상)", type="password", label_visibility="collapsed", placeholder="새 비밀번호(4자 이상)")
+            go = c2.form_submit_button("저장", type="primary", width="stretch")
+        if go:
+            if len(pw) < 4:
+                st.error("4자 이상으로 정해 주세요.")
+            else:
+                rec = holdings._hash(pw)
+                _, err = _ports_update(lambda s: s.update(pin=rec))
+                st.error(err) if err else st.success("저장했어요. 이제 이 비밀번호로 포트폴리오가 열려요.")
+
+
+@st.fragment
+def render_ports_tab(quotes: dict, home: bool = False):
+    """👥 포트폴리오: 카톡방에 적은 매매를 이름별로 — 평단·손절가·익절가. home=True면 홈 맨 위에 요약만."""
+    _sec_h("👥 포트폴리오", "이름별로 모아 보기")
     if not _secret("GITHUB_TOKEN") and not data.MOCK:
         st.info("Streamlit Secrets에 GITHUB_TOKEN이 있어야 카톡봇과 장부를 같이 쓸 수 있어요.")
         return
@@ -5693,6 +5740,13 @@ def render_ports_tab(quotes: dict):
     except ports.StoreError as e:
         st.error(f"장부를 못 열었어요 — {e}")
         return
+    if home and not store.get("pin") and not _is_owner():
+        st.caption("맨 앞 '포트폴리오' 메뉴에서 비밀번호를 한 번 정하면 여기에 바로 보여요.")
+        return
+    if not _port_gate(store):
+        return
+    if not home:
+        _port_pin_form(store)
     names = list(store["people"]) or sorted({t["who"] for t in store["trades"]})
     if not names:
         st.info("아직 등록된 이름이 없어요. PC에서 카톡봇 설치(봇_설치.bat)를 하면 거기서 넣은 이름이 여기에 나와요.")
@@ -5714,11 +5768,14 @@ def render_ports_tab(quotes: dict):
     rows.sort(key=lambda r: -(r["p"]["price"] or r["p"]["avg"]) * r["p"]["qty"])
     ok = [r["p"] for r in rows if r["p"]["price"] is not None]
     cost, val = sum(p["avg"] * p["qty"] for p in ok), sum(p["price"] * p["qty"] for p in ok)
-    k = st.columns(4)
-    k[0].metric("보유 종목", f"{len(rows)}개")
-    k[1].metric("평가금액", f"{val:,.0f}원")
-    k[2].metric("평가손익", f"{val - cost:+,.0f}원", f"{(val / cost - 1) * 100:+.2f}%" if cost else None, delta_color="inverse")
-    k[3].metric("실현손익", f"{realized:+,.0f}원")
+    tone = lambda v: UP if v > 0 else DOWN if v < 0 else "#26343E"  # noqa: E731
+    st.markdown("<style>.pts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.pts div{background:#F6F7FB;border-radius:12px;padding:11px 14px}"
+                ".pts span{display:block;color:#7A8791;font-size:12px}.pts b{font-size:19px;white-space:nowrap}.pts small{margin-left:5px;font-weight:700}"
+                "@media(max-width:640px){.pts{grid-template-columns:1fr 1fr;gap:8px}.pts b{font-size:16px}}</style>"
+                f'<div class="pts"><div><span>보유 종목</span><b>{len(rows)}개</b></div><div><span>평가금액</span><b>{val:,.0f}원</b></div>'
+                f'<div style="color:{tone(val - cost)}"><span>평가손익</span><b>{val - cost:+,.0f}원</b>'
+                + (f"<small>{(val / cost - 1) * 100:+.1f}%</small>" if cost else "")
+                + f'</div><div style="color:{tone(realized)}"><span>실현손익</span><b>{realized:+,.0f}원</b></div></div>', unsafe_allow_html=True)
     if len(ok) < len(rows):
         st.caption(f"현재가를 못 받은 {len(rows) - len(ok)}종목은 평가금액·손익에서 뺐어요.")
     if rows:
@@ -5728,6 +5785,8 @@ def render_ports_tab(quotes: dict):
     else:
         st.info(f"{who} 보유 종목이 없어요. 카톡방에 '삼성전자 70000원 10주 매수'처럼 적으면 여기에 나와요.")
 
+    if home:
+        return
     with st.expander("직접 적기"):
         with st.form("ports_add", clear_on_submit=True):
             c = st.columns([2, 1, 1.2, 1, 1.2])
@@ -14628,6 +14687,13 @@ def render_home(df: pd.DataFrame, histories: dict, quotes: dict):
     """🏠 홈(2026.12.30 새로): 지수 위치 → 관심종목 → 텔레그램 내러티브 → 52주 신고가. 한 칸이 실패해도 나머지는 계속."""
     st.markdown(HB_CSS, unsafe_allow_html=True)
     _stale_warn()
+    if not getattr(_TL, "warm", False):              # 👥 맨 위: 이름별 포트폴리오(비밀번호를 넣어야 보여요)
+        with st.container(key="hb_box_port"):
+            try:
+                render_ports_tab(quotes, home=True)
+            except Exception as e:  # noqa: BLE001
+                st.caption(f"포트폴리오 칸을 그리지 못했어요({type(e).__name__}).")
+                _log_tab_err("홈·포트폴리오", e)
     slot, sel = None, None
     for name, key in (("지수 위치", "idx"), ("관심종목", "watch"), ("텔레그램 내러티브", "tg"), ("52주 신고가", "nh")):
         with st.container(key=f"hb_box_{key}"):
