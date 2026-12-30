@@ -5,7 +5,7 @@
 """
 import streamlit as st
 
-UI_VERSION = "2026-12-23-ui9p2"
+UI_VERSION = "2026-12-23-ui9p2m"
 
 # ── 색 정의(한 곳에서만 바꾸면 전체가 바뀌어요) ──
 PRI = "#5B47F5"        # 포인트 보라
@@ -164,9 +164,15 @@ CSS = f"""
 .nav-desc b {{ color: #374151; }}
 [class*="st-key-tm_box_"] {{ background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 1rem 1.15rem 1.05rem; gap: 0.6rem !important; }}
 .st-key-state_slot {{ margin-top: 1.2rem; }}
-@media (max-width: 760px) {{ .st-key-nav_group [role="radiogroup"] {{ grid-template-columns: repeat(6, minmax(0, 1fr)); }} .st-key-nav_group [role="radiogroup"] > * {{ grid-column: span 2; }} .st-key-nav_group [role="radiogroup"] > :nth-child(-n+2), .st-key-nav_group [role="radiogroup"] > :nth-child(n+6) {{ grid-column: span 3; }}
+.fgx {{ display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-variant-numeric: tabular-nums; }}
+.fgx div {{ background: var(--card); padding: .6rem .5rem; min-width: 0; text-align: center; }} .fgx span {{ display: block; font-size: .82rem; color: var(--sub); white-space: nowrap; }}
+.fgx b {{ display: block; font-size: 1.02rem; font-weight: 700; color: var(--ink); white-space: nowrap; letter-spacing: -.02em; }}
+@media (max-width: 1100px) {{ .fgx {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }} }} @media (max-width: 640px) {{ .fgx div {{ padding: .5rem .3rem; }} .fgx span {{ font-size: .76rem; }} .fgx b {{ font-size: .98rem; }} }}
+.ma-l {{ display: flex; gap: .2rem .8rem; flex-wrap: wrap; font-size: .82rem; color: var(--sub); }} .ma-l i {{ display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: .3rem; vertical-align: 3px; }}
+@media (max-width: 760px) {{ .stApp .st-key-nav_group [role="radiogroup"] {{ grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 2px !important; }} .stApp .st-key-nav_group [role="radiogroup"] > * {{ grid-column: span 3; }} .stApp .st-key-nav_group [role="radiogroup"] > :nth-child(n+5) {{ grid-column: span 4; }}
+  .stApp .st-key-nav_group button span:has(> [data-testid="stIconMaterial"]) {{ display: none !important; }}
   .st-key-main_nav {{ position: static; }}
-  .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ min-height: 2.8rem; }} .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 1rem !important; }} .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"] [data-testid="stIconMaterial"] {{ font-size: 1.15rem !important; margin-right: 0.15rem; }}
+  .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ min-height: 2.35rem; padding: 0 .1rem !important; }} .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 1rem !important; }} .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"] [data-testid="stIconMaterial"] {{ font-size: 1.15rem !important; margin-right: 0.15rem; }}
   [class*="st-key-nav_tab_"] [role="radiogroup"] {{ gap: 0 1.2rem; flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; }} .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 1rem !important; }} .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p span[style] {{ display: none; }} .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"], .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ min-height: 2.5rem; margin: 0 !important; }}
   .stApp .st-key-main_nav [class*="st-key-nav_leaf_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 0.9rem !important; }}
   [class*="st-key-tm_box_"] {{ padding: 0.85rem 0.8rem; }} }}
@@ -299,7 +305,23 @@ CSS = f"""
 .stApp ::-webkit-scrollbar-thumb {{ background: #D9DCE8; border-radius: 8px; }}
 
 @media (max-width: 640px) {{
-  .stApp .block-container {{ padding-top: 1rem; }}
+  .stApp .block-container {{ padding: .2rem .7rem 3rem !important; }} .stApp .block-container > div {{ gap: .55rem; }}
+  [data-testid="stHeader"] {{ height: 2.4rem !important; min-height: 0 !important; }}
+  .nav-desc {{ display: none; }}
+  .stApp .st-key-my_ctl [data-testid="stHorizontalBlock"], .stApp .st-key-my_top [data-testid="stHorizontalBlock"], .stApp .st-key-list_ctl [data-testid="stHorizontalBlock"] {{ display: grid !important; grid-template-columns: 1.5fr 1fr 1fr; gap: .4rem !important; align-items: end; }}
+  .stApp .st-key-my_ctl [data-testid="stColumn"], .stApp .st-key-my_top [data-testid="stColumn"], .stApp .st-key-list_ctl [data-testid="stColumn"] {{ width: 100% !important; min-width: 0 !important; }}
+  .stApp .st-key-my_top [data-testid="stHorizontalBlock"] {{ grid-template-columns: 1.9fr 1fr .9fr; }} .stApp .st-key-my_side {{ padding: .7rem !important; }}
+  .stApp .st-key-my_ctl button, .stApp .st-key-my_top button {{ padding: 0 .3rem !important; }} .stApp .st-key-my_ctl button p, .stApp .st-key-my_top button p, .stApp .st-key-list_ctl label p {{ font-size: .86rem !important; white-space: nowrap; }}
+  .stApp .pstrip {{ flex-wrap: nowrap !important; overflow-x: auto; white-space: nowrap; scrollbar-width: none; gap: .9rem !important; padding: .5rem .8rem !important; }}
+  .stApp .pstrip > * {{ flex: 0 0 auto; margin: 0 !important; }} .stApp .pstrip > b {{ order: -2; }} .stApp .pstrip > .r {{ order: -1; }}
+  .stApp .st-key-hb_box_watch [data-testid="stPlotlyChart"] {{ padding: 0 !important; border: 0 !important; box-shadow: none !important; border-radius: 0; }}
+  .stApp .sec-h {{ display: block; }} .stApp .sec-h b {{ white-space: normal; }} .stApp .sec-h span {{ display: block; margin-top: .15rem; line-height: 1.45; }}
+  .stApp .ch-head {{ display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 .6rem; padding: .7rem .85rem; margin: 0 0 .5rem !important; align-items: baseline; }}
+  .stApp .ch-head b {{ font-size: 1.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }} .stApp .ch-head .ch-code {{ display: none; }}
+  .stApp .ch-head .ch-px {{ font-size: 1.25rem; text-align: right; }} .stApp .ch-head .ch-px small {{ font-size: .95rem; }} .stApp .ch-head .ch-sub {{ grid-column: 1 / -1; font-size: .82rem; }}
+  .stApp .st-key-chart_search {{ padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; }}
+  .stApp [class*="_mbar"] {{ gap: .4rem !important; }} .stApp [class*="_mbar"] button, .stApp [class*="_mopt"] button {{ min-height: 2.1rem !important; padding: 0 .2rem !important; }}
+  .stApp [class*="_mbar"] button p, .stApp [class*="_mopt"] button p {{ font-size: .88rem !important; }}
   .brand-t {{ font-size: 1.15rem; }}
   .brand-s, .brand-r {{ display: none; }}
   .st-key-desk_kpis [data-testid="stMetric"] {{ padding-left: 1rem; }}

@@ -307,7 +307,7 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "homeboard": ("HOMEBOARD_VERSION", "index_pos", "day_posts", "ai_stories"), "guard": ("GUARD_VERSION", "kind", "hit", "JS"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
             "nav": ("NAV_VERSION", "2026-12-30-nav12"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-30-h1"), "ports": ("PORTS_VERSION", "2026-12-30-p4"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
-            "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9p2")}
+            "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9p2m")}
 
 
 def _old_ver(alias, mod) -> bool:
@@ -491,6 +491,21 @@ def _client_ua() -> str:
         return ua[:160] if isinstance(ua, str) else ""
     except Exception:
         return ""
+
+
+def _phone() -> bool:
+    """휴대폰으로 연 화면인지(차트 높이·칸 순서를 휴대폰에 맞추려고). 태블릿·PC는 False."""
+    return bool(re.search(r"iPhone|iPod|Android.+Mobile|Mobile.+Android|Windows Phone", _client_ua()))
+
+
+def _facts(cells: list[tuple[str, str, float | None]]) -> str:
+    """(이름, 값, 색 기준) → 줄이 딱 맞는 숫자 칸. 색 기준이 숫자면 +는 빨강, -는 파랑."""
+    return '<div class="fgx">' + "".join(
+        f'<div><span>{k}</span><b{"" if not s or pd.isna(s) else f" style=color:{UP if s > 0 else DOWN}"}>{v}</b></div>' for k, v, s in cells) + "</div>"
+
+
+def _pctf(v, d: int = 1) -> str:
+    return "-" if v is None or pd.isna(v) else f"{v:+.{d}f}%"
 
 
 def _sec_log(event: str, ip: str, ok: bool | None = None):
@@ -1141,7 +1156,7 @@ st.markdown(
 .k-keys b.first { color: #D6333B; } .k-keys b.brk { color: #B8452C; } .k-keys b.off { color: #6B7A84; font-weight: 700; }
 .k-keys b.rs { color: #D6333B; }
 .k-sub { font-size: 0.74rem; color: #51616C; line-height: 1.45; }
-.k-flow { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.72rem; color: #51616C; margin-top: 0.15rem;
+.k-flow em { font-style: normal; white-space: nowrap; } .k-flow { display: grid; grid-template-columns: 1fr 1fr 1.25fr 1fr; gap: 0.3rem; font-size: 0.72rem; color: #51616C; margin-top: 0.15rem;
   font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
   [data-testid="stMainBlockContainer"] { padding-left: 0.7rem !important; padding-right: 0.7rem !important; }
@@ -4321,8 +4336,8 @@ def render_cards(f: pd.DataFrame, n_hot: int, n_near: int, n_aligned: int, fins=
             sub.append(f'<b style="color:{UP}">역대 신고가 {ath}</b>')
         flow = ""
         if show_flow and pd.notna(getattr(r, "flow_date", None)):
-            flow = (f'<div class="k-flow">외 {_kflow(r.flow_외국인)} · 기 {_kflow(r.flow_기관)}'
-                    f'<span>5일 외 {_kflow(r.flow5_외국인)} · 기 {_kflow(r.flow5_기관)}</span></div>')
+            flow = (f'<div class="k-flow"><em>외 {_kflow(r.flow_외국인)}</em><em>기 {_kflow(r.flow_기관)}</em>'
+                    f'<em>5일 외 {_kflow(r.flow5_외국인)}</em><em>기 {_kflow(r.flow5_기관)}</em></div>')
         cards.append(
             f'<a class="kcard{" hot" if hot else ""}" target="_self" href="?chart={r.code}">'
             f'<div class="k-top"><span class="k-name">{html.escape(r.name)}{crown}</span>'
@@ -4484,18 +4499,61 @@ def candle_fig(b: pd.DataFrame, tf: str, n: int | None, show_ma: bool, show_vol:
     return theme.style_fig(fig)
 
 
+def _fig_phone(fig, height: int):
+    """휴대폰용: 여백·글자를 줄이고 봉 그림을 칸 가득 채워요."""
+    fig.layout.annotations = ()                             # 52주 최고 값은 위 숫자 칸에 있어요
+    fig.update_yaxes(title_text="", tickfont=dict(size=10), nticks=6, ticklen=0)
+    xs = list(fig.data[0].x)                                # 날짜는 'YY.MM' 네 곳만, 봉은 왼쪽 끝부터 오른쪽 끝까지
+    at = sorted({int(len(xs) * f) for f in (0.12, 0.38, 0.64, 0.88)}) if len(xs) > 8 else list(range(len(xs)))
+    fig.update_xaxes(tickfont=dict(size=10), tickangle=0, automargin=False, range=[-0.8, len(xs) - 0.2],
+                     tickmode="array", tickvals=[xs[i] for i in at], ticktext=[(str(xs[i])[2:7] if len(xs) > 45 else str(xs[i])[5:10]).replace("-", ".") for i in at])
+    top = max((float(v) for v in fig.data[0].high if v == v), default=0)
+    fig.update_yaxes(automargin=False)
+    fig.update_traces(line_width=1.1, selector=dict(type="scatter"))
+    fig.update_traces(showlegend=False)
+    return fig.update_layout(height=height, margin=dict(l=2, r=12 + 6 * len(f"{top:,.0f}"), t=8, b=28), hoverlabel=dict(font_size=11), bargap=0.15)
+
+
+def _ma_legend(tf: str) -> str:
+    """이동평균선 색 안내 한 줄(휴대폰은 그림 안 범례가 봉을 가려서 밖에 둬요)."""
+    return '<div class="ma-l">' + "".join(f'<span><i style="background:{c}"></i>{lab}</span>' for (_, lab), c in zip(MA_SET[tf], MA_COLORS)) + "</div>"
+
+
 def candle_chart(code: str, currency: str = "KRW", quote: dict | None = None, high52: float | None = None,
                  key: str = "cc", is_index: bool = False):
     """일봉·주봉·월봉 캔들 + 이동평균 + 거래량. 국내 종목은 실시간 시세로 마지막 봉을 갱신해요."""
+    ph = _phone()
+    show_opts = ["이동평균", "거래량"] if is_index else ["이동평균", "거래량", "거래대금"]
+    if ph:                                                  # 휴대폰: 봉·기간 두 줄만 두고 바로 차트, 표시 고르기는 차트 아래
+        with st.container(key=f"{key}_mbar"):
+            tf = st.segmented_control("봉 종류", list(data.CHART_TF), default="일봉", required=True, key=f"{key}_tf", width="stretch", label_visibility="collapsed") or "일봉"
+            periods = PERIODS[tf]
+            default_p = {"일봉": "1년", "주봉": "2년", "월봉": "10년"}[tf]
+            per = st.segmented_control("기간", list(periods), default=default_p, required=True, key=f"{key}_per_{tf}", width="stretch", label_visibility="collapsed") or default_p
+        opts = st.session_state.get(f"{key}_opts2", show_opts[:2]) or []
+        with st.spinner("차트를 불러오는 중이에요."):
+            bars = load_chart(code, tf)
+        if bars is None or bars.empty:
+            st.info("이 종목의 봉 데이터를 받지 못했어요. 잠시 뒤 다시 시도해 보세요.")
+            return
+        fig = candle_fig(data.chart_with_live(bars, quote, tf), tf, periods[per], "이동평균" in opts, "거래량" in opts, high52, currency, "거래대금" in opts)
+        _fig_phone(fig, 380 + 70 * (("거래량" in opts) + ("거래대금" in opts) - 1))
+        if "이동평균" in opts:
+            st.markdown(_ma_legend(tf), unsafe_allow_html=True)
+        if not chart_draw.render(fig, code, tf, currency, key=key, phone=True):
+            st.plotly_chart(fig, key=f"{key}_fig", config={"displayModeBar": False})
+        with st.container(key=f"{key}_mopt"):
+            st.segmented_control("표시", show_opts, selection_mode="multi", default=show_opts[:2], key=f"{key}_opts2", width="stretch", label_visibility="collapsed")
+        st.caption("점선은 52주 최고예요. 차트를 누르면 그날 값이 나오고, ‘확대’를 고르면 두 손가락으로 키울 수 있어요.")
+        return
     with st.container(key=f"{key}_bar"):
         c1, c2, c3 = st.columns([1.0, 2.0, 1.6], gap="medium")
         tf = c1.segmented_control("봉 종류", list(data.CHART_TF), default="일봉", required=True, key=f"{key}_tf",
                                   width="stretch") or "일봉"
         periods = PERIODS[tf]
-        default_p = {"일봉": "6개월", "주봉": "2년", "월봉": "10년"}[tf]
+        default_p = {"일봉": "1년", "주봉": "2년", "월봉": "10년"}[tf]
         per = c2.segmented_control("기간", list(periods), default=default_p, required=True, key=f"{key}_per_{tf}",
                                    width="stretch") or default_p
-        show_opts = ["이동평균", "거래량"] if is_index else ["이동평균", "거래량", "거래대금"]
         opts = c3.segmented_control("표시", show_opts, selection_mode="multi",
                                     default=show_opts, key=f"{key}_opts2", width="stretch") or []
     with st.spinner("차트를 불러오는 중이에요."):
@@ -6597,16 +6655,18 @@ def _watch_table(rows: list[dict]):
 def _watch_detail(r: dict):
     m, q, cur = r["m"], r["q"], r["cur"]
     chg = m.get("change")
-    st.markdown(f"#### {html.escape(r['name'])} <small style='color:#8A979F'>{r['code']}</small>", unsafe_allow_html=True)
-    k = st.columns(5)
-    k[0].metric("현재가", fmt_price(m.get("price"), cur), None if chg is None or pd.isna(chg) else f"{chg:+.2f}%")
-    k[1].metric("52주 최고", fmt_price(m.get("high52"), cur),
-                None if m.get("to_high") is None or pd.isna(m.get("to_high")) else f"고점까지 {m['to_high']:.1f}%",
-                delta_color="off")
-    k[2].metric("52주 최저", fmt_price(m.get("low52"), cur), delta_color="off")
-    k[3].metric("거래량 페이스", "-" if r["pace"] is None else f"{r['pace']:.1f}배",
-                None if not q or not q.get("volume") else f"{q['volume']:,.0f}주", delta_color="off")
-    k[4].metric("외국인·기관(억)", f"{_eok(r['frg'])} / {_eok(r['inst'])}", delta_color="off")
+    if not _phone():
+        st.markdown(f"#### {html.escape(r['name'])} <small style='color:#8A979F'>{r['code']}</small>", unsafe_allow_html=True)
+    v = lambda x: None if x is None or pd.isna(x) else float(x)  # noqa: E731
+    if _phone():                                            # 휴대폰: 차트가 맨 먼저
+        candle_chart(r["code"], cur, q if data.is_kr(r["code"]) else None, m.get("high52"), key=f"my_ch_{r['code']}")
+    st.markdown(_facts([
+        ("현재가", fmt_price(m.get("price"), cur), None), ("등락률", _pctf(chg, 2), v(chg)), ("고점까지", _pctf(m.get("to_high")), None),
+        ("52주 최고", fmt_price(m.get("high52"), cur), None), ("52주 최저", fmt_price(m.get("low52"), cur), None),
+        ("RS", "-" if v(m.get("rs")) is None else f"{m['rs']:.0f}", None),
+        ("거래량", "-" if r["pace"] is None else f"평소 {r['pace']:.1f}배", None), ("외국인", _eok(r["frg"]), v(r["frg"])), ("기관", _eok(r["inst"]), v(r["inst"]))]), unsafe_allow_html=True)
+    if not _phone():
+        candle_chart(r["code"], cur, q if data.is_kr(r["code"]) else None, m.get("high52"), key=f"my_ch_{r['code']}")
     b1, b2 = st.columns([1, 1.2])
     with b1:
         st.markdown("**🧭 수급** (외국인·기관)")
@@ -6617,11 +6677,38 @@ def _watch_detail(r: dict):
     with b2:
         st.markdown("**📰 뉴스**")
         _mon_news_view(load_news_live(r["code"], r["name"]))
-    st.markdown("**🕯️ 차트**")
-    candle_chart(r["code"], cur, q if data.is_kr(r["code"]) else None, m.get("high52"), key=f"my_ch_{r['code']}")
 
 
 # ── 오른쪽: 관심종목 패널 ──
+def _my_rows_phone(rows: list[dict], gi: int, sort: str) -> None:
+    """휴대폰 관심종목: 홈과 같은 모양의 줄(이름 · 현재가 · 등락 + 숫자 네 칸). 누르면 아래에 차트가 바뀌어요."""
+    st.markdown(HB_CSS, unsafe_allow_html=True)
+    g = lambda r, k: None if r["m"].get(k) is None or pd.isna(r["m"].get(k)) else float(r["m"][k])  # noqa: E731
+    k, rev = {"등락률 높은 순": ("change", True), "등락률 낮은 순": ("change", False), "RS 높은 순": ("rs", True)}.get(sort, (None, False))
+    if k:
+        rows = sorted(rows, key=lambda r: (g(r, k) is None, -(g(r, k) or 0) if rev else (g(r, k) or 0)))
+    elif sort == "이름순":
+        rows = sorted(rows, key=lambda r: r["name"])
+    cur = st.session_state.get("my_sel")
+    on = cur[1] if cur and cur[0] == gi and any(r["code"] == cur[1] for r in rows) else rows[0]["code"]
+
+    def pick(c):
+        st.session_state["my_sel"] = (gi, c)
+        st.session_state["_my_view_next"] = "관심종목"
+    for r in rows:
+        ex = (r["frg"] or 0) + (r["inst"] or 0) if r["frg"] is not None or r["inst"] is not None else None
+        with st.container(key=f"wlr_my_{r['code']}"):
+            st.markdown(f'<div class="wl-r{" on" if r["code"] == on else ""}"><div><b>{html.escape(r["name"])}</b></div><div></div>'
+                        f'<div class="p"><b>{fmt_price(r["m"].get("price"), r["cur"])}</b><em>{_pv(g(r, "change"))}</em></div>'
+                        + _wl_cells([("고점까지", _pctf(g(r, "to_high")), None), ("RS", "-" if g(r, "rs") is None else f'{g(r, "rs"):.0f}', None),
+                                     ("거래량", "-" if r["pace"] is None else f'{r["pace"]:.1f}배', None), ("외인+기관", "-" if ex is None else _eok(ex), ex)])
+                        + (f'<small style="grid-column:1/-1;margin-top:.3rem">{html.escape(r["memo"])}</small>' if r.get("memo") else "") + '</div>', unsafe_allow_html=True)
+            st.button(f"{r['name']} 보기", key=f"myb_{gi}_{r['code']}", on_click=pick, args=(r["code"],))
+        if r["code"] == on:                                 # 누른 종목 바로 아래에 차트·숫자·수급·뉴스
+            with st.container(key="wl_my_open"):
+                _watch_detail(r)
+
+
 def _my_watch_panel(uid: str, df, quotes, histories):
     db = _friends_db()
     gs = friends.groups(db["data"], uid)
@@ -6633,7 +6720,7 @@ def _my_watch_panel(uid: str, df, quotes, histories):
     gi = gi if isinstance(gi, int) and gi < len(gs) else 0
     g = gs[gi]
 
-    c1, c2, c3 = st.columns([1.6, 1, 1])
+    c1, c2, c3 = st.container(key="my_ctl").columns([1.6, 1, 1])
     sort = c1.selectbox("정렬", ["사용자 정렬", "등락률 높은 순", "등락률 낮은 순", "RS 높은 순", "이름순"], key="my_sort",
                         label_visibility="collapsed")
     with c2.popover("＋ 종목", width="stretch"):
@@ -6677,31 +6764,34 @@ def _my_watch_panel(uid: str, df, quotes, histories):
         st.caption("이 그룹은 비어 있어요. ＋ 종목으로 담아 보세요.")
         return gi, g, []
     rows = _watch_rows(items, df, quotes, histories)
-    tb = pd.DataFrame([{"종목명": f"{r['name']} · {r['code']}", "현재가": r["m"].get("price"),
-                        "등락률": r["m"].get("change"), "RS": r["m"].get("rs"), "_c": r["code"]} for r in rows])
-    for k in ("현재가", "등락률", "RS"):
-        tb[k] = pd.to_numeric(tb[k], errors="coerce")
-    if sort != "사용자 정렬":
-        col, asc = {"등락률 높은 순": ("등락률", False), "등락률 낮은 순": ("등락률", True), "RS 높은 순": ("RS", False),
-                    "이름순": ("종목명", True)}[sort]
-        tb = tb.sort_values(col, ascending=asc, na_position="last")
-    tb = tb.reset_index(drop=True)
-    sty = tb.drop(columns="_c").style.format({"현재가": lambda v: "-" if pd.isna(v) else (f"{v:,.0f}" if v >= 1000 else f"{v:,.2f}"),
-                                               "등락률": lambda v: "-" if pd.isna(v) else f"{v:+.2f}%",
-                                               "RS": lambda v: "-" if pd.isna(v) else f"{v:.0f}"}) \
-        .map(lambda v: "" if pd.isna(v) else f"color:{UP if v > 0 else DOWN if v < 0 else '#26343E'}", subset=["등락률"]) \
-        .map(lambda v: "" if pd.isna(v) else ("color:#D6333B;font-weight:700" if v >= 80 else ""), subset=["RS"])
-    ev = st.dataframe(sty, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
-                      key=f"my_tbl_{gi}_{sort}", height=min(38 * (len(tb) + 1) + 4, 560),
-                      column_config={"종목명": st.column_config.TextColumn(width="medium")})
-    sel_rows = (getattr(ev, "selection", None) or {}).get("rows") if ev is not None else None
-    if sel_rows:
-        code = tb.iloc[sel_rows[0]]["_c"]
-        if st.session_state.get("my_sel") != (gi, code):
-            st.session_state["my_sel"] = (gi, code)
-            st.session_state["_my_view_next"] = "관심종목"
-            st.rerun()
-    st.caption("종목을 누르면 왼쪽에 차트·수급·뉴스가 떠요 · RS 80↑ 빨강")
+    if _phone():
+        _my_rows_phone(rows, gi, sort)
+    else:
+        tb = pd.DataFrame([{"종목명": f"{r['name']} · {r['code']}", "현재가": r["m"].get("price"),
+                            "등락률": r["m"].get("change"), "RS": r["m"].get("rs"), "_c": r["code"]} for r in rows])
+        for k in ("현재가", "등락률", "RS"):
+            tb[k] = pd.to_numeric(tb[k], errors="coerce")
+        if sort != "사용자 정렬":
+            col, asc = {"등락률 높은 순": ("등락률", False), "등락률 낮은 순": ("등락률", True), "RS 높은 순": ("RS", False),
+                        "이름순": ("종목명", True)}[sort]
+            tb = tb.sort_values(col, ascending=asc, na_position="last")
+        tb = tb.reset_index(drop=True)
+        sty = tb.drop(columns="_c").style.format({"현재가": lambda v: "-" if pd.isna(v) else (f"{v:,.0f}" if v >= 1000 else f"{v:,.2f}"),
+                                                   "등락률": lambda v: "-" if pd.isna(v) else f"{v:+.2f}%",
+                                                   "RS": lambda v: "-" if pd.isna(v) else f"{v:.0f}"}) \
+            .map(lambda v: "" if pd.isna(v) else f"color:{UP if v > 0 else DOWN if v < 0 else '#26343E'}", subset=["등락률"]) \
+            .map(lambda v: "" if pd.isna(v) else ("color:#D6333B;font-weight:700" if v >= 80 else ""), subset=["RS"])
+        ev = st.dataframe(sty, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                          key=f"my_tbl_{gi}_{sort}", height=min(38 * (len(tb) + 1) + 4, 560),
+                          column_config={"종목명": st.column_config.TextColumn(width="medium")})
+        sel_rows = (getattr(ev, "selection", None) or {}).get("rows") if ev is not None else None
+        if sel_rows:
+            code = tb.iloc[sel_rows[0]]["_c"]
+            if st.session_state.get("my_sel") != (gi, code):
+                st.session_state["my_sel"] = (gi, code)
+                st.session_state["_my_view_next"] = "관심종목"
+                st.rerun()
+        st.caption("종목을 누르면 왼쪽에 차트·수급·뉴스가 떠요 · RS 80↑ 빨강")
 
     sel = st.session_state.get("my_sel")
     if sel and sel[0] == gi and any(x["code"] == sel[1] for x in items):
@@ -7126,7 +7216,7 @@ def render_watch_tab(df: pd.DataFrame, quotes: dict, histories: dict | None = No
             _friends_admin()
         return
 
-    c1, c2, c3 = st.columns([3, 1, 0.8])
+    c1, c2, c3 = st.container(key="my_top").columns([3, 1, 0.8])
     if "_my_view_next" in st.session_state:
         st.session_state["my_view"] = st.session_state.pop("_my_view_next")
     if "my_view" not in st.session_state:
@@ -7165,7 +7255,12 @@ def render_watch_tab(df: pd.DataFrame, quotes: dict, histories: dict | None = No
     if owner:
         _friends_admin()
 
-    main, side = st.columns([2.6, 1], gap="medium")
+    if _phone():                                            # 휴대폰: 목록이 먼저, 고른 종목은 그 아래
+        side, main = (st.container(), st.container())
+        if view == "포트폴리오":
+            main, side = side, main
+    else:
+        main, side = st.columns([2.6, 1], gap="medium")
     with side:
         with st.container(border=True, key="my_side"):
             gi, g, rows = _my_watch_panel(uid, df, quotes, histories)
@@ -7174,8 +7269,8 @@ def render_watch_tab(df: pd.DataFrame, quotes: dict, histories: dict | None = No
             _my_portfolio(uid, u, df, quotes, histories)
         else:
             if not rows:
-                st.info("오른쪽 ⭐ 관심종목의 ＋ 종목으로 종목을 담으면 여기서 주가·수급·차트·뉴스를 볼 수 있어요.")
-            else:
+                st.info("⭐ 관심종목의 ＋ 종목으로 종목을 담으면 여기서 주가·수급·차트·뉴스를 볼 수 있어요.")
+            elif not _phone():                              # 휴대폰은 목록 안에서 바로 펼쳐요
                 _watch_table(rows)
                 sel = st.session_state.get("my_sel")
                 r = next((r for r in rows if sel and sel[0] == gi and r["code"] == sel[1]), rows[0])
@@ -7280,7 +7375,9 @@ def _render_chart_tab(df: pd.DataFrame, quotes: dict):
     if st.session_state.get("chart_pick") not in ordered:
         st.session_state.pop("chart_pick", None)
 
-    with st.container(key="chart_idx_bar"):
+    ph = _phone()
+    top, mid, low = (st.container(), st.container(), st.container()) if ph else (None, None, None)     # 휴대폰: 검색 → 차트 → 지수·목록
+    with (low if ph else st.container()), st.container(key="chart_idx_bar"):
         cur_idx = INDEX_CODES.get(st.session_state.get("chart_code"))
         if st.session_state.get("chart_idx") != cur_idx:
             st.session_state["chart_idx"] = cur_idx
@@ -7289,12 +7386,13 @@ def _render_chart_tab(df: pd.DataFrame, quotes: dict):
                                  chart_code=CHART_INDEXES[st.session_state["chart_idx"]][0])
                              if st.session_state.get("chart_idx") else None)
     if st.session_state.get("chart_code") in INDEX_CODES:
-        _render_index_chart(st.session_state["chart_code"])
-        st.caption("종목 차트로 돌아가려면 아래 검색칸에서 종목을 고르세요.")
-    with st.container(key="chart_search"):
-        c1, c2 = st.columns([1.35, 1], gap="medium")
-        q = c1.text_input("🔍 종목 검색", placeholder="종목 이름이나 코드를 치고 엔터 — 예: 삼성, 토마토, 035720",
-                          key="chart_q").strip()
+        with (mid if ph else st.container()):
+            _render_index_chart(st.session_state["chart_code"])
+            st.caption(f"종목 차트로 돌아가려면 {'위' if ph else '아래'} 검색칸에서 종목을 고르세요.")
+    with (top if ph else st.container()), st.container(key="chart_search"):
+        c1, c2 = (st.container(), low.container(key="chart_pick_box")) if ph else st.columns([1.35, 1], gap="medium")
+        q = c1.text_input("🔍 종목 검색", placeholder="종목 이름이나 코드" if ph else "종목 이름이나 코드를 치고 엔터 — 예: 삼성, 토마토, 035720",
+                          key="chart_q", label_visibility="collapsed" if ph else "visible").strip()
         c2.selectbox("📋 보드 종목에서 고르기", ordered, format_func=labels.get, key="chart_pick",
                      on_change=lambda: st.session_state.update(chart_code=st.session_state["chart_pick"]))
         if q:
@@ -7343,13 +7441,14 @@ def _render_chart_tab(df: pd.DataFrame, quotes: dict):
         if pd.notna(row.get("rs")):
             sub.append(f"RS {row['rs']:.0f}")
         sub.append(str(row["group"]))
-    st.markdown(
-        f'<div class="ch-head"><b>{html.escape(str(name))}</b><span class="ch-code">{html.escape(code)}</span>'
-        f'<span class="ch-px" style="color:{col}">{fmt_price(price, currency)}{unit}'
-        f'{f" <small>{chg:+.2f}%</small>" if chg is not None and pd.notna(chg) else ""}</span>'
-        f'<span class="ch-sub">{" · ".join(html.escape(x) for x in sub)}</span></div>', unsafe_allow_html=True)
-    candle_chart(code, currency, quote if data.is_kr(code) else None,
-                 row["high52"] if row is not None and pd.notna(row.get("high52")) else None, key="tabchart")
+    with (mid if ph else st.container()):
+        st.markdown(
+            f'<div class="ch-head"><b>{html.escape(str(name))}</b><span class="ch-code">{html.escape(code)}</span>'
+            f'<span class="ch-px" style="color:{col}">{fmt_price(price, currency)}{unit}'
+            f'{f" <small>{chg:+.2f}%</small>" if chg is not None and pd.notna(chg) else ""}</span>'
+            f'<span class="ch-sub">{" · ".join(html.escape(x) for x in sub)}</span></div>', unsafe_allow_html=True)
+        candle_chart(code, currency, quote if data.is_kr(code) else None,
+                     row["high52"] if row is not None and pd.notna(row.get("high52")) else None, key="tabchart")
 
 
 @st.fragment
@@ -14446,7 +14545,27 @@ HB_CSS = """<style>
 .stApp .nhl a{font-weight:800;color:var(--ink);text-decoration:none}.stApp .nhl a:hover{color:var(--pri-ink)}.nhl small{display:block;font-size:0.87rem;color:var(--sub)}
 .hb-ch{display:flex;flex-wrap:wrap;gap:.35rem}.hb-ch span{font-size:0.93rem;font-weight:700;color:var(--ink);background:#F3F4F8;border-radius:999px;padding:.2rem .65rem}.hb-ch b{color:#C0262E}
 @media(max-width:900px){.hb-2,.tg{grid-template-columns:minmax(0,1fr)}.hb-ix+.hb-ix{border-left:none;padding-left:0;border-top:1px solid var(--line);padding-top:.9rem;margin-top:.6rem}}
-@media(max-width:700px){[class*="st-key-hb_box_"]{padding:.9rem .85rem 1rem}.nhl .m{display:none}.nhl td,.nhl th{padding:.5rem .3rem}.wl-r{grid-template-columns:minmax(0,1fr) 52px 98px;gap:.4rem}.wl-r svg{width:60px}.hb-ix .t b{font-size:1.62rem}}
+.wl-m,.mo{display:none!important}.hb-h.one a{margin:0}
+.wl-r>div:first-child b,.nhl .l a{overflow:hidden;text-overflow:ellipsis}
+@media(max-width:700px){
+[class*="st-key-hb_box_"]{padding:1rem .9rem 1.05rem;gap:.75rem;border-radius:14px}
+.hb-h{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.1rem .5rem;align-items:baseline}.hb-h b{font-size:1.22rem}.hb-h span{grid-column:1/-1;grid-row:2;font-size:.82rem;line-height:1.4}.stApp .hb-h a{grid-column:2;grid-row:1;font-size:.88rem}
+.hb-h.one{display:block}
+.hb-ix .t{gap:.45rem}.hb-ix .t b{font-size:1.5rem}.hb-ix .t i{font-size:1.02rem}.hb-ix .t em{font-size:1.05rem;margin-left:auto}
+.hb-ix svg{height:54px;margin:.35rem 0 .45rem}.hb-say{font-size:.92rem;font-weight:600;color:var(--sub)}.hb-bl{font-size:.8rem;line-height:1.4}.hb-bl span{max-width:50%}.hb-bl span:only-child{max-width:none}
+.hb-ma{gap:.3rem;margin-top:.55rem}.hb-ma div{padding:.35rem .3rem;text-align:center;font-size:.76rem}.hb-ma b{font-size:.98rem}
+[class*="st-key-wl_sec_"]{border:0;padding:.2rem 0 0;border-radius:0}.hb-sec{font-size:1rem;background:#F3F4F8;border:0;border-radius:8px;padding:.4rem .6rem}.hb-sec small{font-size:.84rem}
+.wl-r{grid-template-columns:minmax(0,1fr) 58px 92px;gap:.1rem .5rem;padding:.7rem .3rem;border-radius:8px}.wl-r svg{width:58px;height:26px}
+.wl-r b{font-size:1.05rem}.wl-r>div:first-child b{display:block}.wl-r>div:first-child>small{display:none}.wl-r>div:first-child .hb-new{margin:.1rem 0 0}.wl-r .p b{font-size:1.05rem}.wl-r .p em{font-size:.95rem}
+.wl-r .wl-m{display:grid!important;grid-column:1/-1;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:.45rem;background:#F8F9FC;border-radius:8px;padding:.4rem 0}.wl-r.on .wl-m{background:#fff}
+.wl-m div{text-align:center;min-width:0}.wl-m div+div{border-left:1px solid var(--line)}.wl-m span{display:block;font-size:.72rem;color:var(--sub)}.wl-r .wl-m b{font-size:.88rem;font-weight:700;display:block;letter-spacing:-.03em}
+.st-key-wl_open{padding:.5rem 0 .9rem;gap:.6rem!important;border-bottom:2px solid var(--line)}.st-key-wl_open .wl-d{display:none}
+.s3{padding:.75rem .8rem}.s3 h5{font-size:.95rem!important}.s3 h5 small{display:block;margin:.1rem 0 0;font-size:.76rem}.s3 li{font-size:.93rem}
+.hb-ch{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -.9rem;padding:0 .9rem}.hb-ch span{flex:0 0 auto;font-size:.84rem}
+.stApp .nhl{table-layout:fixed;font-size:.98rem}.nhl .m{display:none}.nhl .mo{display:block!important}.nhl td,.nhl th{padding:.6rem .15rem;vertical-align:top}.nhl th:first-child{width:46%}.nhl th{white-space:normal;vertical-align:bottom}
+.nhl .l a{display:block;white-space:nowrap;font-size:1rem}.nhl .l small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.8rem}.nhl .l .hb-new{float:right;margin:.1rem 0 0 .3rem;font-size:.7rem}.nhl td small.mo{font-size:.86rem;font-weight:700}
+.tg-s{font-size:1.02rem}.tg .i b{font-size:1.02rem}.tg .i p{font-size:.93rem}
+}
 </style>"""
 
 
@@ -14675,7 +14794,13 @@ def _wl_rows(df: pd.DataFrame, histories: dict, quotes: dict) -> list[dict]:
             if price and cl:
                 cl = [*cl[:-1], price] if t.iloc[-1].date() == data.now_kst().date() else [*cl, price]
         s = data.trend_summary(fl.get(c))
-        out.append({**x, "price": price, "chg": chg, "hi": hi, "to_hi": (price / hi - 1) * 100 if price and hi else None, "new": bool(hi and (qq.get("high") or 0) >= hi * 0.9995 and dsh in (0, None)),
+        ex = {"rs": num("rs"), "lo": None, "m1": None, "m3": None, "ma60": None, "pace": None, "frg5": s.get("flow5_외국인"), "inst5": s.get("flow5_기관")}
+        if h is not None and len(h) and price:
+            c_ = h["close"].astype(float)
+            ex.update(lo=float(y["low"].min()), m1=(price / float(c_.iloc[-22]) - 1) * 100 if len(c_) > 22 else None, m3=(price / float(c_.iloc[-64]) - 1) * 100 if len(c_) > 64 else None,
+                      ma60=(price / float(c_.tail(60).mean()) - 1) * 100 if len(c_) >= 60 else None,
+                      pace=holdings.volume_pace(qq.get("volume"), _vol50(h), data.now_kst(), qq.get("status")))
+        out.append({**x, **ex, "price": price, "chg": chg, "hi": hi, "to_hi": (price / hi - 1) * 100 if price and hi else None, "new": bool(hi and (qq.get("high") or 0) >= hi * 0.9995 and dsh in (0, None)),
                     "spark": cl, "flow": fl.get(c), "fs": s, "q": q.get(c),
                     "f5": (s["flow5_외국인"] or 0) + (s["flow5_기관"] or 0) if s.get("flow5_외국인") is not None and s.get("flow5_기관") is not None else None})
     return out
@@ -14718,12 +14843,20 @@ def _wl_news(rows: list[dict]) -> dict:
     return swr(("wl_news", codes), 600, load, first_wait=False, empty={}) or {}
 
 
-def _wl_detail(r: dict, news: dict) -> None:
-    """고른 종목: 뉴스 3줄 · 수급 3줄."""
+def _wl_detail(r: dict, news: dict):
+    """고른 종목: 숫자 칸 → 1년 차트(자리만 돌려줘요) → 뉴스 3줄 · 수급 3줄."""
     e = html.escape
     st.markdown(f'<div class="wl-d"><b>{e(r["name"])}</b><span>{r["code"]} · {e(r["sector"])}</span>'
                 + (f'<b>{r["price"]:,.0f}원</b>{_pv(r["chg"])}' if r["price"] else "")
-                + (f'<span>52주 고점 {r["hi"]:,.0f}원</span>' if r["hi"] else "") + '</div>', unsafe_allow_html=True)
+                + '</div>', unsafe_allow_html=True)
+    slot = st.container() if _phone() else None              # 휴대폰: 차트가 맨 먼저
+    won = lambda v: "-" if v is None else f"{v:,.0f}"  # noqa: E731
+    st.markdown(_facts([
+        ("52주 고점", won(r["hi"]), None), ("고점 대비", _pctf(r["to_hi"]), r["to_hi"]), ("52주 저점", won(r["lo"]), None),
+        ("1개월", _pctf(r["m1"]), r["m1"]), ("3개월", _pctf(r["m3"]), r["m3"]), ("60일선 대비", _pctf(r["ma60"]), r["ma60"]),
+        ("RS", "-" if r["rs"] is None else f"{r['rs']:.0f}", None), ("거래량", "-" if r["pace"] is None else f"평소 {r['pace']:.1f}배", None),
+        ("외인+기관 5일", "-" if r["f5"] is None else homeboard._won(r["f5"]), r["f5"])]), unsafe_allow_html=True)
+    slot = slot or st.container()
     items, got = news.get(r["code"]) or [], r["code"] in news
     pick = homeboard.pick_news(items, r["name"])
     ai = _wl_ai(r["code"], r["name"], items)
@@ -14738,6 +14871,12 @@ def _wl_detail(r: dict, news: dict) -> None:
     f = "<ol>" + "".join(f"<li>{e(x)}</li>" for x in fl) + "</ol>" if fl else "<p>수급을 받는 중이거나 아직 없는 종목이에요.</p>"
     st.markdown(f'<div class="hb-2" style="gap:.7rem"><div class="s3"><h5>뉴스 3줄<small>{"AI 요약 · 기사 제목과 앞부분 기준" if ai else "네이버 증권 최신 기사"}</small></h5>{n}</div>'
                 f'<div class="s3"><h5>수급 3줄<small>순매수 수량×종가로 계산한 추정 금액</small></h5>{f}</div></div>', unsafe_allow_html=True)
+    return slot
+
+
+def _wl_cells(r: dict) -> str:
+    """휴대폰 목록의 둘째 줄: 모든 종목이 같은 자리에 같은 숫자."""
+    return ('<div class="wl-m">' + "".join(f'<div><span>{k}</span><b{"" if not s or pd.isna(s) else f" style=color:{UP if s > 0 else DOWN}"}>{v}</b></div>' for k, v, s in r) + "</div>")
 
 
 def _hb_watch(df: pd.DataFrame, histories: dict, quotes: dict):
@@ -14745,7 +14884,7 @@ def _hb_watch(df: pd.DataFrame, histories: dict, quotes: dict):
     ss = st.session_state
     a, b = st.columns([4, 1], vertical_alignment="center")
     with a:
-        _hb_head("관심종목", "종목을 누르면 아래에 뉴스·수급 3줄과 차트가 나와요")
+        _hb_head("관심종목", "종목을 누르면 1년 차트와 뉴스·수급이 나와요")
     if b.button("닫기" if ss.get("wl_edit") else "종목 편집", key="wl_edit_go", icon=":material/close:" if ss.get("wl_edit") else ":material/edit:", width="stretch"):
         ss["wl_edit"] = not ss.get("wl_edit")
         _rerun_frag()
@@ -14764,7 +14903,8 @@ def _hb_watch(df: pd.DataFrame, histories: dict, quotes: dict):
     secs: dict = {}
     for r in rows:
         secs.setdefault(r["sector"], []).append(r)
-    cols = st.columns(min(3, max(2, len(secs))), gap="small")
+    ph, slot, news = _phone(), None, _wl_news(rows)
+    cols = [st.container()] if ph else st.columns(min(3, max(2, len(secs))), gap="small")
     hgt = [0] * len(cols)
     for i, (sec_, rs) in enumerate(secs.items()):
         k = hgt.index(min(hgt))                         # 가장 짧은 줄에 넣어 높이를 맞춰요
@@ -14779,11 +14919,15 @@ def _hb_watch(df: pd.DataFrame, histories: dict, quotes: dict):
                         f'<div class="wl-r{" on" if r["code"] == ss["wl_sel"] else ""}"><div><b>{html.escape(r["name"])}</b>{"<span class=hb-new>오늘 신고가</span>" if r["new"] else ""}'
                         f'<small>{" · ".join(x for x in sub if x) or "자료를 받는 중"}</small></div>'
                         f'<div>{_hb_line(r["spark"], [], _sign_color(r["spark"][-1] - r["spark"][0]), 84, 30) if len(r["spark"]) > 1 else ""}</div>'
-                        f'<div class="p"><b>{fmt_price(r["price"], "KRW")}</b><em>{_pv(r["chg"])}</em></div></div>', unsafe_allow_html=True)
+                        f'<div class="p"><b>{fmt_price(r["price"], "KRW")}</b><em>{_pv(r["chg"])}</em></div>'
+                        + _wl_cells([("고점 대비", _pctf(r["to_hi"]), r["to_hi"]), ("1개월", _pctf(r["m1"]), r["m1"]), ("RS", "-" if r["rs"] is None else f"{r['rs']:.0f}", None),
+                                     ("외인+기관", "-" if r["f5"] is None else homeboard._won(r["f5"]), r["f5"])]) + '</div>', unsafe_allow_html=True)
                     st.button(f"{r['name']} 자세히 보기", key=f"wlb_{r['code']}", on_click=lambda c=r["code"]: ss.update(wl_sel=c))
+                if ph and r["code"] == ss["wl_sel"]:            # 휴대폰: 누른 종목 바로 아래에 펼쳐요
+                    with st.container(key="wl_open"):
+                        slot = _wl_detail(r, news)
     sel = next(r for r in rows if r["code"] == ss["wl_sel"])
-    _wl_detail(sel, _wl_news(rows))
-    return st.container(), sel
+    return slot if ph else _wl_detail(sel, news), sel
 
 
 # ── ③ 텔레그램 ──
@@ -14870,19 +15014,23 @@ def _hb_wait() -> None:
 
 def _hb_chart(r: dict) -> None:
     """홈용 작은 차트. 그리기 도구가 있는 큰 차트는 종목 차트 화면에."""
-    a, b = st.columns([1.2, 2], vertical_alignment="center")
-    tf = a.segmented_control("봉 종류", list(data.CHART_TF), default="일봉", key="hb_tf", label_visibility="collapsed") or "일봉"
-    b.markdown(f'<div class="hb-h"><a href="?chart={html.escape(r["code"])}" target="_self">차트 크게 보기 →</a></div>', unsafe_allow_html=True)
+    ph = _phone()
+    with st.container(key="hb_tf_row", horizontal=True, vertical_alignment="center", horizontal_alignment="distribute"):
+        tf = st.segmented_control("봉 종류", list(data.CHART_TF), default="일봉", key="hb_tf", label_visibility="collapsed") or "일봉"
+        st.markdown(f'<div class="hb-h one"><a href="?chart={html.escape(r["code"])}" target="_self">크게 보기 →</a></div>', unsafe_allow_html=True, width="content")
     bars = load_chart(r["code"], tf)
     if bars is None or bars.empty:
         st.caption("봉 데이터를 받지 못했어요. 잠시 뒤 다시 받아요.")
         return
     bars = data.chart_with_live(bars, r["q"], tf)
-    fig = candle_fig(bars, tf, {"일봉": 126, "주봉": 104, "월봉": 60}[tf], True, True, r["hi"], "KRW", False)
-    fig.update_layout(height=400, margin=dict(l=4, r=4, t=58, b=42), legend=dict(font=dict(size=11), y=1.02, yanchor="bottom", bgcolor="rgba(0,0,0,0)"))
-    fig.layout.annotations = ()                              # 글자가 겹치지 않게(52주 고점 값은 위 제목 줄에)
-    fig.update_xaxes(tickmode="auto", tickvals=None, nticks=3, tickangle=0)
-    fig.update_yaxes(title_text="")
+    fig = candle_fig(bars, tf, {"일봉": 250, "주봉": 104, "월봉": 120}[tf], True, True, r["hi"], "KRW", False)     # 어느 봉이든 1년 이상
+    _fig_phone(fig, 340 if ph else 460)
+    if not ph:
+        fig.update_xaxes(tickfont=dict(size=12), nticks=8)
+        fig.update_yaxes(tickfont=dict(size=12))
+        fig.update_layout(margin=dict(l=4, r=fig.layout.margin.r + 34, t=8, b=46))      # PC는 카드 여백만큼 더
+    fig.update_layout(dragmode=False)                        # 차트 위에서 손가락으로 쓸어도 화면이 내려가게
+    st.markdown(_ma_legend(tf), unsafe_allow_html=True)
     st.plotly_chart(fig, key="hb_fig", config={"displayModeBar": False, "scrollZoom": False})
 
 
@@ -14917,11 +15065,11 @@ def _hb_newhigh(df: pd.DataFrame, histories: dict, quotes: dict) -> None:
             st.markdown('<div class="hb-ch">' + "".join(f"<span>{html.escape(n)} <b>{c}</b></span>" for n, c in top.head(8).items()) + '</div>', unsafe_allow_html=True)
         f1 = lambda a, s="": "-" if a is None or pd.isna(a) else f"{a:.1f}{s}"  # noqa: E731
         N = 20
-        st.markdown('<table class="nhl"><tr><th class="l">종목</th><th>현재가</th><th>등락률</th><th class="m">직전 52주 고점</th><th>고점 대비</th><th class="m">거래대금</th><th class="m">RS</th></tr>' + "".join(
+        st.markdown('<table class="nhl"><tr><th class="l">종목</th><th>현재가</th><th class="m">등락률</th><th class="m">직전 52주 고점</th><th>고점 대비<small class="mo">거래대금</small></th><th class="m">거래대금</th><th class="m">RS</th></tr>' + "".join(
             f'<tr><td class="l"><a href="?chart={html.escape(str(r["code"]))}" target="_self">{html.escape(str(r["name"]))}</a>'
             f'{"<span class=hb-new>역사적</span>" if r.get("nh_kind") == "역사적" else ""}<small>{html.escape(str(r["group"] or ""))}</small></td>'
-            f'<td>{r["nh_price"]:,.0f}</td><td><b>{_pv(r["change"])}</b></td><td class="m">{r["ref_high"]:,.0f}</td>'
-            f'<td>{_pv((r["nh_price"] / r["ref_high"] - 1) * 100 if r["ref_high"] else None)}</td>'
+            f'<td>{r["nh_price"]:,.0f}<small class="mo">{_pv(r["change"])}</small></td><td class="m"><b>{_pv(r["change"])}</b></td><td class="m">{r["ref_high"]:,.0f}</td>'
+            f'<td>{_pv((r["nh_price"] / r["ref_high"] - 1) * 100 if r["ref_high"] else None)}<small class="mo">{_tv_eok(r["tv_today"])}</small></td>'
             f'<td class="m">{_tv_eok(r["tv_today"])}<small>평소의 {f1(r["tv_ratio"], "배")}</small></td><td class="m">{_n(r["rs"])}</td></tr>'
             for r in t.head(N).to_dict("records")) + '</table>', unsafe_allow_html=True)
         if len(t) > N:
@@ -16461,7 +16609,7 @@ def render_list(df, histories, quote_error, shares_store, fins_all=None):
         st.info("조건에 맞는 종목이 없어요. 왼쪽 필터를 넓혀 보세요.")
     else:
         if len(f) > 300:        # (속도) 전체 종목이면 표를 나눠서 그려요
-            c1, c2, c3 = st.columns([1.3, 1, 2])
+            c1, c2, c3 = st.container(key="list_ctl").columns([1.3, 1, 2])
             sort_by = c1.selectbox("정렬", ["신고가 가까운 순", "등락률 높은 순", "거래대금 많은 순", "평소 대비 거래 많은 순",
                                           "RS 높은 순", "시가총액 큰 순"], key="list_sort")
             size = c2.selectbox("한 번에", [100, 200, 300], index=0, key="list_size")
@@ -16471,7 +16619,7 @@ def render_list(df, histories, quote_error, shares_store, fins_all=None):
             f = f.assign(_k=pd.to_numeric(f[col], errors="coerce")).sort_values("_k", ascending=asc,
                                                                                  na_position="last").drop(columns="_k")
             pages = max(1, -(-len(f) // size))
-            page = c3.number_input(f"쪽 (전체 {len(f):,}종목 · {pages}쪽)", 1, pages, 1, key="list_page")
+            page = c3.number_input(f"쪽 (전체 {pages}쪽)" if _phone() else f"쪽 (전체 {len(f):,}종목 · {pages}쪽)", 1, pages, 1, key="list_page")
             f = f.iloc[(page - 1) * size: page * size]
         f = _attach_flows(f)
         with st.container(key="desk_table"):

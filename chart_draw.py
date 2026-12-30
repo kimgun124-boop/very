@@ -36,8 +36,10 @@ _HTML = r"""<!doctype html><html lang="ko" translate="no"><head><meta charset="u
  .sw.on{box-shadow:0 0 0 2px #5B47F5}
  #hint{font-size:12px;color:#7A8A94;height:18px;line-height:18px;padding:2px 4px 0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
  #gd{width:100%}
+ .ph .b{padding:7px 10px;font-size:12px} .ph #hint{font-size:11px} .ph .modebar{display:none}
 </style></head><body>
 <div id="bar">
+ <span class="b" data-t="view" id="v0">보기</span>
  <span class="b on" data-t="pan">✋ 이동</span>
  <span class="b" data-t="hline">━ 수평선</span>
  <span class="b" data-t="line">╱ 추세선</span>
@@ -56,9 +58,11 @@ _HTML = r"""<!doctype html><html lang="ko" translate="no"><head><meta charset="u
 const CFG = __CFG__;
 const FIG = __FIG__;
 function boot(){
+ if(CFG.phone){ document.querySelector('.b[data-t="pan"]').textContent='확대'; document.body.classList.add('ph'); } else document.getElementById('v0').remove();
  const gd = document.getElementById('gd');
  const HINTS = {
-  pan:'드래그로 옮기고, 휠·두 손가락으로 확대해요. 그린 선은 눌러서 끌면 옮겨져요.',
+  view:'차트를 누르면 그날 값이 보이고, 쓸어내리면 화면이 내려가요.',
+  pan:CFG.phone ? '두 손가락으로 키우고 한 손가락으로 옮겨요.' : '드래그로 옮기고, 휠·두 손가락으로 확대해요. 그린 선은 눌러서 끌면 옮겨져요.',
   hline:'차트를 탭(클릭)하면 그 가격에 1자 수평선이 그어져요. 선을 끌면 위아래로 옮겨져요.',
   line:'시작점에서 끝점까지 드래그하면 직선이 그어져요.',
   pen:'드래그하는 대로 형광펜이 칠해져요.',
@@ -172,7 +176,7 @@ function boot(){
   const ns = {pen:{line:{color:col.pen, width:16}, opacity:0.45, fillcolor:'rgba(0,0,0,0)'},
               rect:{line:{width:0}, fillcolor:col.pen, opacity:0.32},
               line:{line:{color:col.line, width:2}, opacity:1}}[t];
-  const dm = {line:'drawline', pen:'drawopenpath', rect:'drawrect'}[t] || 'pan';
+  const dm = {line:'drawline', pen:'drawopenpath', rect:'drawrect'}[t] || (t==='view' ? false : 'pan');
   const u = {dragmode:dm}; if(ns) u.newshape = ns;
   Plotly.relayout(gd, u);
   drawSwatches();
@@ -256,7 +260,7 @@ function boot(){
    if(busy) return;
    if(Object.keys(ev).some(k=>k.indexOf('shapes')===0)) syncFromLayout();
   });
-  setTool('pan');
+  setTool(CFG.phone ? 'view' : 'pan');
  });
 }
 function load(srcs){
@@ -270,7 +274,7 @@ load(['https://cdn.jsdelivr.net/npm/plotly.js-dist-min@__VER__/plotly.min.js',
 </script></body></html>"""
 
 
-def render(fig, code: str, tf: str, currency: str = "KRW", key: str = "cc") -> bool:
+def render(fig, code: str, tf: str, currency: str = "KRW", key: str = "cc", phone: bool = False) -> bool:
     """그림 도구가 붙은 차트를 그려요. 실패하면 False(그때는 원래 st.plotly_chart로 그려요)."""
     try:
         import streamlit.components.v1 as components
@@ -279,7 +283,7 @@ def render(fig, code: str, tf: str, currency: str = "KRW", key: str = "cc") -> b
     if components is None and not hasattr(st, "iframe"):
         return False
     dec = 0 if currency in ("KRW", "JPY") else 2
-    cfg = {"code": str(code), "tf": tf, "dec": dec, "krx": currency == "KRW", "key": key}
+    cfg = {"code": str(code), "tf": tf, "dec": dec, "krx": currency == "KRW", "key": key, "phone": phone}
     # Streamlit 화면은 축 글자 자리(여백)를 알아서 넓혀 줬는데, 직접 그릴 때는 직접 켜야 날짜·가격 글자가 안 잘려요
     import copy
     fig = copy.deepcopy(fig)
