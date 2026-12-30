@@ -8,4 +8,4 @@ yfinance
 openpyxl
 streamlit-paste-button
 cryptography
-# 2026-12-23 서버 새로 켜기(메모리 비우기)
+# 2026-12-30 서버 새로 켜기(비밀번호 막힘 풀기 · 주인 요청)
