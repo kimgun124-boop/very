@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 from cryptography.fernet import Fernet, InvalidToken
 
-PORTS_VERSION = "2026-12-30-p3"
+PORTS_VERSION = "2026-12-30-p4"
 KST = timezone(timedelta(hours=9))
 REPO, BRANCH, PATH = "kimgun124-boop/very", "ports", "user_ports.json"
 BASE_STOP, TARGET_R, BE_R = 8.0, 3.0, 2.0
@@ -607,3 +607,43 @@ def add_trade(store: dict, t: dict) -> tuple[list, list] | str | None:
         return f"{t['who']} 장부에 {t['name']}은(는) {have:,}주뿐이라 {t['qty']:,}주 매도를 적지 않았어요"
     store["trades"].append(t)
     return before, before + [t]
+
+
+# ─────────────────────────── 앱에서 표로 고치기 ───────────────────────────
+def oversold(trades: list[dict]) -> str | None:
+    """갖고 있던 것보다 많이 판 줄이 있으면 이유 글."""
+    have: dict[str, int] = {}
+    for t in sorted(trades, key=lambda t: t["date"]):
+        q = int(t["qty"])
+        if t["side"] == "sell" and q > have.get(t["code"], 0):
+            return f"{t['date']} {t['name']} {q:,}주 매도: 그때 갖고 있던 건 {have.get(t['code'], 0):,}주예요"
+        have[t["code"]] = have.get(t["code"], 0) + (q if t["side"] == "buy" else -q)
+    return None
+
+
+def apply_edits(store: dict, who: str, edits: dict[str, dict], adds: list[dict], dels: set[str]) -> str | None:
+    """고친 줄·더한 줄·지운 줄만 장부에 반영해요(그사이 카톡으로 들어온 기록은 그대로). 안 되면 이유 글, 되면 None."""
+    old = [t for t in store["trades"] if t["who"] == who]
+    new = [{**t, **edits.get(t["id"], {})} for t in old if t["id"] not in dels] + adds
+    bad = oversold(new)
+    if bad:
+        return bad
+    if len(store["trades"]) - len(old) + len(new) > MAX_TRADES:
+        return "장부가 가득 찼어요"
+    if new != old:
+        store.setdefault("undo_edit", {})[who] = {"old": old, "after": [t["id"] for t in new]}
+        store["trades"] = [t for t in store["trades"] if t["who"] != who] + new
+    return None
+
+
+def undo_edit(store: dict, who: str) -> bool:
+    """앱에서 마지막으로 고친 것을 되돌려요. 그 뒤에 새로 들어온 기록은 남겨요. 한 번 더 누르면 다시 고친 상태로 돌아가요."""
+    u = (store.get("undo_edit") or {}).get(who)
+    if not u:
+        return False
+    cur = [t for t in store["trades"] if t["who"] == who]
+    known = set(u["after"]) | {t["id"] for t in u["old"]}
+    new = u["old"] + [t for t in cur if t["id"] not in known]
+    store["undo_edit"][who] = {"old": cur, "after": [t["id"] for t in new]}
+    store["trades"] = [t for t in store["trades"] if t["who"] != who] + new
+    return True

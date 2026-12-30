@@ -303,10 +303,10 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "kangto": ("KT5_VERSION", "bf_market", "bf_scan", "bf_sim", "env_sim", "bo_quality", "bo_scan", "bo_reason", "weekly_trend"),
             "zongbae": ("ZB_VERSION", "VIEWS", "checks", "verdict", "candidates", "market_type", "summary_line"),
             "gq": ("QUOTES_VERSION", "today_quote", "load", "CAT_COLOR"),
-            "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "ports": ("PORTS_VERSION", "Remote", "position", "atr20", "add_trade", "summary", "curve", "findings"), "bt": ("FORMAT", "load", "situation", "sit_feats"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
+            "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "ports": ("PORTS_VERSION", "Remote", "position", "atr20", "add_trade", "summary", "curve", "findings", "apply_edits"), "bt": ("FORMAT", "load", "situation", "sit_feats"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
             "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "homeboard": ("HOMEBOARD_VERSION", "index_pos", "day_posts", "ai_stories"), "guard": ("GUARD_VERSION", "kind", "hit", "JS"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
-            "nav": ("NAV_VERSION", "2026-12-30-nav12"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-30-h1"), "ports": ("PORTS_VERSION", "2026-12-30-p3"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
+            "nav": ("NAV_VERSION", "2026-12-30-nav12"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-30-h1"), "ports": ("PORTS_VERSION", "2026-12-30-p4"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
             "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9p2")}
 
 
@@ -5868,6 +5868,131 @@ def _port_pin_form(store: dict):
                     st.success("저장했어요. 이제 이 비밀번호로 포트폴리오가 열려요.")
 
 
+def _ports_edit(store: dict, who: str, quotes: dict, head: bool = True) -> None:
+    """매매 기록을 표에서 바로 고치기: 날짜·구분·종목·가격·수량 수정, 줄 추가·삭제, 되돌리기. 포트폴리오를 연 사람이면 누구나."""
+    ss = st.session_state
+    if head:
+        st.markdown('<div class="pt"><h4>기록 고치기</h4></div>', unsafe_allow_html=True)
+    n = ss.setdefault("ports_ed_n", 0)
+    key, bkey = f"ports_ed_{who}_{n}", f"ports_base_{who}"
+    pend = ss.get(key) or {}
+    if not any(pend.get(k) for k in ("edited_rows", "added_rows", "deleted_rows")) or bkey not in ss:
+        ss[bkey] = sorted((t for t in store["trades"] if t["who"] == who), key=lambda t: t["date"], reverse=True)   # 고치는 중에는 표가 바뀌지 않게 붙잡아 둬요
+    base = ss[bkey]
+    with st.container():                                  # 알림이 생기고 사라져도 아래 칸들이 다시 그려지지 않게 자리를 고정
+        if ss.get("ports_ed_msg"):
+            ok, m = ss.pop("ports_ed_msg")
+            if ok:
+                st.success(m)
+            else:
+                st.error(m)
+    today = data.now_kst().date()
+    tab = pd.DataFrame({"날짜": pd.Series([pd.Timestamp(t["date"]).date() for t in base], dtype="object"), "구분": pd.Series(["매수" if t["side"] == "buy" else "매도" for t in base], dtype="object"),
+                        "종목": pd.Series([t["name"] for t in base], dtype="object"), "가격": pd.Series([float(t["price"]) for t in base], dtype="float64"),
+                        "수량": pd.Series([int(t["qty"]) for t in base], dtype="Int64")})
+    st.data_editor(tab, key=key, num_rows="dynamic", hide_index=True, width="stretch", row_height=42, column_config={
+        "날짜": st.column_config.DateColumn(format="YYYY-MM-DD", max_value=today, default=today, required=True),
+        "구분": st.column_config.SelectboxColumn(options=["매수", "매도"], default="매수", required=True),
+        "종목": st.column_config.TextColumn(help="종목 이름이나 6자리 코드", required=True),
+        "가격": st.column_config.NumberColumn(min_value=1, format="localized", required=True),
+        "수량": st.column_config.NumberColumn(min_value=1, step=1, format="localized", required=True)})
+    st.markdown('<div class="pt s">칸을 두 번 누르면 고칠 수 있고, 맨 아래 빈 줄에 쓰면 새 기록이 돼요. 지우려면 왼쪽 네모를 고르고 표 위 휴지통을 누르세요. 저장해야 반영돼요.</div>', unsafe_allow_html=True)
+    pend = ss.get(key) or {}
+    dirty = any(pend.get(k) for k in ("edited_rows", "added_rows", "deleted_rows"))
+    c1, c2, _ = st.columns([1.2, 1.2, 2.6])
+    if c1.button("저장", type="primary" if dirty else "secondary", key="ports_ed_save", width="stretch", disabled=not dirty):
+        err = _ports_edit_save(who, base, pend, quotes)
+        ss["ports_ed_msg"] = (not err, err or "저장했어요.")
+        if not err:
+            ss["ports_ed_n"] = n + 1
+        _rerun_frag()
+    if (store.get("undo_edit") or {}).get(who) and c2.button("방금 고친 것 되돌리기", key="ports_ed_undo", width="stretch"):
+        out, err = _ports_update(lambda s: ports.undo_edit(s, who))
+        ss["ports_ed_msg"] = (not err, err or "되돌렸어요. 한 번 더 누르면 고친 상태로 돌아가요.")
+        ss["ports_ed_n"] = n + 1
+        _rerun_frag()
+    _ports_one(who, base, quotes)
+
+
+def _ports_one(who: str, base: list[dict], quotes: dict) -> None:
+    """휴대폰용: 기록 한 건을 골라 큰 칸에서 고치기·지우기, 또는 새로 더하기."""
+    ss = st.session_state
+    with st.container(border=True, key="ports_one"):
+        st.markdown('<div class="pt"><b>한 건씩 고치기 · 더하기</b> <small>휴대폰에서는 이쪽이 편해요</small></div>', unsafe_allow_html=True)
+        ids = {t["id"]: t for t in base}
+        pick = st.selectbox("고칠 기록", ["", *ids], key=f"ports_one_{who}_{ss.get('ports_ed_n', 0)}", format_func=lambda i: "새 기록 더하기" if not i else
+                            f"{ids[i]['date'][5:]} {ids[i]['name']} {ids[i]['price']:,.0f}원 {ids[i]['qty']:,}주 {'매수' if ids[i]['side'] == 'buy' else '매도'}")
+        t = ids.get(pick)
+        k = f"{who}_{pick}_{ss.get('ports_ed_n', 0)}"
+        with st.form(f"ports_onef_{k}", border=False):
+            c = st.columns([2, 1, 1.2, 1, 1.2])
+            row = {"종목": c[0].text_input("종목명 또는 코드", t["name"] if t else "", key=f"po_nm_{k}"),
+                   "구분": c[1].selectbox("구분", ["매수", "매도"], index=int(bool(t) and t["side"] == "sell"), key=f"po_sd_{k}"),
+                   "가격": c[2].number_input("가격", min_value=0, step=100, value=int(t["price"]) if t else 0, key=f"po_px_{k}"),
+                   "수량": c[3].number_input("수량", min_value=0, step=1, value=int(t["qty"]) if t else 0, key=f"po_qt_{k}"),
+                   "날짜": c[4].date_input("날짜", value=pd.Timestamp(t["date"]).date() if t else data.now_kst().date(), max_value=data.now_kst().date(), key=f"po_dt_{k}")}
+            b = st.columns(2)
+            go = b[0].form_submit_button("고친 내용 저장" if t else "더하기", type="primary", width="stretch")
+            rm = b[1].form_submit_button("이 기록 지우기", width="stretch", disabled=not t)
+        if go or rm:
+            i = next((n for n, x in enumerate(base) if x["id"] == pick), 0)
+            err = _ports_edit_save(who, base, {"deleted_rows": [i]} if rm else {"edited_rows": {i: row}} if t else {"added_rows": [row]}, quotes)
+            ss["ports_ed_msg"] = (not err, err or ("지웠어요." if rm else "저장했어요."))
+            if not err:
+                ss["ports_ed_n"] = ss.get("ports_ed_n", 0) + 1
+            _rerun_frag()
+
+
+def _ports_edit_save(who: str, base: list[dict], pend: dict, quotes: dict) -> str:
+    """표에서 바뀐 줄만 검사해 저장. 문제가 있으면 그 글, 없으면 빈 글(하나라도 틀리면 아무것도 저장하지 않아요)."""
+    known = {ports.norm(t["name"]): (t["code"], t["name"]) for t in base}
+
+    def fix(row: dict, old: dict | None) -> dict | str:
+        d = str(row.get("날짜") or (old or {}).get("date") or data.now_kst().date())[:10]
+        nm = str(row["종목"] or "").strip() if "종목" in row else (old or {}).get("name", "")
+        px, qt = row.get("가격", (old or {}).get("price")), row.get("수량", (old or {}).get("qty"))
+        side = {"매수": "buy", "매도": "sell"}.get(row.get("구분"), (old or {}).get("side") or "buy")
+        if not nm or not px or not qt or float(px) <= 0 or int(qt) <= 0:
+            return f"{nm or '새 줄'}: 종목·가격·수량을 모두 채워 주세요."
+        if d > str(data.now_kst().date()):
+            return f"{nm}: 날짜가 오늘보다 뒤예요."
+        if old and nm == old["name"]:
+            hit = (old["code"], old["name"])
+        else:
+            hit = known.get(ports.norm(nm))
+            if not hit:
+                hit, cand = ports.resolve(nm, naver_search)
+                if not hit:
+                    return f"'{nm}' 종목을 못 찾았어요." + (f" 혹시 {' · '.join(cand)}?" if cand else "")
+        out = {"date": d, "side": side, "code": hit[0], "name": hit[1], "price": float(px), "qty": int(qt)}
+        if not old or d != old["date"] or hit[0] != old["code"]:          # 날짜나 종목이 바뀌면 손절폭(ATR)도 그날 것으로
+            out["atr"] = ports.atr20(_ports_bars(hit[0], quotes), d)
+        return out
+
+    edits, adds = {}, []
+    dels = {base[int(i)]["id"] for i in pend.get("deleted_rows") or [] if int(i) < len(base)}
+    try:
+        for i, row in (pend.get("edited_rows") or {}).items():
+            t = base[int(i)]
+            if t["id"] in dels:
+                continue
+            r = fix(row, t)
+            if isinstance(r, str):
+                return r
+            edits[t["id"]] = r
+        for row in pend.get("added_rows") or []:
+            if not any(row.get(k) for k in ("종목", "가격", "수량")):
+                continue                                                  # 아무것도 안 쓴 빈 줄
+            r = fix(row, None)
+            if isinstance(r, str):
+                return r
+            adds.append({"id": uuid.uuid4().hex[:16], "time": f"{data.now_kst():%H:%M}", "who": who, "by": "앱", "src": "앱", **r})
+    except ports.StoreError as e:
+        return str(e)
+    out, err = _ports_update(lambda s: ports.apply_edits(s, who, edits, adds, dels))
+    return err or out or ""
+
+
 @st.fragment
 def render_ports_tab(quotes: dict, home: bool = False):
     """👥 포트폴리오: 카톡방에 적은 매매 — 두 사람 비교 · 이름별 상세. home=True면 홈에 비교 카드만."""
@@ -5929,6 +6054,8 @@ def _ports_body(quotes: dict, home: bool):
         _ports_compare(store, S, bars_of)
         if any(s["unpriced"] for s in S):
             st.caption("현재가를 못 받은 종목은 평가금액과 수익에서 뺐어요.")
+        st.markdown('<div class="pt"><h4>기록 고치기</h4></div>', unsafe_allow_html=True)
+        _ports_edit(store, st.segmented_control("누구 기록", pair, default=pair[0], required=True, key="ports_edit_who", label_visibility="collapsed"), q, head=False)
         return
     who = view
     s = ports.summary(store, who, bars_of)
@@ -5942,52 +6069,7 @@ def _ports_body(quotes: dict, home: bool):
     else:
         st.info(f"{who} 보유 종목이 없어요. 카톡방에 '삼성전자 70000원 10주 매수'처럼 적으면 여기에 나와요.")
 
-    with st.expander("직접 적기"):
-        with st.form("ports_add", clear_on_submit=True):
-            c = st.columns([2, 1, 1.2, 1, 1.2])
-            nm = c[0].text_input("종목명 또는 코드")
-            sd = c[1].selectbox("구분", ["매수", "매도"])
-            px = c[2].number_input("가격", min_value=0, step=100)
-            qt = c[3].number_input("수량", min_value=0, step=1)
-            dy = c[4].date_input("날짜", value=data.now_kst().date(), max_value=data.now_kst().date())
-            go = st.form_submit_button("기록하기", type="primary")
-        if go:
-            try:
-                hit, cand = ports.resolve(nm.strip(), naver_search) if nm.strip() else (None, [])
-            except ports.StoreError as e:
-                hit, cand = None, [str(e)]
-            if not hit or px <= 0 or qt <= 0:
-                st.error("종목명·가격·수량을 확인해 주세요." + (f" 혹시 {' · '.join(cand)}?" if cand else ""))
-            else:
-                t = {"id": uuid.uuid4().hex[:16], "date": str(dy), "time": f"{data.now_kst():%H:%M}", "who": who,
-                     "side": "buy" if sd == "매수" else "sell", "code": hit[0], "name": hit[1], "price": float(px), "qty": int(qt),
-                     "atr": ports.atr20(_ports_bars(hit[0], q), str(dy)), "by": "앱", "src": "앱"}
-                out, err = _ports_update(lambda s: ports.add_trade(s, t))
-                if err or isinstance(out, str):
-                    st.error(err or out)
-                else:
-                    _rerun_frag()
-
-    mine = [t for t in store["trades"] if t["who"] == who][::-1]
-    with st.expander(f"매매 기록 {len(mine)}건"):
-        if mine:
-            st.dataframe(pd.DataFrame([{"날짜": t["date"], "시각": t.get("time") or "", "구분": "매수" if t["side"] == "buy" else "매도",
-                                        "종목": t["name"], "가격": f"{t['price']:,.0f}", "수량": f"{t['qty']:,}", "적은 사람": t.get("by") or ""}
-                                       for t in mine]), hide_index=True, width="stretch")
-            c1, c2 = st.columns([3, 1])
-            pick = c1.selectbox("지울 기록", [t["id"] for t in mine], index=None, placeholder="잘못 적은 기록 고르기", key="ports_del",
-                                label_visibility="collapsed", format_func=lambda i: next(
-                                    f"{t['date']} {t['name']} {t['price']:,.0f}원 {t['qty']:,}주 {'매수' if t['side'] == 'buy' else '매도'}"
-                                    for t in mine if t["id"] == i))
-            if c2.button("지우기", key="ports_del_go", width="stretch", disabled=pick is None):
-                _, err = _ports_update(lambda s: s.update(trades=[t for t in s["trades"] if t["id"] != pick]))
-                if err:
-                    st.error(err)
-                else:
-                    st.session_state.pop("ports_del", None)
-                    _rerun_frag()
-        else:
-            st.caption("아직 기록이 없어요.")
+    _ports_edit(store, who, q)
 
 
 # ─────────────────────────── 👀 보유 살피기 ───────────────────────────
@@ -15698,7 +15780,7 @@ NAV_DESC = {
     "🔥 섹터 강세": "규칙을 통과한 주도섹터와 오늘 돈이 몰린 섹터 + 📅 1월 효과(1월 강세 업종 → 상반기)", "🧭 매매 판단": "국면 → 60일선 → 주도섹터 → 종목 → 리스크 순서로 지금 살지 말지",
     "📋 리스트": "코스피·코스닥 전 종목(사이드바에서 내 보드만도 가능) — 현재가·신고가 거리·수급", "⭐ 내 종목": "내(친구) 관심종목과 포트폴리오",
     "🕯️ 차트": "종목 검색 → 일·주·월봉 차트", "📥 리포트": "리포트를 넣으면 종목이 보드에 반영",
-    "👥 포트폴리오": "카톡방에 적은 매매를 이름별로 — 평단·손절가·익절가",
+    "👥 포트폴리오": "두 사람 수익 비교 · 매매 분석 · 기록 고치기",
     "💼 내 보유": "보유 종목을 내 원칙으로 점검", "👀 보유 살피기": "보유 종목 실시간 수급·뉴스 + AI 판단",
     "🏁 신고가 후보": "넥장까지 반영한 진짜 돌파·찍고 밀림", "🏔️ 신고가": "역사적·52주 신고가를 섹터별로",
     "🆕 신규상장": "최근 1년 신규상장(KIND 공식) — 공모가·상장 후 고점 돌파",
