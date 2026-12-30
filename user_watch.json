@@ -24,6 +24,11 @@
    "code": "347700",
    "name": "스피어",
    "sector": "우주 특수합금"
+  },
+  {
+   "code": "218410",
+   "name": "RFHIC",
+   "sector": "우주 통신·배터리"
   }
  ],
  "channels": [
