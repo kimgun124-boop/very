@@ -1,0 +1,28 @@
+{
+ "stocks": [
+  {
+   "code": "437730",
+   "name": "삼현",
+   "sector": "로봇"
+  },
+  {
+   "code": "468530",
+   "name": "프로티나",
+   "sector": "바이오·헬스케어"
+  }
+ ],
+ "channels": [
+  {
+   "id": "HANAStrategy",
+   "name": "하나증권 투자전략"
+  },
+  {
+   "id": "maddingStock",
+   "name": "스탁이지"
+  },
+  {
+   "id": "awake_schedule",
+   "name": "AWAKE"
+  }
+ ]
+}
