@@ -39,7 +39,7 @@ import chatlog
 import kakao_send as ks
 import ports
 
-VERSION = "2026-12-30d"
+VERSION = "2026-12-30e"
 CONF, STATE = os.path.join(HERE, "bot_config.json"), os.path.join(HERE, "bot_state.json")
 ks.LOG = os.path.join(HERE, "kakao_bot.log")
 log = ks.log
@@ -502,9 +502,10 @@ def install() -> int:
     exe = exe if os.path.exists(exe) else sys.executable
     q = lambda s: s.replace("'", "''")  # noqa: E731
     ps = (f"$a = New-ScheduledTaskAction -Execute '{q(exe)}' -Argument '\"{q(os.path.abspath(__file__))}\"' -WorkingDirectory '{q(HERE)}'; "
-          "$t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; "
+          "$t = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME), "           # 로그인하면 켜고, 10분마다 꺼졌으면 다시 켜요
+          "(New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 10))); "
           "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries "
-          "-DontStopIfGoingOnBatteries -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1); "
+          "-DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -RestartCount 99 -RestartInterval (New-TimeSpan -Minutes 1); "
           f"Stop-ScheduledTask -TaskName '{TASK}' -ErrorAction SilentlyContinue; "
           f"Register-ScheduledTask -TaskName '{TASK}' -Action $a -Trigger $t -Settings $s -Force -ErrorAction Stop | Out-Null; "
           f"Start-ScheduledTask -TaskName '{TASK}' -ErrorAction Stop")
@@ -512,7 +513,7 @@ def install() -> int:
     if r.returncode:
         log(f"봇 자동 실행 등록 실패: {(r.stderr or r.stdout).strip()[-300:]}")
         return 1
-    log("봇을 켰어요. 앞으로 윈도우에 로그인하면 저절로 켜져요")
+    log("봇을 켰어요. 앞으로 PC를 켜고 윈도우에 로그인하면 저절로 켜지고, 꺼지면 10분 안에 다시 켜져요")
     return 0
 
 

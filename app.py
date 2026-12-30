@@ -303,11 +303,11 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "kangto": ("KT5_VERSION", "bf_market", "bf_scan", "bf_sim", "env_sim", "bo_quality", "bo_scan", "bo_reason", "weekly_trend"),
             "zongbae": ("ZB_VERSION", "VIEWS", "checks", "verdict", "candidates", "market_type", "summary_line"),
             "gq": ("QUOTES_VERSION", "today_quote", "load", "CAT_COLOR"),
-            "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "ports": ("PORTS_VERSION", "Remote", "position", "atr20", "add_trade"), "bt": ("FORMAT", "load", "situation", "sit_feats"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
+            "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "ports": ("PORTS_VERSION", "Remote", "position", "atr20", "add_trade", "summary", "curve", "findings"), "bt": ("FORMAT", "load", "situation", "sit_feats"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
             "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "homeboard": ("HOMEBOARD_VERSION", "index_pos", "day_posts", "ai_stories"), "guard": ("GUARD_VERSION", "kind", "hit", "JS"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
-            "nav": ("NAV_VERSION", "2026-12-30-nav11"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-30-h1"), "ports": ("PORTS_VERSION", "2026-12-30-p2"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
-            "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9p")}
+            "nav": ("NAV_VERSION", "2026-12-30-nav12"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-30-h1"), "ports": ("PORTS_VERSION", "2026-12-30-p3"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
+            "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9p2")}
 
 
 def _old_ver(alias, mod) -> bool:
@@ -5642,7 +5642,9 @@ def _ports_mock() -> dict:
     s = {"people": {"홍길동": {"aliases": []}, "성춘향": {"aliases": []}}, "trades": []}
     for i, (who, c, nm, side, px, q, d) in enumerate((
             ("홍길동", "005930", "삼성전자", "buy", 70000, 10, "2026-12-01"), ("홍길동", "005930", "삼성전자", "buy", 74000, 5, "2026-12-10"),
-            ("홍길동", "000660", "SK하이닉스", "buy", 200000, 3, "2026-12-15"), ("성춘향", "000660", "SK하이닉스", "buy", 210000, 2, "2026-12-15"))):
+            ("홍길동", "000660", "SK하이닉스", "buy", 200000, 3, "2026-12-15"), ("성춘향", "000660", "SK하이닉스", "buy", 210000, 2, "2026-12-15"),
+            ("성춘향", "000660", "SK하이닉스", "buy", 190000, 2, "2026-12-18"), ("성춘향", "005930", "삼성전자", "buy", 72000, 20, "2026-12-02"),
+            ("성춘향", "005930", "삼성전자", "sell", 79000, 10, "2026-12-22"))):
         s["trades"].append({"id": str(i), "date": d, "time": "", "who": who, "side": side, "code": c, "name": nm,
                             "price": px, "qty": q, "atr": 5.0, "by": who, "src": "카톡"})
     return s
@@ -5667,32 +5669,141 @@ def _ports_bars(code: str, quotes: dict) -> list[dict]:
             for d, h, l, c in zip(b["date"], b["high"], b["low"], b["close"])]
 
 
+PT_CSS = """<style>
+@import url('https://cdn.jsdelivr.net/npm/@sun-typeface/suit@2.0.5/fonts/variable/woff2/SUIT-Variable.css');
+.st-key-ports_box,.st-key-ports_box :not([data-testid="stIconMaterial"]):not(.material-symbols-rounded){font-family:'SUIT Variable','Pretendard Variable',Pretendard,'Apple SD Gothic Neo','Malgun Gothic',sans-serif}
+.st-key-ports_box .sec-h b{font-size:1.45rem!important}.st-key-ports_box .sec-h span{font-size:.95rem!important}
+.st-key-ports_box button p{font-size:1.05rem!important}
+.pt,.pt *{box-sizing:border-box;font-variant-numeric:tabular-nums;letter-spacing:-.015em}.pt{color:var(--ink);font-size:1.08rem;line-height:1.45}
+.pt h4{font-size:1.32rem!important;font-weight:800!important;margin:1.6rem 0 .7rem!important;padding:0!important;color:var(--ink)}
+.pt small,.pt .s{color:var(--sub);font-size:.92rem;font-weight:500}
+.pt-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+.pt-c{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:1.4rem 1.5rem;min-width:0}
+.pt-c .n{display:flex;align-items:center;gap:.55rem;font-size:1.3rem;font-weight:800}.pt-c .n i{width:12px;height:12px;border-radius:50%}
+.pt-c .n u{margin-left:auto;text-decoration:none;font-size:.92rem;font-weight:700;background:var(--pri-soft);color:var(--pri-ink);border-radius:999px;padding:.2rem .7rem}
+.pt-c .r{font-size:2.9rem;font-weight:800;line-height:1.15;margin-top:.55rem;letter-spacing:-.035em}.pt-c .m{font-size:1.45rem;font-weight:700}
+.pt-k{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem 1rem;margin-top:1.1rem;padding-top:1.1rem;border-top:1px solid var(--line)}
+.pt-k span{display:block;color:var(--sub);font-size:.95rem}.pt-k b{font-size:1.2rem;font-weight:700;white-space:nowrap}
+.pt-h{margin-top:1.1rem;border-top:1px solid var(--line)}.pt-h div{display:flex;justify-content:space-between;gap:1rem;padding:.7rem 0;border-bottom:1px solid var(--line2)}.pt-h div:last-child{border:0;padding-bottom:0}
+.pt-h b{font-weight:700;font-size:1.12rem}.pt-h em{font-style:normal;text-align:right;font-weight:700;white-space:nowrap}.pt-h small{display:block}
+.stApp .pt table{width:100%;border-collapse:collapse;margin:0;font-size:1.08rem;white-space:nowrap}.stApp .pt th,.stApp .pt td{border:0;border-bottom:1px solid var(--line);padding:.8rem .7rem;text-align:right;color:inherit}
+.stApp .pt th{color:var(--sub);font-weight:600;font-size:.95rem}.stApp .pt th:first-child,.stApp .pt td:first-child{text-align:left}.pt td small{display:block}
+.pt .cmp td:first-child{color:var(--sub);font-weight:600}.pt .cmp td{font-weight:700}
+.pt ul{margin:0;padding-left:1.2rem}.pt li{margin:.45rem 0;font-size:1.12rem;line-height:1.6}.pt.x{overflow-x:auto;padding-top:.9rem}.pt.s{color:var(--sub);font-size:.95rem;font-weight:500;padding:.75rem .1rem}
+.pt .bs{display:inline-block;font-weight:800;border-radius:7px;padding:.05rem .5rem;font-size:.95rem;margin-right:.35rem}
+@media(max-width:760px){.pt-2{gap:.6rem}.pt-c{padding:1rem .85rem;border-radius:14px}.pt-c .n{font-size:1.08rem}.pt-c .n u{display:none}.pt-c .r{font-size:1.75rem}.pt-c .m{font-size:1.02rem}
+.pt-k{grid-template-columns:1fr;gap:.5rem}.pt-k span{font-size:.85rem}.pt-k b{font-size:1.05rem}.pt-h div{display:block}.pt-h em{text-align:left;white-space:normal}.pt h4{font-size:1.18rem!important}
+.stApp .pt table{font-size:1rem}.stApp .pt th,.stApp .pt td{padding:.65rem .35rem;white-space:normal}
+.pt .own thead{display:none}.pt .own,.pt .own tbody{display:block}.pt .own tr{display:grid;grid-template-columns:repeat(3,1fr);gap:.7rem .4rem;border:1px solid var(--line);border-radius:14px;padding:.95rem;margin-bottom:.6rem}
+.stApp .pt .own td{border:0;padding:0;text-align:left}.pt .own td:before{content:attr(data-k);display:block;color:var(--sub);font-size:.84rem;font-weight:500}.pt .own td:first-child{grid-column:1/3;font-size:1.15rem}.pt .own td:first-child:before{display:none}}
+</style>"""
+PT_COLOR = ("#5B47F5", "#E0672B")
+
+
+def _pt_tone(v) -> str:
+    return "var(--ink)" if not v else UP if v > 0 else DOWN
+
+
+def _pt_num(v, fmt: str, none: str = "-") -> str:
+    return none if v is None else format(v, fmt)
+
+
 def _ports_table(rows: list[dict]):
     tone = {"stop": UP, "target": "#1E7A45"}
     cols = ("종목", "수량", "평단", "현재가", "수익률", "손절가", "익절가", "평가손익")
-    head = "".join(f"<th>{x}</th>" for x in cols)
     body = ""
     for r in rows:
         p = r["p"]
-        col = "#26343E" if not p["ret"] else UP if p["ret"] > 0 else DOWN
+        col = _pt_tone(p["ret"])
         st_ = {"stop": "손절가 아래", "target": "익절가 도달"}.get(p["state"], "")
-        chip = f'<br><span style="color:{tone[p["state"]]};font-size:12px;font-weight:700">{st_}</span>' if st_ else ""
+        chip = f'<small style="color:{tone[p["state"]]};font-weight:700">{st_}</small>' if st_ else ""
         lock = "" if p["lock"] is None else ("본전으로 올림" if p["lock"] == 0 else f"+{p['lock']}R로 올림")
         cells = [f'<b>{html.escape(r["name"])}</b>{chip}', f'{p["qty"]:,}주', f'{p["avg"]:,.0f}',
                  "-" if p["price"] is None else f'{p["price"]:,.0f}',
                  "-" if p["ret"] is None else f'<b style="color:{col}">{p["ret"]:+.1f}%</b>',
-                 f'{p["stop"]:,.0f}<br><small>{lock or "%+.1f%%" % ((p["stop"] / p["avg"] - 1) * 100)}</small>',
-                 f'{p["target"]:,.0f}<br><small>{(p["target"] / p["avg"] - 1) * 100:+.1f}%</small>',
+                 f'{p["stop"]:,.0f}<small>{lock or "%+.1f%%" % ((p["stop"] / p["avg"] - 1) * 100)}</small>',
+                 f'{p["target"]:,.0f}<small>{(p["target"] / p["avg"] - 1) * 100:+.1f}%</small>',
                  "-" if p["price"] is None else f'<b style="color:{col}">{(p["price"] - p["avg"]) * p["qty"]:+,.0f}</b>']
-        body += "<tr>" + "".join(f'<td data-k="{k}"><div>{c}</div></td>' for k, c in zip(cols, cells)) + "</tr>"
-    st.markdown("<style>.ptb{overflow-x:auto}.ptb table{width:100%;border-collapse:collapse;font-size:14px;white-space:nowrap}"
-                ".ptb th{color:#7A8791;font-weight:600;font-size:12px}.ptb th,.ptb td{padding:9px 10px;text-align:right;border:0;"
-                "border-bottom:1px solid #EDF0F3}.ptb th:first-child,.ptb td:first-child{text-align:left}.ptb small{color:#7A8791}"
-                "@media(max-width:640px){.ptb thead{display:none}.ptb tbody,.ptb table{display:block}"
-                ".ptb tr{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 6px;background:#fff;border-radius:14px;padding:14px;margin-bottom:10px}"
-                ".ptb td,.ptb td:first-child{border:0;padding:0;text-align:left;white-space:normal}.ptb td:before{content:attr(data-k);display:block;color:#7A8791;font-size:11px}"
-                ".ptb td:first-child{grid-column:1/3;font-size:16px}.ptb td:first-child:before{display:none}}</style>"
-                f'<div class="ptb"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>', unsafe_allow_html=True)
+        body += "<tr>" + "".join(f'<td data-k="{k}">{c}</td>' for k, c in zip(cols, cells)) + "</tr>"
+    st.markdown(f'<div class="pt x"><table class="own"><thead><tr>{"".join(f"<th>{x}</th>" for x in cols)}</tr></thead><tbody>{body}</tbody></table></div>', unsafe_allow_html=True)
+
+
+def _ports_card(s: dict, color: str, lead: bool, holds: bool) -> str:
+    """한 사람 카드: 수익률(크게) · 수익금 · 네 숫자 · 보유 종목."""
+    e = html.escape
+    k = "".join(f'<div><span>{n}</span><b style="color:{c}">{v}</b></div>' for n, v, c in (
+        ("평가손익", f'{s["open"]:+,.0f}원', _pt_tone(s["open"])), ("실현손익", f'{s["realized"]:+,.0f}원', _pt_tone(s["realized"])),
+        ("지금까지 산 금액", f'{s["bought"]:,.0f}원', "inherit"), ("평가금액", f'{s["value"]:,.0f}원', "inherit")))
+    h = ""
+    if holds:
+        h = '<div class="pt-h">' + ("".join(
+            f'<div><span><b>{e(r["name"])}</b><small>{r["p"]["qty"]:,}주 · 평단 {r["p"]["avg"]:,.0f}</small></span>'
+            f'<em style="color:{_pt_tone(r["p"]["ret"])}">{_pt_num(r["p"]["ret"], "+.1f")}%<small>손절 {r["p"]["stop"]:,.0f} · 익절 {r["p"]["target"]:,.0f}</small></em></div>'
+            for r in s["rows"]) or '<div><small>보유 종목이 없어요</small></div>') + "</div>"
+    return (f'<div class="pt-c"><div class="n"><i style="background:{color}"></i>{e(s["who"])}{"<u>수익률 앞섬</u>" if lead else ""}</div>'
+            f'<div class="r" style="color:{_pt_tone(s["ret"])}">{_pt_num(s["ret"], "+.1f", "기록 없음")}{"%" if s["ret"] is not None else ""}</div>'
+            f'<div class="m" style="color:{_pt_tone(s["pnl"])}">{s["pnl"]:+,.0f}원</div><div class="pt-k">{k}</div>{h}</div>')
+
+
+def _ports_cards(S: list[dict], holds: bool) -> None:
+    rets = [s["ret"] for s in S if s["ret"] is not None]
+    best = max(rets) if len(rets) > 1 and max(rets) - min(rets) >= 0.05 else None
+    st.markdown('<div class="pt"><div class="pt-2">' + "".join(
+        _ports_card(s, PT_COLOR[i % 2], best is not None and s["ret"] == best, holds) for i, s in enumerate(S)) + "</div></div>", unsafe_allow_html=True)
+
+
+def _ports_compare(store: dict, S: list[dict], bars_of) -> None:
+    """누적 수익금 흐름 → 매수·매도 습관 → 같이 산 종목 → 차이 → 최근 매매."""
+    e = html.escape
+    a, b = S[0], S[1]
+    rows = [{"날짜": pd.Timestamp(d), "이름": s["who"], "수익금": v} for s in (a, b) for d, v in ports.curve(store, s["who"], bars_of)]
+    if len({r["날짜"] for r in rows}) >= 2:
+        st.markdown('<div class="pt"><h4>누적 수익금 흐름</h4></div>', unsafe_allow_html=True)
+        st.altair_chart(alt.Chart(pd.DataFrame(rows)).mark_line(strokeWidth=3, point=len(rows) < 40).encode(
+            x=alt.X("날짜:T", title=None, axis=alt.Axis(format="%m.%d", grid=False, labelFontSize=13)),
+            y=alt.Y("수익금:Q", title=None, axis=alt.Axis(labelExpr="format(datum.value / 10000, '+,.0f') + '만'", labelFontSize=13, tickCount=5)),
+            color=alt.Color("이름:N", scale=alt.Scale(domain=[a["who"], b["who"]], range=list(PT_COLOR)), legend=alt.Legend(orient="top", title=None, labelFontSize=14)),
+            tooltip=[alt.Tooltip("날짜:T", format="%Y-%m-%d"), "이름:N", alt.Tooltip("수익금:Q", format="+,.0f")]).properties(height=280, width="container"))
+
+    def line(k, f):
+        return f"<tr><td>{k}</td><td>{f(a)}</td><td>{f(b)}</td></tr>"
+    pct = lambda v: "-" if v is None else f'<span style="color:{_pt_tone(v)}">{v:+.1f}%</span>'  # noqa: E731
+    head = f'<tr><th></th><th>{e(a["who"])}</th><th>{e(b["who"])}</th></tr>'
+    body = "".join((
+        line("매수", lambda s: f'{s["buys"]}번<small>{s["bought"]:,.0f}원</small>'), line("매도", lambda s: f'{s["sells"]}번<small>{s["sold"]:,.0f}원</small>'),
+        line("이익 보고 판 비율", lambda s: _pt_num(s["win_rate"], ".0f") + ("%" if s["win_rate"] is not None else "")),
+        line("이익 난 매도 평균", lambda s: pct(s["avg_win"])), line("손실 난 매도 평균", lambda s: pct(s["avg_loss"])),
+        line("팔기까지 평균", lambda s: "-" if s["avg_days"] is None else f'{s["avg_days"]:.0f}일'),
+        line("오를 때 추가 매수", lambda s: f'{s["up_adds"]}번'), line("내릴 때 추가 매수", lambda s: f'{s["down_adds"]}번'),
+        line("손절가보다 늦게 판 것", lambda s: f'{s["late_stops"]}번'),
+        line("가장 큰 비중", lambda s: "-" if not s["top"] else f'{e(s["top"][0])}<small>{s["top"][1]:.0f}%</small>')))
+    st.markdown(f'<div class="pt"><h4>매수 · 매도 비교</h4><table class="cmp"><thead>{head}</thead><tbody>{body}</tbody></table></div>', unsafe_allow_html=True)
+
+    fs = ports.findings(a, b)
+    few = min(a["sells"], b["sells"]) < 5
+    st.markdown('<div class="pt"><h4>무엇이 달랐나</h4>' + ("<ul>" + "".join(f"<li>{e(x)}</li>" for x in fs) + "</ul>" if fs else '<p class="s">두 사람 모두 매매를 적으면 차이를 정리해 드려요.</p>')
+                + (f'<p class="s">매도 기록이 {e(a["who"])} {a["sells"]}번, {e(b["who"])} {b["sells"]}번이라 승률과 평균은 아직 참고만 하세요.</p>' if few else "") + "</div>", unsafe_allow_html=True)
+
+    both = [c for c in a["stocks"] if c in b["stocks"]]
+    if both:
+        def cell(s):
+            x = s["buy_amt"] / s["buy_qty"] if s["buy_qty"] else None
+            y = f' · 매도 {s["sell_amt"] / s["sell_qty"]:,.0f}' if s["sell_qty"] else ""
+            return f'<td>{pct(s["ret"])}<small>매수 {_pt_num(x, ",.0f")}{y}</small><small>{s["first"][5:].replace("-", "/")} 첫 매수</small></td>'
+        st.markdown(f'<div class="pt"><h4>둘 다 산 종목</h4><table class="cmp"><thead>{head}</thead><tbody>' + "".join(
+            f'<tr><td>{e(a["stocks"][c]["name"])}</td>{cell(a["stocks"][c])}{cell(b["stocks"][c])}</tr>' for c in both) + "</tbody></table></div>", unsafe_allow_html=True)
+
+    days: dict = {}
+    for t in store["trades"]:
+        if t["who"] in (a["who"], b["who"]):
+            days.setdefault(t["date"], {}).setdefault(t["who"], []).append(t)
+    if days:
+        def acts(ts):
+            return "".join(f'<div><span class="bs" style="color:{UP if t["side"] == "buy" else DOWN};background:{"#FDECEC" if t["side"] == "buy" else "#EEF4FC"}">'
+                           f'{"매수" if t["side"] == "buy" else "매도"}</span>{e(t["name"])}<small>{t["price"]:,.0f}원 × {t["qty"]:,}주</small></div>' for t in ts) or "-"
+        st.markdown(f'<div class="pt"><h4>날짜별 매매</h4><table class="cmp"><thead>{head}</thead><tbody>' + "".join(
+            f'<tr><td>{d[5:].replace("-", "/")}</td><td>{acts(x.get(a["who"], []))}</td><td>{acts(x.get(b["who"], []))}</td></tr>'
+            for d, x in sorted(days.items(), reverse=True)[:15]) + "</tbody></table></div>", unsafe_allow_html=True)
 
 
 def _ports_pin() -> dict | None:
@@ -5751,13 +5862,22 @@ def _port_pin_form(store: dict):
             else:
                 rec = holdings._hash(pw)
                 _, err = _ports_update(lambda s: s.update(pin=rec))
-                st.error(err) if err else st.success("저장했어요. 이제 이 비밀번호로 포트폴리오가 열려요.")
+                if err:
+                    st.error(err)
+                else:
+                    st.success("저장했어요. 이제 이 비밀번호로 포트폴리오가 열려요.")
 
 
 @st.fragment
 def render_ports_tab(quotes: dict, home: bool = False):
-    """👥 포트폴리오: 카톡방에 적은 매매를 이름별로 — 평단·손절가·익절가. home=True면 홈 맨 위에 요약만."""
-    _sec_h("👥 포트폴리오", "이름별로 모아 보기")
+    """👥 포트폴리오: 카톡방에 적은 매매 — 두 사람 비교 · 이름별 상세. home=True면 홈에 비교 카드만."""
+    st.markdown(PT_CSS, unsafe_allow_html=True)
+    with st.container(key="ports_box"):
+        _ports_body(quotes, home)
+
+
+def _ports_body(quotes: dict, home: bool):
+    _sec_h("포트폴리오", "수익률과 수익금 비교")
     if not _secret("GITHUB_TOKEN") and not data.MOCK:
         st.info("Streamlit Secrets에 GITHUB_TOKEN이 있어야 카톡봇과 장부를 같이 쓸 수 있어요.")
         return
@@ -5777,42 +5897,51 @@ def render_ports_tab(quotes: dict, home: bool = False):
     if not names:
         st.info("아직 등록된 이름이 없어요. PC에서 카톡봇 설치(봇_설치.bat)를 하면 거기서 넣은 이름이 여기에 나와요.")
         return
+    codes = {t["code"] for t in store["trades"]}
+    q = {**quotes, **(load_quotes(tuple(sorted(codes - set(quotes))))[0] if codes - set(quotes) else {})}
+    memo: dict = {}
+
+    def bars_of(c):
+        if c not in memo:
+            memo[c] = _ports_bars(c, q)
+        return memo[c]
+    if home:
+        _ports_cards([ports.summary(store, n, bars_of) for n in names[:2]], holds=False)
+        st.markdown(f'<div class="pt"><a href="{_tab_url("👥 포트폴리오")}" target="_self" style="color:var(--pri-ink);font-weight:700;text-decoration:none">보유 종목과 매매 비교 보기 →</a></div>', unsafe_allow_html=True)
+        return
+    BOTH = "둘 비교"
     c1, c2 = st.columns([4, 1])
-    who = c1.segmented_control("이름", names, default=names[0], required=True, key="ports_who", label_visibility="collapsed")
+    view = c1.segmented_control("보기", ([BOTH] if len(names) > 1 else []) + names, default=BOTH if len(names) > 1 else names[0], required=True,
+                                key="ports_view", label_visibility="collapsed")
     if c2.button("새로 받기", key="ports_reload", width="stretch"):
         _ports_load.clear()
         _rerun_frag()
-
-    book = ports.by_person(store, who)
-    q = {**quotes, **(load_quotes(tuple(sorted(set(book) - set(quotes))))[0] if set(book) - set(quotes) else {})}
-    rows, realized = [], 0.0
-    for code, ts in book.items():
-        p = ports.position(ts, _ports_bars(code, q))
-        realized += p["realized"]
-        if p["qty"] > 0:
-            rows.append({"code": code, "name": ts[-1]["name"], "p": p})
-    rows.sort(key=lambda r: -(r["p"]["price"] or r["p"]["avg"]) * r["p"]["qty"])
-    ok = [r["p"] for r in rows if r["p"]["price"] is not None]
-    cost, val = sum(p["avg"] * p["qty"] for p in ok), sum(p["price"] * p["qty"] for p in ok)
-    tone = lambda v: UP if v > 0 else DOWN if v < 0 else "#26343E"  # noqa: E731
-    st.markdown("<style>.pts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.pts div{background:#F6F7FB;border-radius:12px;padding:11px 14px}"
-                ".pts span{display:block;color:#7A8791;font-size:12px}.pts b{font-size:19px;white-space:nowrap}.pts small{margin-left:5px;font-weight:700}"
-                "@media(max-width:640px){.pts{grid-template-columns:1fr 1fr;gap:8px}.pts b{font-size:16px}}</style>"
-                f'<div class="pts"><div><span>보유 종목</span><b>{len(rows)}개</b></div><div><span>평가금액</span><b>{val:,.0f}원</b></div>'
-                f'<div style="color:{tone(val - cost)}"><span>평가손익</span><b>{val - cost:+,.0f}원</b>'
-                + (f"<small>{(val / cost - 1) * 100:+.1f}%</small>" if cost else "")
-                + f'</div><div style="color:{tone(realized)}"><span>실현손익</span><b>{realized:+,.0f}원</b></div></div>', unsafe_allow_html=True)
-    if len(ok) < len(rows):
-        st.caption(f"현재가를 못 받은 {len(rows) - len(ok)}종목은 평가금액·손익에서 뺐어요.")
+    if view == BOTH:
+        pair = names[:2]
+        if len(names) > 2:
+            pair = st.multiselect("비교할 두 사람", names, default=names[:2], max_selections=2, key="ports_pair")
+            if len(pair) < 2:
+                st.caption("두 사람을 골라 주세요.")
+                return
+        S = [ports.summary(store, n, bars_of) for n in pair]
+        _ports_cards(S, holds=True)
+        st.markdown('<div class="pt s">큰 숫자는 (평가손익 + 실현손익) ÷ 지금까지 산 금액이에요. 수수료와 세금은 뺀 숫자예요.</div>', unsafe_allow_html=True)
+        _ports_compare(store, S, bars_of)
+        if any(s["unpriced"] for s in S):
+            st.caption("현재가를 못 받은 종목은 평가금액과 수익에서 뺐어요.")
+        return
+    who = view
+    s = ports.summary(store, who, bars_of)
+    rows = s["rows"]
+    st.markdown(f'<div class="pt">{_ports_card(s, PT_COLOR[names.index(who) % 2], False, False)}</div>', unsafe_allow_html=True)
+    if s["unpriced"]:
+        st.caption(f"현재가를 못 받은 {s['unpriced']}종목은 평가금액과 수익에서 뺐어요.")
     if rows:
         _ports_table(rows)
-        st.caption("손절가 = 평단 -8%(첫 매수일 ATR이 8%보다 크면 ATR), +2R에 본전으로 올리고 내리지 않아요 · "
-                   "익절가 = 첫 매수가 기준 3R, 추가 매수해도 그대로예요 · 수수료·세금은 뺀 숫자예요.")
+        st.markdown('<div class="pt s">손절가는 평단 -8%(첫 매수일 ATR이 더 크면 ATR)이고 +2R에 본전으로 올려요. 익절가는 첫 매수가 기준 3R이에요. 수수료와 세금은 뺀 숫자예요.</div>', unsafe_allow_html=True)
     else:
         st.info(f"{who} 보유 종목이 없어요. 카톡방에 '삼성전자 70000원 10주 매수'처럼 적으면 여기에 나와요.")
 
-    if home:
-        return
     with st.expander("직접 적기"):
         with st.form("ports_add", clear_on_submit=True):
             c = st.columns([2, 1, 1.2, 1, 1.2])
@@ -14186,23 +14315,26 @@ def _home_newsfeed() -> None:
 
 # ─────────────────────────── 🏠 첫 화면: 지수 위치 · 관심종목 · 텔레그램 내러티브 · 52주 신고가(계산은 homeboard.py) ───────────────────────────
 HB_CSS = """<style>
-[class*="st-key-hb_box_"]{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:1rem 1.15rem 1.1rem;gap:.8rem}
+@import url('https://cdn.jsdelivr.net/npm/@sun-typeface/suit@2.0.5/fonts/variable/woff2/SUIT-Variable.css');
+[class*="st-key-hb_box_"],[class*="st-key-hb_box_"] :not([data-testid="stIconMaterial"]):not(.material-symbols-rounded){font-family:'SUIT Variable','Pretendard Variable',Pretendard,'Apple SD Gothic Neo','Malgun Gothic',sans-serif}
+[class*="st-key-hb_box_"] [data-testid="stButton"] button p{font-size:1.02rem}
+[class*="st-key-hb_box_"]{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:1.35rem 1.5rem 1.45rem;gap:1rem}
 [class*="st-key-hb_box_"] [data-testid="stMarkdownContainer"]{margin-bottom:0!important}
-.hb-h{display:flex;align-items:baseline;flex-wrap:wrap;gap:.15rem .6rem}.hb-h b{font-size:1.18rem;font-weight:800;color:var(--ink);letter-spacing:-.02em}
-.hb-h span{font-size:.8rem;color:var(--sub)}.stApp .hb-h a{margin-left:auto;font-size:.84rem;font-weight:700;color:var(--pri-ink);text-decoration:none;white-space:nowrap}
+.hb-h{display:flex;align-items:baseline;flex-wrap:wrap;gap:.15rem .6rem}.hb-h b{font-size:1.37rem;font-weight:800;color:var(--ink);letter-spacing:-.02em}
+.hb-h span{font-size:0.93rem;color:var(--sub)}.stApp .hb-h a{margin-left:auto;font-size:0.97rem;font-weight:700;color:var(--pri-ink);text-decoration:none;white-space:nowrap}
 .hb-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem 2.2rem}
 .hb-ix{min-width:0}.hb-ix+.hb-ix{border-left:1px solid var(--line);padding-left:2.2rem}
-.hb-ix .t{display:flex;align-items:baseline;gap:.55rem;font-variant-numeric:tabular-nums;flex-wrap:wrap}.hb-ix .t i{font-style:normal;font-weight:800;font-size:.98rem;color:var(--ink)}
-.hb-ix .t b{font-size:1.55rem;font-weight:800;color:var(--ink);letter-spacing:-.02em}.hb-ix .t em{font-style:normal;font-weight:800;font-size:1rem}
+.hb-ix .t{display:flex;align-items:baseline;gap:.55rem;font-variant-numeric:tabular-nums;flex-wrap:wrap}.hb-ix .t i{font-style:normal;font-weight:800;font-size:1.14rem;color:var(--ink)}
+.hb-ix .t b{font-size:1.8rem;font-weight:800;color:var(--ink);letter-spacing:-.02em}.hb-ix .t em{font-style:normal;font-weight:800;font-size:1.16rem}
 .hb-ix svg{display:block;width:100%;height:64px;margin:.5rem 0 .55rem}
-.hb-say{font-size:.95rem;font-weight:700;color:var(--ink);margin:.15rem 0 .1rem;line-height:1.45}
+.hb-say{font-size:1.1rem;font-weight:700;color:var(--ink);margin:.15rem 0 .1rem;line-height:1.45}
 .hb-bar{position:relative;height:8px;border-radius:8px;background:linear-gradient(90deg,#DCE7F8,#EEF0F6 50%,#FBDFE1);margin:.35rem 0 .4rem}
 .hb-bar u{position:absolute;top:-4px;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:var(--ink);border:3px solid #fff;box-shadow:0 1px 4px rgba(16,24,40,.35)}
-.hb-bl{display:flex;justify-content:space-between;gap:.6rem;font-size:.78rem;color:var(--sub);font-variant-numeric:tabular-nums}
+.hb-bl{display:flex;justify-content:space-between;gap:.6rem;font-size:0.9rem;color:var(--sub);font-variant-numeric:tabular-nums}
 .hb-ma{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.4rem;margin-top:.65rem}
-.hb-ma div{background:#F8F9FC;border-radius:10px;padding:.4rem .55rem;font-size:.76rem;color:var(--sub);min-width:0}.hb-ma b{display:block;font-size:.95rem;font-variant-numeric:tabular-nums}
-.hb-sec{display:flex;justify-content:space-between;align-items:baseline;font-size:.95rem;font-weight:800;color:var(--ink);padding:0 .1rem .45rem;border-bottom:2px solid var(--line)}
-.hb-sec small{font-weight:700;font-size:.82rem}
+.hb-ma div{background:#F8F9FC;border-radius:10px;padding:.4rem .55rem;font-size:0.88rem;color:var(--sub);min-width:0}.hb-ma b{display:block;font-size:1.1rem;font-variant-numeric:tabular-nums}
+.hb-sec{display:flex;justify-content:space-between;align-items:baseline;font-size:1.1rem;font-weight:800;color:var(--ink);padding:0 .1rem .45rem;border-bottom:2px solid var(--line)}
+.hb-sec small{font-weight:700;font-size:0.95rem}
 [class*="st-key-wl_sec_"]{border:1px solid var(--line);border-radius:14px;padding:.8rem .9rem .45rem;gap:0!important}
 [class*="st-key-wlr_"]{position:relative;gap:0!important}
 [class*="st-key-wlr_"] [data-testid="stElementContainer"]:has([data-testid="stButton"]){position:absolute!important;inset:0;width:100%!important;height:100%!important;z-index:2}
@@ -14210,29 +14342,29 @@ HB_CSS = """<style>
 .stApp [class*="st-key-wlr_"] [data-testid="stButton"] button{opacity:0;cursor:pointer}
 [class*="st-key-wlr_"]:has(button:focus-visible) .wl-r{outline:2px solid var(--pri);outline-offset:-2px}
 [class*="st-key-wlr_"]:hover .wl-r{background:#FAFAFE}
-.wl-r{display:grid;grid-template-columns:minmax(0,1fr) 84px 96px;gap:.6rem;align-items:center;padding:.6rem .5rem;border-radius:10px;border-bottom:1px solid var(--line2)}
+.wl-r{display:grid;grid-template-columns:minmax(0,1fr) 84px 112px;gap:.6rem;align-items:center;padding:.6rem .5rem;border-radius:10px;border-bottom:1px solid var(--line2)}
 .wl-r.on{background:var(--pri-soft)}
-.wl-r b{font-size:.98rem;font-weight:800;color:var(--ink);white-space:nowrap}.wl-r small{display:block;font-size:.77rem;color:var(--sub);line-height:1.45}
-.wl-r svg{width:84px;height:30px}.wl-r .p{text-align:right;font-variant-numeric:tabular-nums}.wl-r .p em{display:block;font-style:normal;font-weight:800;font-size:.92rem}
-.hb-new{display:inline-block;font-size:.7rem;font-weight:800;color:#C0262E;background:#FCE4E5;border-radius:6px;padding:.05rem .4rem;margin-left:.35rem;vertical-align:1px}
-.wl-d{display:flex;align-items:baseline;gap:.6rem;flex-wrap:wrap;margin-top:.3rem;font-variant-numeric:tabular-nums}.wl-d b{font-size:1.15rem;font-weight:800;color:var(--ink)}.wl-d span{font-size:.84rem;color:var(--sub)}
-.s3{background:#F8F9FC;border-radius:12px;padding:.8rem .95rem;min-width:0}.s3 h5{font-size:.88rem!important;font-weight:800!important;margin:0 0 .4rem!important;padding:0!important;color:var(--ink)}
-.s3 h5 small{font-weight:600;color:var(--sub);font-size:.76rem;margin-left:.4rem}
-.s3 ol{margin:0;padding-left:1.15rem}.s3 li{font-size:.9rem;line-height:1.5;color:var(--ink);margin:0 0 .28rem;overflow-wrap:anywhere}.s3 li::marker{color:var(--pri);font-weight:800}
-.stApp .s3 a{color:var(--ink);text-decoration:none}.stApp .s3 a:hover{color:var(--pri-ink);text-decoration:underline}.s3 li small,.s3 p{font-size:.76rem;color:var(--sub)}.s3 p{margin:.35rem 0 0}.stApp .s3 p a{color:var(--sub);text-decoration:underline}
-.tg-s{font-size:1rem;font-weight:700;color:var(--ink);line-height:1.5}
+.wl-r b{font-size:1.14rem;font-weight:800;color:var(--ink);white-space:nowrap}.wl-r small{display:block;font-size:0.89rem;color:var(--sub);line-height:1.45}
+.wl-r svg{width:84px;height:30px}.wl-r .p{text-align:right;font-variant-numeric:tabular-nums}.wl-r .p em{display:block;font-style:normal;font-weight:800;font-size:1.07rem}
+.hb-new{display:inline-block;font-size:0.81rem;font-weight:800;color:#C0262E;background:#FCE4E5;border-radius:6px;padding:.05rem .4rem;margin-left:.35rem;vertical-align:1px}
+.wl-d{display:flex;align-items:baseline;gap:.6rem;flex-wrap:wrap;margin-top:.3rem;font-variant-numeric:tabular-nums}.wl-d b{font-size:1.33rem;font-weight:800;color:var(--ink)}.wl-d span{font-size:0.97rem;color:var(--sub)}
+.s3{background:#F8F9FC;border-radius:12px;padding:.8rem .95rem;min-width:0}.s3 h5{font-size:1.02rem!important;font-weight:800!important;margin:0 0 .4rem!important;padding:0!important;color:var(--ink)}
+.s3 h5 small{font-weight:600;color:var(--sub);font-size:0.88rem;margin-left:.4rem}
+.s3 ol{margin:0;padding-left:1.15rem}.s3 li{font-size:1.04rem;line-height:1.5;color:var(--ink);margin:0 0 .28rem;overflow-wrap:anywhere}.s3 li::marker{color:var(--pri);font-weight:800}
+.stApp .s3 a{color:var(--ink);text-decoration:none}.stApp .s3 a:hover{color:var(--pri-ink);text-decoration:underline}.s3 li small,.s3 p{font-size:0.88rem;color:var(--sub)}.s3 p{margin:.35rem 0 0}.stApp .s3 p a{color:var(--sub);text-decoration:underline}
+.tg-s{font-size:1.16rem;font-weight:700;color:var(--ink);line-height:1.5}
 .tg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 2.2rem}
-.tg div.i{padding:.7rem 0;border-bottom:1px solid var(--line2);min-width:0}.tg .i b{font-size:.97rem;font-weight:800;color:var(--ink)}.tg .i b small{font-size:.76rem;font-weight:600;color:var(--sub);margin-left:.4rem}
-.tg .i p{font-size:.9rem;line-height:1.5;color:#374151;margin:.15rem 0 .25rem;overflow-wrap:anywhere}.tg .i span{font-size:.77rem;color:var(--sub)}.stApp .tg .i a{color:var(--sub);text-decoration:underline}
+.tg div.i{padding:.7rem 0;border-bottom:1px solid var(--line2);min-width:0}.tg .i b{font-size:1.13rem;font-weight:800;color:var(--ink)}.tg .i b small{font-size:0.88rem;font-weight:600;color:var(--sub);margin-left:.4rem}
+.tg .i p{font-size:1.04rem;line-height:1.5;color:#374151;margin:.15rem 0 .25rem;overflow-wrap:anywhere}.tg .i span{font-size:0.89rem;color:var(--sub)}.stApp .tg .i a{color:var(--sub);text-decoration:underline}
 .tg .i span em{font-style:normal;font-weight:700;color:var(--pri-ink)}
 .stApp .nhl,.stApp .nhl tr,.stApp .nhl th,.stApp .nhl td{border-left:none;border-right:none;border-top:none}
-.nhl{width:100%;margin:0!important;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9rem}
-.nhl th{font-size:.76rem;font-weight:700;color:var(--sub);text-align:right;padding:.4rem .5rem;border-bottom:1px solid var(--line);white-space:nowrap}
+.nhl{width:100%;margin:0!important;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:1.04rem}
+.nhl th{font-size:0.88rem;font-weight:700;color:var(--sub);text-align:right;padding:.4rem .5rem;border-bottom:1px solid var(--line);white-space:nowrap}
 .nhl td{text-align:right;padding:.5rem;border-bottom:1px solid var(--line2);white-space:nowrap;color:var(--ink)}.nhl .l{text-align:left;white-space:normal}
-.stApp .nhl a{font-weight:800;color:var(--ink);text-decoration:none}.stApp .nhl a:hover{color:var(--pri-ink)}.nhl small{display:block;font-size:.75rem;color:var(--sub)}
-.hb-ch{display:flex;flex-wrap:wrap;gap:.35rem}.hb-ch span{font-size:.8rem;font-weight:700;color:var(--ink);background:#F3F4F8;border-radius:999px;padding:.2rem .65rem}.hb-ch b{color:#C0262E}
+.stApp .nhl a{font-weight:800;color:var(--ink);text-decoration:none}.stApp .nhl a:hover{color:var(--pri-ink)}.nhl small{display:block;font-size:0.87rem;color:var(--sub)}
+.hb-ch{display:flex;flex-wrap:wrap;gap:.35rem}.hb-ch span{font-size:0.93rem;font-weight:700;color:var(--ink);background:#F3F4F8;border-radius:999px;padding:.2rem .65rem}.hb-ch b{color:#C0262E}
 @media(max-width:900px){.hb-2,.tg{grid-template-columns:minmax(0,1fr)}.hb-ix+.hb-ix{border-left:none;padding-left:0;border-top:1px solid var(--line);padding-top:.9rem;margin-top:.6rem}}
-@media(max-width:700px){[class*="st-key-hb_box_"]{padding:.9rem .85rem 1rem}.nhl .m{display:none}.nhl td,.nhl th{padding:.5rem .3rem}.wl-r{grid-template-columns:minmax(0,1fr) 60px 84px;gap:.4rem}.wl-r svg{width:60px}.hb-ix .t b{font-size:1.4rem}}
+@media(max-width:700px){[class*="st-key-hb_box_"]{padding:.9rem .85rem 1rem}.nhl .m{display:none}.nhl td,.nhl th{padding:.5rem .3rem}.wl-r{grid-template-columns:minmax(0,1fr) 52px 98px;gap:.4rem}.wl-r svg{width:60px}.hb-ix .t b{font-size:1.62rem}}
 </style>"""
 
 
@@ -14718,13 +14850,6 @@ def render_home(df: pd.DataFrame, histories: dict, quotes: dict):
     """🏠 홈(2026.12.30 새로): 지수 위치 → 관심종목 → 텔레그램 내러티브 → 52주 신고가. 한 칸이 실패해도 나머지는 계속."""
     st.markdown(HB_CSS, unsafe_allow_html=True)
     _stale_warn()
-    if not getattr(_TL, "warm", False):              # 👥 맨 위: 이름별 포트폴리오(비밀번호를 넣어야 보여요)
-        with st.container(key="hb_box_port"):
-            try:
-                render_ports_tab(quotes, home=True)
-            except Exception as e:  # noqa: BLE001
-                st.caption(f"포트폴리오 칸을 그리지 못했어요({type(e).__name__}).")
-                _log_tab_err("홈·포트폴리오", e)
     slot, sel = None, None
     for name, key in (("지수 위치", "idx"), ("관심종목", "watch"), ("텔레그램 내러티브", "tg"), ("52주 신고가", "nh")):
         with st.container(key=f"hb_box_{key}"):
@@ -14740,6 +14865,13 @@ def render_home(df: pd.DataFrame, histories: dict, quotes: dict):
             except Exception as e:  # noqa: BLE001
                 st.caption(f"{name} 칸을 그리지 못했어요({type(e).__name__}). 잠시 뒤 다시 그려요.")
                 _log_tab_err("홈·" + name, e)
+    if not getattr(_TL, "warm", False):              # 👥 홈 내용 다음: 이름별 수익 비교(비밀번호를 넣어야 보여요)
+        with st.container(key="hb_box_port"):
+            try:
+                render_ports_tab(quotes, home=True)
+            except Exception as e:  # noqa: BLE001
+                st.caption(f"포트폴리오 칸을 그리지 못했어요({type(e).__name__}).")
+                _log_tab_err("홈·포트폴리오", e)
     if slot is not None and not getattr(_TL, "warm", False):        # 차트는 받는 데 시간이 걸릴 수 있어 맨 나중에 제자리에 그려요
         with slot:
             try:
@@ -15608,7 +15740,7 @@ def main_nav() -> str:
             qt = st.query_params.get("t")
         except Exception:  # noqa: BLE001
             qt = None
-        want = qt if qt in nav.WHERE else nav.HOME
+        want = qt if qt in nav.WHERE and qt != "👥 포트폴리오" else nav.HOME      # 앱을 새로 켜면 포트폴리오를 보던 중이었어도 홈부터
     last = ss.setdefault("nav_last6", {})           # {메뉴 번호: 마지막 칸, (메뉴, 칸): 마지막 보기}
 
     def remember(tab):

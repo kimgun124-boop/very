@@ -5,7 +5,7 @@
 """
 import streamlit as st
 
-UI_VERSION = "2026-12-23-ui9p"
+UI_VERSION = "2026-12-23-ui9p2"
 
 # ── 색 정의(한 곳에서만 바꾸면 전체가 바뀌어요) ──
 PRI = "#5B47F5"        # 포인트 보라
@@ -164,7 +164,7 @@ CSS = f"""
 .nav-desc b {{ color: #374151; }}
 [class*="st-key-tm_box_"] {{ background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 1rem 1.15rem 1.05rem; gap: 0.6rem !important; }}
 .st-key-state_slot {{ margin-top: 1.2rem; }}
-@media (max-width: 760px) {{ .st-key-nav_group [role="radiogroup"] {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }} .st-key-nav_group [role="radiogroup"] > :first-child {{ grid-column: 1 / -1; }}
+@media (max-width: 760px) {{ .st-key-nav_group [role="radiogroup"] {{ grid-template-columns: repeat(6, minmax(0, 1fr)); }} .st-key-nav_group [role="radiogroup"] > * {{ grid-column: span 2; }} .st-key-nav_group [role="radiogroup"] > :nth-child(-n+2), .st-key-nav_group [role="radiogroup"] > :nth-child(n+6) {{ grid-column: span 3; }}
   .st-key-main_nav {{ position: static; }}
   .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ min-height: 2.8rem; }} .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 1rem !important; }} .stApp .st-key-main_nav .st-key-nav_group [data-testid="stButtonGroup"] button[data-variant="segmented_control"] [data-testid="stIconMaterial"] {{ font-size: 1.15rem !important; margin-right: 0.15rem; }}
   [class*="st-key-nav_tab_"] [role="radiogroup"] {{ gap: 0 1.2rem; flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; }} .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {{ font-size: 1rem !important; }} .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"] p span[style] {{ display: none; }} .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"], .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"], .stApp .st-key-main_nav [class*="st-key-nav_tab_"] [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {{ min-height: 2.5rem; margin: 0 !important; }}

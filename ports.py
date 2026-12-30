@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 from cryptography.fernet import Fernet, InvalidToken
 
-PORTS_VERSION = "2026-12-30-p2"
+PORTS_VERSION = "2026-12-30-p3"
 KST = timezone(timedelta(hours=9))
 REPO, BRANCH, PATH = "kimgun124-boop/very", "ports", "user_ports.json"
 BASE_STOP, TARGET_R, BE_R = 8.0, 3.0, 2.0
@@ -263,6 +263,122 @@ def by_person(store: dict, who: str) -> dict[str, list[dict]]:
     for t in store["trades"]:
         if t["who"] == who:
             out.setdefault(t["code"], []).append(t)
+    return out
+
+
+# ─────────────────────────── 두 사람 비교 ───────────────────────────
+def summary(store: dict, who: str, bars_of) -> dict:
+    """한 사람의 성적과 매매 습관. 수익률 = (평가손익 + 실현손익) ÷ 지금까지 산 금액."""
+    out = {"who": who, "rows": [], "bought": 0.0, "sold": 0.0, "buys": 0, "sells": 0, "realized": 0.0, "cost": 0.0, "value": 0.0,
+           "unpriced": 0, "wins": [], "losses": [], "days": [], "up_adds": 0, "down_adds": 0, "late_stops": 0, "stocks": {}}
+    for code, raw in by_person(store, who).items():
+        ts, bars, start = sorted(raw, key=lambda t: t["date"]), bars_of(code), None
+        s = {"name": ts[-1]["name"], "buy_amt": 0.0, "buy_qty": 0, "sell_amt": 0.0, "sell_qty": 0, "first": ts[0]["date"]}
+        for i, t in enumerate(ts):
+            price, qty = float(t["price"]), int(t["qty"])
+            b = position(ts[:i])
+            if t["side"] == "buy":
+                if b["qty"] <= 0:
+                    start = t["date"]
+                elif price > b["avg"]:
+                    out["up_adds"] += 1
+                elif price < b["avg"]:
+                    out["down_adds"] += 1
+                out["buys"] += 1
+                s["buy_amt"], s["buy_qty"] = s["buy_amt"] + price * qty, s["buy_qty"] + qty
+                continue
+            qty = min(qty, b["qty"])
+            if qty <= 0:
+                continue
+            ret = (price / b["avg"] - 1) * 100
+            out["sells"] += 1
+            (out["wins"] if ret > 0 else out["losses"]).append(ret)
+            out["days"].append((datetime.fromisoformat(t["date"]) - datetime.fromisoformat(start)).days)
+            stop = position(ts[:i], [x for x in bars if x["d"] < t["date"]])["stop"]
+            if stop and price < stop * 0.985:                 # 손절가보다 1.5% 넘게 아래에서 팔았으면 늦은 손절
+                out["late_stops"] += 1
+            s["sell_amt"], s["sell_qty"] = s["sell_amt"] + price * qty, s["sell_qty"] + qty
+        now = position(ts, bars)
+        s.update(p=now, pnl=now["realized"] + ((now["price"] - now["avg"]) * now["qty"] if now["qty"] and now["price"] else 0.0))
+        s["ret"] = s["pnl"] / s["buy_amt"] * 100 if s["buy_amt"] else None
+        out["stocks"][code] = s
+        out["bought"] += s["buy_amt"]
+        out["sold"] += s["sell_amt"]
+        out["realized"] += now["realized"]
+        if now["qty"] > 0:
+            out["rows"].append({"code": code, "name": s["name"], "p": now})
+            if now["price"] is None:
+                out["unpriced"] += 1
+            else:
+                out["cost"] += now["avg"] * now["qty"]
+                out["value"] += now["price"] * now["qty"]
+    out["rows"].sort(key=lambda r: -(r["p"]["price"] or r["p"]["avg"]) * r["p"]["qty"])
+    out["open"] = out["value"] - out["cost"]
+    out["pnl"] = out["open"] + out["realized"]
+    out["ret"] = out["pnl"] / out["bought"] * 100 if out["bought"] else None
+    avg = lambda v: sum(v) / len(v) if v else None  # noqa: E731
+    out.update(win_rate=len(out["wins"]) / out["sells"] * 100 if out["sells"] else None, avg_win=avg(out["wins"]), avg_loss=avg(out["losses"]),
+               avg_days=avg(out["days"]), below_stop=sum(r["p"]["state"] == "stop" for r in out["rows"]))
+    top = max(out["rows"], key=lambda r: (r["p"]["price"] or 0) * r["p"]["qty"], default=None)
+    out["top"] = (top["name"], (top["p"]["price"] or 0) * top["p"]["qty"] / out["value"] * 100) if top and out["value"] else None
+    return out
+
+
+def curve(store: dict, who: str, bars_of) -> list[tuple[str, float]]:
+    """날마다의 누적 수익금(평가손익 + 실현손익). 첫 매매일부터."""
+    book = {c: (sorted(ts, key=lambda t: t["date"]), bars_of(c)) for c, ts in by_person(store, who).items()}
+    if not book:
+        return []
+    first = min(ts[0]["date"] for ts, _ in book.values())
+    days = sorted({b["d"] for _, bs in book.values() for b in bs if b["d"] >= first})
+    tot = dict.fromkeys(days, 0.0)
+    for ts, bs in book.values():
+        close, k, p = {b["d"]: b["c"] for b in bs}, -1, None
+        last = None
+        for d in days:
+            last = close.get(d, last)
+            n = sum(t["date"] <= d for t in ts)
+            if n != k:
+                k, p = n, position(ts[:n])
+            tot[d] += p["realized"] + ((last - p["avg"]) * p["qty"] if p["qty"] and last else 0.0)
+    return list(tot.items())
+
+
+def _josa(s: str, a: str, b: str) -> str:
+    """받침이 있으면 a, 없으면 b를 붙여요(은/는 · 이/가)."""
+    c = ord(s[-1]) if s else 0
+    return s + (a if 0xAC00 <= c <= 0xD7A3 and (c - 0xAC00) % 28 else b)
+
+
+def findings(a: dict, b: dict) -> list[str]:
+    """두 사람 매매 기록에서 숫자로 확인되는 차이만 문장으로."""
+    out = []
+    if a["ret"] is not None and b["ret"] is not None:
+        x, y = (a, b) if a["ret"] >= b["ret"] else (b, a)
+        m = x if x["pnl"] >= y["pnl"] else y
+        out.append(f"수익률은 {_josa(x['who'], '이', '가')} {x['ret'] - y['ret']:.1f}%p 앞서고({x['ret']:+.1f}% · {y['ret']:+.1f}%), "
+                   f"수익금은 {_josa(m['who'], '이', '가')} {abs(a['pnl'] - b['pnl']):,.0f}원 더 많아요."
+                   if abs(x["ret"] - y["ret"]) >= 0.05 else f"두 사람 수익률이 {x['ret']:+.1f}%로 같아요.")
+    for c in a["stocks"].keys() & b["stocks"].keys():
+        s, t = a["stocks"][c], b["stocks"][c]
+        if not s["buy_qty"] or not t["buy_qty"]:
+            continue
+        u, v = s["buy_amt"] / s["buy_qty"], t["buy_amt"] / t["buy_qty"]
+        lo, hi, n = (u, v, a["who"]) if u <= v else (v, u, b["who"])
+        out.append(f"{_josa(s['name'], '은', '는')} 둘 다 샀고, 평균 매수가는 {_josa(n, '이', '가')} {(1 - lo / hi) * 100:.1f}% 더 싸요({a['who']} {u:,.0f}원 · {b['who']} {v:,.0f}원)."
+                   if hi / lo > 1.0005 else f"{_josa(s['name'], '은', '는')} 둘 다 {u:,.0f}원에 샀어요.")
+    for x in (a, b):
+        n = _josa(x["who"], "은", "는")
+        if x["down_adds"]:
+            out.append(f"{n} 평단보다 싸게 추가 매수(물타기)를 {x['down_adds']}번 했어요. 원칙은 오를 때만 추가하는 거예요.")
+        if x["late_stops"]:
+            out.append(f"{n} 손절가보다 1.5% 넘게 아래에서 판 적이 {x['late_stops']}번 있어요.")
+        if x["below_stop"]:
+            out.append(f"{n} 지금 손절가 아래인 종목을 {x['below_stop']}개 들고 있어요.")
+        if x["avg_win"] is not None and x["avg_loss"]:
+            out.append(f"{n} 이익 난 매도가 평균 {x['avg_win']:+.1f}%, 손실 난 매도가 평균 {x['avg_loss']:+.1f}%라 손익비가 {x['avg_win'] / -x['avg_loss']:.1f}배예요.")
+        if x["top"] and x["top"][1] >= 50 and len(x["rows"]) > 1:
+            out.append(f"{n} {x['top'][0]} 한 종목에 {x['top'][1]:.0f}%가 몰려 있어요.")
     return out
 
 
