@@ -580,8 +580,10 @@ def fetch_quotes(codes) -> tuple[dict[str, dict], str | None]:
             return {}, exc.__class__.__name__
 
     # (속도) 500여 종목 = 40개씩 13번 요청. 예전엔 차례로 보내서 몇 초씩 걸렸는데 이제 동시에 보내요.
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        for got, err in pool.map(one, list(chunks(codes, 40))):
+    # (2026.12.30) 전 종목(약 2,600 = 65번)은 16개씩 동시에 보내서 1~2초 안에 받아요.
+    parts = list(chunks(codes, 40))
+    with ThreadPoolExecutor(max_workers=16 if len(parts) > 20 else 8) as pool:
+        for got, err in pool.map(one, parts):
             out.update(got)
             if err:
                 errors.append(err)
@@ -634,6 +636,53 @@ def _arrays(hist: pd.DataFrame):
     return d, h, l, c
 
 
+def _memo_of(hist) -> dict:
+    """일봉 표에 붙여 두는 계산 기억(표가 사라지면 같이 사라져요 — 따로 창고를 두면 옛 표가 메모리에 쌓여요)."""
+    m = hist.__dict__.get("_vh_memo")
+    if m is None or m.get("n") != len(hist):
+        m = {"n": len(hist)}
+        object.__setattr__(hist, "_vh_memo", m)
+    return m
+
+
+def _hist_arrays(hist: pd.DataFrame) -> dict:
+    """(속도 2026.12.30) 일봉 표 → 넘파이 배열(날짜·시가·고가·저가·종가·거래량)을 표마다 한 번만 꺼내 기억해요.
+    전 종목(약 2,700)을 30초마다 다시 계산할 때 표에서 열을 꺼내는 데만 0.3초가 들었어요. 값은 _arrays와 똑같고 읽기 전용이에요."""
+    m = _memo_of(hist)
+    out = m.get("arr")
+    if out is not None:
+        return out
+    d, h, l, c = _arrays(hist)
+    n = len(hist)
+    v = hist["volume"].to_numpy(dtype=float) if "volume" in hist else np.full(n, np.nan)
+    o = hist["open"].to_numpy(dtype=float) if "open" in hist else None
+    for x in (d, h, l, c, v, o):
+        if x is not None:
+            try:
+                x.flags.writeable = False          # 누가 실수로 고쳐 쓰면 바로 오류가 나게(기억한 값이 바뀌지 않게)
+            except ValueError:
+                pass
+    out = m["arr"] = {"d": d, "h": h, "l": l, "c": c, "v": v, "o": o}
+    return out
+
+
+def _prior_cached(hist, dts: np.ndarray, high: np.ndarray, minp: int) -> np.ndarray:
+    """직전 달력 52주 최고가 배열(_rolling_prior_max_cal)을 일봉 표마다 기억해요.
+    prior[t]는 t 이전 날들의 고가만 써서, 오늘 봉(마지막)이 실시간 시세로 바뀌거나 하나 붙어도 앞부분 값은 똑같아요
+    → (minp, 배열 길이, 마지막 날짜)가 같으면 다시 계산하지 않아요(마지막 날의 prior도 그 전 고가로만 정해져요)."""
+    m = _memo_of(hist)
+    key = ("prior", int(minp), len(high), str(dts[-1]) if len(dts) else "")
+    pr = m.get(key)
+    if pr is None:
+        pr = _rolling_prior_max_cal(dts, high, minp)
+        try:
+            pr.flags.writeable = False
+        except ValueError:
+            pass
+        m[key] = pr
+    return pr
+
+
 def compute_metrics(hist: pd.DataFrame, quote: dict | None, today: date | None = None, bo_mode: str = "line",
                     monthly: pd.DataFrame | None = None, official: dict | None = None) -> dict:
     """현재가·등락률·52주 최고/최저·괴리율·신고가 경과일·정배열 여부.
@@ -655,8 +704,8 @@ def compute_metrics(hist: pd.DataFrame, quote: dict | None, today: date | None =
     if hist is None or hist.empty:
         return res
 
-    dts, highs, lows, closes0 = _arrays(hist)
-    vols = hist["volume"].to_numpy(dtype=float) if "volume" in hist else np.full(len(dts), np.nan)
+    A = _hist_arrays(hist)
+    dts, highs, lows, closes0, vols = A["d"], A["h"], A["l"], A["c"], A["v"]
     today64 = np.datetime64(today, "D")
     last_is_today = dts[-1] == today64
 
@@ -766,7 +815,7 @@ def compute_metrics(hist: pd.DataFrame, quote: dict | None, today: date | None =
     res["atr_pct"] = _atr_np(hh, ll, cc, ATR_DAYS)
     # 신고가 갱신 흐름: 최근 20·60거래일 중 장중 고가가 직전 52주(250일) 최고가를 넘은 날 수, 최근부터 끊기지 않은 갱신 일수
     if len(hh) >= 120:
-        prior = _rolling_prior_max_cal(dts, hh, min(200, len(hh) - 20))       # 직전 달력 52주
+        prior = _prior_cached(hist, dts, hh, min(200, len(hh) - 20))         # 직전 달력 52주(오늘 봉은 안 써서 기억해 둔 값 그대로)
         hit = np.nan_to_num(hh > prior, nan=0).astype(bool) & ~np.isnan(prior)
         res["nh_cnt20"], res["nh_cnt60"] = int(hit[-20:].sum()), int(hit[-60:].sum())
         k = 0
@@ -778,7 +827,7 @@ def compute_metrics(hist: pd.DataFrame, quote: dict | None, today: date | None =
     # 오늘(마지막 거래일) 봉: 미니 캔들용
     try:
         o = (quote or {}).get("open") if last_is_today else None
-        o = o or (float(hist["open"].iloc[-1]) if "open" in hist and last_is_today else None)
+        o = o or (float(A["o"][-1]) if A["o"] is not None and last_is_today else None)
         res.update(day_open=float(o) if o else None, day_high=float(hh[-1]), day_low=float(ll[-1]))
     except (TypeError, ValueError):
         pass
@@ -792,13 +841,15 @@ def compute_metrics(hist: pd.DataFrame, quote: dict | None, today: date | None =
         # (12/11 점검) 일봉에 오늘 봉이 아직 없을 때(아침 묶음·일봉 갱신 전 30분) 돌파 판정이 어제 봉으로 돼서
         # 오늘 52주 최고가를 넘은 종목이 '찍고 밀림'으로 보였어요 → 지금 세션 봉을 붙인 배열로 판정해요
         try:
-            op_ = hist["open"].to_numpy(dtype=float) if "open" in hist else closes0
+            op_ = A["o"] if A["o"] is not None else closes0
             sd, _so, sh, _sl, sc, _sv = _session_arrays(dts, op_, highs, lows, closes0, vols, quote, today)
             if len(sd) == len(dts) + 1 or (len(sd) == len(dts) and sc[-1] != closes0[-1]):
                 bd, bh, bc = sd, sh, sc
         except Exception:  # noqa: BLE001
             pass
-    res.update(_breakout_np(bd, bh, bc, bo_mode))
+    n_bo = len(bc)
+    res.update(_breakout_np(bd, bh, bc, bo_mode,
+                            prior=_prior_cached(hist, bd, bh, 200 if n_bo >= 250 + 20 else 60) if n_bo >= 60 else None))
     res.update(_newhigh_np(dts, hh, _monthly_arrays(monthly)))
     vv = vols.copy()
     q_vol = quote.get("volume") if quote else None
@@ -903,8 +954,13 @@ def _extras(dts, high, low, close, vol, price: float, bo_date, last_is_today: bo
             out["bo_dcr"] = float((close[t] - low[t]) / rng * 100) if rng > 0 else 100.0
     # HTF: 최근 60거래일 안에, 그 전 40거래일 최저가 대비 종가가 100% 넘게 오른 적이 있으면
     if n >= 60:
-        lows_min = pd.Series(low).rolling(40, min_periods=20).min().shift(1).to_numpy()
-        ratio = close[-60:] / lows_min[-60:]
+        # 판다스 rolling(40, min_periods=20).min().shift(1)과 같은 값을 마지막 60일만 넘파이로(종목마다 0.1ms 안쪽)
+        pad = np.concatenate([np.full(40, np.nan), np.asarray(low, dtype=float)])
+        W = np.lib.stride_tricks.sliding_window_view(pad, 40)[n - 60:n]          # 행 t = low[t-40 … t-1]
+        ok = ~np.isnan(W)
+        lows_min = np.where(ok.sum(axis=1) >= 20, np.where(ok, W, np.inf).min(axis=1), np.nan)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratio = close[-60:] / lows_min
         out["htf"] = bool(np.nanmax(ratio) >= 2.0) if np.isfinite(ratio).any() else False
     return out
 
@@ -1029,13 +1085,13 @@ def _rolling_prior_max_cal(dts, high: np.ndarray, minp: int = 1) -> np.ndarray:
 
 
 def _breakout_np(dts: np.ndarray, high: np.ndarray, close: np.ndarray, mode: str = "line",
-                 lookback: int = 250) -> dict:
+                 lookback: int = 250, prior=None) -> dict:
     out = {k: None for k in BO_KEYS}
     n = len(close)
     if n < 60:
         return out
     minp = 200 if n >= lookback + 20 else 60
-    prior = _rolling_prior_max_cal(dts, high, minp).tolist()      # 직전 52주 = 달력 1년
+    prior = (_rolling_prior_max_cal(dts, high, minp) if prior is None else prior).tolist()      # 직전 52주 = 달력 1년
     cl = close.tolist()
 
     runs = []          # 유지 구간: 돌파일, 돌파선, 이탈일
@@ -2579,14 +2635,15 @@ def is_halted(hist: pd.DataFrame | None, quote: dict | None, days: int = 5) -> b
     if hist is None or len(hist) < days or "volume" not in hist:
         return False
     # (2026.10.28) 상장폐지·장기 정지: 실시간 시세가 없고 마지막 일봉이 30일 넘게 지났으면(예: 연우, 2024.3에 멈춤)
+    A = _hist_arrays(hist) if "date" in hist and "close" in hist and "high" in hist and "low" in hist else None
     if not (quote and quote.get("price")):
         try:
-            last = pd.Timestamp(hist["date"].iloc[-1]).date()
+            last = A["d"][-1].astype(object) if A is not None else pd.Timestamp(hist["date"].iloc[-1]).date()
             if (now_kst().date() - last).days > 30:
                 return True
         except (KeyError, ValueError, TypeError):
             pass
-    v = hist["volume"].to_numpy()[-days:]
+    v = A["v"][-days:] if A is not None else hist["volume"].to_numpy()[-days:]
     try:
         if (np.nan_to_num(v.astype(float)) > 0).any():
             return False

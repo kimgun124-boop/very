@@ -233,7 +233,7 @@ def build(out_path: str):
 
 
 # ─────────────────────────── 전 종목 묶음(scan.npz) ───────────────────────────
-# 🏁 신고가 후보·주요500 범위가 쓰는 코스피·코스닥 전 종목(약 2,500개) 일봉 300일 + 네이버 공식 52주 최고·최저.
+# 첫 화면 전체 종목 · 🏁 신고가 후보가 쓰는 코스피·코스닥 전 종목(약 2,500개) 일봉 300일 + 네이버 공식 52주 최고·최저 + 상장주식수.
 # 예전엔 서버가 켜질 때마다 이걸 종목마다 네이버에서 받느라 몇 분 걸렸어요 → 아침에 한 번 받아 두고 앱은 바로 써요.
 # 앱은 묶음의 마지막 봉 날짜(thru)까지만 '완성 봉'으로 믿고, 그 뒤는 예전처럼 새로 받아 붙여요(오늘 장중 봉은 실시간 시세).
 SCAN_URL = os.environ.get("SCAN_URL") or "https://raw.githubusercontent.com/kimgun124-boop/very/warm/scan.npz"
@@ -325,6 +325,10 @@ def build_scan(out_path: str):
         themes = data.fetch_theme_map()                      # 네이버 테마 구성(홈 테마 지도가 켜지자마자 나오게)
     except Exception:  # noqa: BLE001
         themes = {}
+    try:                                                     # 전 종목 상장주식수(앱이 켜지자마자 전 종목 시가총액이 나오게)
+        shares, sh_diag = data.fetch_kr_shares(codes)
+    except Exception:  # noqa: BLE001
+        shares, sh_diag = {}, {}
     t2 = time.time()
     last = max((a[0][-1] for a in arrs.values() if len(a[0])), default=None)
     meta = {"built": time.time(), "built_kst": data.now_kst().strftime("%Y-%m-%d %H:%M"), "data_version": data.DATA_VERSION,
@@ -334,7 +338,9 @@ def build_scan(out_path: str):
         raise SystemExit(f"받은 게 너무 적어서 저장 안 해요: {meta}")
     meta["n_ind"] = len(ind[0] or {})
     meta["n_themes"], meta["theme_diag"] = len(themes or {}), dict(getattr(data, "THEME_DIAG", {}))
-    raw = pack_scan(arrs, h52, uni, {**meta, "ind": ind[0] or {}, "ind_diag": ind[1] or {}, "themes": themes or {}})
+    meta["n_shares"], meta["shares_diag"] = len(shares or {}), sh_diag
+    raw = pack_scan(arrs, h52, uni, {**meta, "ind": ind[0] or {}, "ind_diag": ind[1] or {}, "themes": themes or {},
+                                     "shares": {c: int(n) for c, n in (shares or {}).items() if n}})
     with open(out_path, "wb") as f:
         f.write(raw)
     print(_js({**meta, "bytes": len(raw)}))

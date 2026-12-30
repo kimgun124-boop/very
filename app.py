@@ -1314,7 +1314,7 @@ def _warm_pack() -> dict:
 @st.cache_resource(show_spinner=False)
 def _scan_pack() -> dict:
     """⚡ 전 종목 묶음(warm.py scan.npz): 코스피·코스닥 약 2,500종목 일봉 300일 + 네이버 공식 52주.
-    GitHub Actions가 아침 7:2x에 만들어 둬요. 서버가 켜질 때 뒤에서 한 번 받아 🏁 신고가 후보·주요500 창고를 바로 채워요
+    GitHub Actions가 아침 7:2x에 만들어 둬요. 서버가 켜질 때 뒤에서 한 번 받아 첫 화면 전체 종목·🏁 신고가 후보 창고를 바로 채워요
     (예전엔 종목마다 네이버에서 받느라 몇 분 걸렸어요). 못 쓰면(없음·오래됨·버전 다름) 예전처럼 처음부터 받아요."""
     box = {"ready": threading.Event(), "arr": {}, "h52": {}, "uni": [], "thru": None, "t": 0.0, "error": None, "used": False}
     if (data.MOCK and not os.environ.get("WARM_FORCE")) or os.environ.get("WARM_OFF"):
@@ -1360,7 +1360,7 @@ def warm_get(wait: float = 20.0) -> dict | None:
 
 _boot_t()
 _warm_pack()     # ⚡ 비밀번호 화면을 띄우는 동안에도 뒤에서 미리 받아요
-_scan_pack()     # ⚡ 전 종목 묶음도 같이(🏁 신고가 후보·주요500)
+_scan_pack()     # ⚡ 전 종목 묶음도 같이(첫 화면 전체 종목 · 🏁 신고가 후보)
 st.markdown(guard.CSS, unsafe_allow_html=True)
 _app_gate()      # 🛡️ 모든 화면보다 먼저(스타일만 입힌 뒤)
 
@@ -2427,6 +2427,14 @@ def load_shares() -> dict:
             store["data"] = dict(box["shares"])
             store["t"] = box["t"]
             store["t_retry"] = time.time()          # 묶음에 없는 종목은 뒤에서 곧 따로 받아요
+    if EXTRA_CODES and not store.get("scan_seeded"):
+        sp = _scan_pack()                           # ⚡ 전 종목 묶음의 상장주식수(아침 값)로 보드 밖 종목 시가총액을 바로 채워요
+        sh = (sp.get("meta") or {}).get("shares") if sp["ready"].wait(0.0 if store["data"] else 8.0) else None
+        if sh:
+            store["data"] = {**{c: int(v) for c, v in sh.items() if v}, **store["data"]}
+            store["scan_seeded"] = True
+            if not store["t"]:
+                store["t"] = float(sp.get("t") or time.time())
     now = time.time()
     full = now - store["t"] >= 43200
     missing = [c for c in ALL_CODES + EXTRA_CODES if c not in store["data"] and store["fails"].get(c, 0) < 3]
@@ -2613,15 +2621,13 @@ with st.sidebar:
         scope_all = False
         scope_core = False
         if market == "KR":
-            scope = st.segmented_control("종목 범위", ["내 보드", "주요 500"] if IS_STREAMLIT_CLOUD else ["내 보드", "주요 500", "전체"],
-                                         default="주요 500" if BIG_SERVER else "내 보드", required=True,
-                                         key="sb_scope3", width="stretch",
-                                         format_func=lambda x: {"주요 500": "주요500+신고가", "전체": "전체", "내 보드": "내 보드"}[x],
-                                         help="내 보드(기본·가벼움): 공부 자료 종목만.\n"
-                                              "주요500+신고가: 시가총액 3,000억 이상 500개 + 시총이 작아도 최근 신고가 종목(작은 종목은 뒤에서 채워요).\n"
-                                              "전체: 코스피·코스닥 모두 — 서버 메모리를 많이 써서 필요할 때만 켜세요.")
-            scope_all = scope in ("주요 500", "전체")
-            scope_core = scope == "주요 500"
+            # (2026.12.30) 처음부터 코스피·코스닥 전 종목. 보드 밖 종목 일봉은 아침 전 종목 묶음(300일)을 그대로 써서 따로 안 받아요
+            scope = st.segmented_control("종목 범위", ["전체", "내 보드"], default="전체", required=True,
+                                         key="sb_scope4", width="stretch",
+                                         format_func=lambda x: {"전체": "전체 종목", "내 보드": "내 보드만"}[x],
+                                         help="전체 종목(기본): 코스피·코스닥 모든 종목 + 보드 해외 종목.\n"
+                                              "내 보드만: 공부 자료 종목만 따로 보고 싶을 때.")
+            scope_all = scope == "전체"
     # 전체 범위: 보드에 없는 상장 종목을 '코스피 전체 / 코스닥 전체' 산업으로 붙여요(세부 분류 = 한국거래소 업종)
     EXTRA_STOCKS = []
     IND_MAP, IND_DIAG = {}, {}
@@ -2811,7 +2817,7 @@ def _eok(v) -> str:
 
 def _breadth60(board: pd.DataFrame | None) -> dict:
     """코스피·코스닥별로 '60일선 위에 있는 종목 비율'. {'코스피': (비율%, 위 종목 수, 전체 수)}
-    지금 보드에 올라온 종목(내 보드 / 주요500+신고가 / 전체) 기준이에요."""
+    지금 보드에 올라온 종목(전체 종목 / 내 보드만) 기준이에요."""
     if board is None or board.empty or "above60" not in board.columns:
         return {}
     # (속도) 전체 종목 목록을 기다리지 않아요 — 아직 없으면 이번엔 비율을 빼고, 뒤에서 받은 뒤부터 보여줘요
@@ -8840,7 +8846,7 @@ def _render_health_charts(df: pd.DataFrame):
         ).properties(height=240, title="증시 자금 — 투자자예탁금 · 신용잔고"), width="stretch")
         st.caption("예탁금 = 주식 사려고 대기 중인 돈 · 신용잔고 = 빚내서 산 돈. 신용잔고/예탁금이 높을수록 반대매매 위험이 커요. 출처: 네이버 금융 증시자금동향.")
     st.caption(f"시장 체력은 전체 상장사가 아니라 보드에 올라온 국내 {int(h['n'].iloc[-1])}종목의 일봉으로 계산한 근사치예요 "
-               "(사이드바 종목 범위를 '주요500+신고가'로 두면 시장 전체에 가까워져요).")
+               "(사이드바 종목 범위를 '전체 종목'으로 두면 시장 전체예요 — 기본값).")
 
 
 def render_market_signal(df: pd.DataFrame):
@@ -10030,6 +10036,49 @@ def _scan_bg(codes: tuple[str, ...]):
             S["running"] = False
 
     threading.Thread(target=work, daemon=True).start()
+
+
+@st.cache_resource
+def _scan_df_store() -> dict:
+    return {"lock": threading.Lock(), "df": {}}
+
+
+def _scan_hists(codes: tuple[str, ...]) -> dict:
+    """⚡ 보드 밖 전 종목 일봉: 🏁 전 종목 창고(아침 묶음 300일 + 장 마감 뒤 붙인 봉) 배열을 표로만 바꿔 써요 — 네이버에 따로 안 받아요.
+    같은 배열이면 같은 표(객체)를 돌려줘서 지표 계산 기억(_metrics_cached)이 그대로 맞아요. 오늘 봉은 실시간 시세로 붙어요."""
+    S = _scan_store()
+    _scan_seed(S)
+    _scan_bg(tuple(sorted(codes)))                 # 창고에 없거나(신규상장 등) 지난 봉이 빠진 종목만 뒤에서
+    with S["lock"]:
+        arr = {c: S["arr"][c] for c in codes if c in S["arr"]}
+    D = _scan_df_store()
+    out = {}
+    with D["lock"]:
+        for c, a in arr.items():
+            hit = D["df"].get(c)
+            if hit is None or hit[0] is not a:
+                hit = (a, data.arr_df(a))
+                D["df"][c] = hit
+            out[c] = (None, hit[1], None)
+        if len(D["df"]) > len(arr) + 300:          # (메모리) 창고에서 빠진 종목 표는 버려요
+            for c in [c for c in D["df"] if c not in arr]:
+                D["df"].pop(c, None)
+    return out
+
+
+def _scan_h52(codes) -> dict:
+    """아침 전 종목 묶음의 네이버 공식 52주 최고·최저(보드 밖 종목 52주 고가 교정용, 따로 안 받아요)."""
+    h52 = _scan_pack().get("h52") or {}
+    return {c: h52[c] for c in codes if c in h52}
+
+
+def _scan_recent_highs(codes, quotes: dict) -> set:
+    """보드 밖 종목 중 최근 며칠 안에 52주 신고가를 쓴 종목(오늘 실시간 고가 포함) — 역대 신고가 구분용 월봉만 이 종목들 것을 받아요."""
+    S = _scan_store()
+    with S["lock"]:
+        arr = {c: S["arr"][c] for c in codes if c in S["arr"]}
+    days = max(5, recent_days)
+    return {c for c, a in arr.items() if _recent_high(a[2][-260:], quotes.get(c), days)}
 
 
 def load_scan_quotes(codes: tuple[str, ...]) -> dict:
@@ -14843,7 +14892,7 @@ NAV_DESC = {
     "🧪 원칙 검증": "대시보드가 대신하는 일과 내가 판단할 일 · 내 원칙의 과거 성적과 실전 성적",
     "🗺️ 테마 지도": "네이버 테마 전체의 등락·돈·신고가를 내 원칙으로 판정", "🧩 테마 쏠림": "상승 종목 · 거래대금 · 수급이 어느 테마에 몰렸나",
     "🔥 섹터 강세": "규칙을 통과한 주도섹터와 오늘 돈이 몰린 섹터 + 📅 1월 효과(1월 강세 업종 → 상반기)", "🧭 매매 판단": "국면 → 60일선 → 주도섹터 → 종목 → 리스크 순서로 지금 살지 말지",
-    "📋 리스트": "공부 자료 속 종목 전체 — 현재가·신고가 거리·수급", "⭐ 내 종목": "내(친구) 관심종목과 포트폴리오",
+    "📋 리스트": "코스피·코스닥 전 종목(사이드바에서 내 보드만도 가능) — 현재가·신고가 거리·수급", "⭐ 내 종목": "내(친구) 관심종목과 포트폴리오",
     "🕯️ 차트": "종목 검색 → 일·주·월봉 차트", "📥 리포트": "리포트를 넣으면 종목이 보드에 반영",
     "💼 내 보유": "보유 종목을 내 원칙으로 점검", "👀 보유 살피기": "보유 종목 실시간 수급·뉴스 + AI 판단",
     "🏁 신고가 후보": "넥장까지 반영한 진짜 돌파·찍고 밀림", "🏔️ 신고가": "역사적·52주 신고가를 섹터별로",
@@ -14939,11 +14988,20 @@ def _board_build() -> dict:
     """📦 화면 전체가 쓰는 자료 한 벌: 시세 · 일봉 · 표(df) · 데이터 버전. 화면을 그리지 않아서 뒤 일꾼도 부를 수 있어요."""
     _m0 = rss_mb()
     _tb = time.time()
+    _lt = [time.time()]
+
+    def lap(name):                                  # 어느 단계가 느린지 서버 기록에(1초 넘을 때만)
+        _perf("보드 › " + name, _lt[0])
+        _lt[0] = time.time()
     quotes, quote_error = load_quotes(KR_CODES + EXTRA_CODES)
+    lap("시세")
+    if scope_all and quotes:
+        _share_scan_quotes(quotes)
     _m0 = _ph("시세", _m0)
     _QUOTES.clear()
     _QUOTES.update(quotes)
     shares_store = load_shares()
+    lap("상장주식수")
     core_info = None
     small_hi_set = set()
     if scope_core:
@@ -14961,20 +15019,34 @@ def _board_build() -> dict:
         stocks_use = STOCKS_VIEW
     view_kr = tuple(sorted({x["code"] for x in stocks_use if data.is_kr(x["code"])}))
     view_os = tuple(sorted({x["code"] for x in stocks_use if not data.is_kr(x["code"])}))
-    histories = get_histories(view_kr + view_os, wait=True,
+    _bset = set(ALL_CODES)
+    x_kr = tuple(c for c in view_kr if c not in _bset) if scope_all else ()      # 보드 밖 전 종목
+    histories = get_histories(tuple(c for c in view_kr if c in _bset or not scope_all) + view_os, wait=True,
                               label="일봉을 불러오는 중이에요. 처음 켤 때 한 번만 조금 걸리고, 이후엔 바뀐 종목만 받아요.")
+    lap("보드 일봉")
+    if x_kr:
+        histories = {**histories, **_scan_hists(x_kr)}
+        lap("전 종목 일봉(창고)")
     if scope_core:
         _hist_drop(set(view_kr + view_os) | set(KR_CODES))
     VIEW_CODES["kr"], VIEW_CODES["all"] = view_kr, view_kr + view_os
     kr_board = tuple(c for c in view_kr if c in set(KR_CODES))
-    # (메모리) 역대 신고가용 월봉·수급·실적은 공부 자료 종목 + 작은 신고가 종목만(전체 1,000종목이면 서버 메모리 초과)
-    heavy = tuple(sorted(set(kr_board) | (small_hi_set if scope_core else set()))) + view_os
+    # (메모리) 역대 신고가용 월봉·수급·실적은 공부 자료 종목 + 최근 52주 신고가를 쓴 보드 밖 종목만(전 종목이면 서버 메모리 초과)
+    x_hi = _scan_recent_highs(x_kr, quotes) if x_kr else set()
+    heavy = tuple(sorted(set(kr_board) | x_hi | (small_hi_set if scope_core else set()))) + view_os
     VIEW_CODES["heavy"] = tuple(c for c in heavy if data.is_kr(c))
     _m0 = _ph("일봉", _m0)
-    df = data.build_table(stocks_use, histories, quotes, shares_store["data"], load_fx(), bo_mode=bo_mode,
-                          monthlies=load_monthlies(heavy), official52=load_official_52w(kr_board))
+    official52 = {**_scan_h52(x_kr), **load_official_52w(kr_board)}    # 보드 밖은 아침 묶음의 네이버 공식 52주(장중 신고가는 실시간 시세가 우선)
+    lap("공식 52주")
+    fx, mon = load_fx(), load_monthlies(heavy)
+    lap("환율·월봉")
+    df = data.build_table(stocks_use, histories, quotes, shares_store["data"], fx, bo_mode=bo_mode,
+                          monthlies=mon, official52=official52)
+    lap(f"표 계산 {len(df):,}종목")
     df = mark_sector_first(df, histories)
+    lap("섹터 첫 신고가")
     df = _nxt_live_highs(df, quotes)
+    lap("넥장 반영")
     set_data_ver(df, REFRESH.get(refresh_label))
     _GC["n"] += 1
     if _GC["n"] % 3 == 0:          # (메모리) 세 번에 한 번 쓰지 않는 메모리 정리
@@ -15005,7 +15077,7 @@ def _prod_store() -> dict:
 
 APP_GEN = os.path.getmtime(__file__) if os.path.exists(__file__) else 0.0
 PROD_EVERY = 25.0            # 한 바퀴 끝나고 쉬는 최소 시간(초)
-PROD_MAX_AGE = 150.0         # 이보다 묵은 자료는 화면에 쓰지 않고 바로 새로 만들어요
+PROD_MAX_AGE = float(os.environ.get("PROD_MAX_AGE") or 150.0)   # 이보다 묵으면 뒤에서 새로 만들어요(그동안은 지난 자료로 바로 그려요)
 HEAVY_TABS = ("🏁 신고가 후보", "🏭 인더스트리 액션", "🧺 바닥 줍기", "⚖️ 1:2:6 매매", "🚪 돌파 확인", "💥 거래량 폭발", "👑 주도주 찾기",
               "🔥 섹터 강세", "🌱 회복 리더", "🔊 52주 최대 거래량", "🔭 차기 주도", "🪃 눌림 타점", "🪜 증거 쌓기", "🧭 시나리오")
 
@@ -15039,7 +15111,8 @@ def _prod_loop(key: tuple) -> None:
         be_nice()
         time.sleep(1.5)
         ui_yield(45)                          # 처음 연 사람의 화면이 다 그려진 다음에 시작해요
-        while P["gen"] == key[0] and time.time() - P["seen"].get(key, 0) < 200:       # 보는 사람이 없으면 쉬어요
+        # 보는 사람이 없으면 쉬어요 — 단, 장중(넥장 포함)에는 20분까지 계속 새로 계산해 둬서 다음에 열 때도 바로 최신 시세예요
+        while P["gen"] == key[0] and time.time() - P["seen"].get(key, 0) < (1200 if _live_hours() else 200):
             t0 = time.time()
             try:
                 if rss_mb() < MEM_STOP:
@@ -15078,17 +15151,22 @@ def board_product() -> dict:
     P, key = _prod_store(), _prod_key()
     P["gen"], P["seen"][key] = key[0], time.time()
     p = P["items"].get(key)
-    if p is None:                     # 코드만 새로 올라온 직후: 방금 전 코드가 만든 자료(3분 안)로 먼저 그려요
-        p = next((v for k_, v in list(P["items"].items()) if k_[1:] == key[1:] and time.time() - v["t"] < 180), None)
+    if p is None:                     # 코드만 새로 올라온 직후: 방금 전 코드가 만든 자료로 먼저 그려요(묵었으면 아래에서 뒤에서 새로)
+        p = max((v for k_, v in list(P["items"].items()) if k_[1:] == key[1:]), key=lambda v: v["t"], default=None)
         if p is not None:
             P["items"][key] = p
-    if p is None or time.time() - p["t"] > (PROD_MAX_AGE * 1.6 if key in P["run"] else PROD_MAX_AGE) or st.session_state.pop("_prod_force", False):
+    _TL.stale = None
+    if p is None or st.session_state.pop("_prod_force", False):
         t_ask = time.time()
         with P["build"]:                      # 여럿이 동시에 열어도 자료는 한 번만 만들어요
             p = P["items"].get(key)
             if p is None or p["t"] < t_ask:
                 p = _board_build()
                 P["items"][key] = p
+    elif time.time() - p["t"] > (PROD_MAX_AGE * 1.6 if key in P["run"] else PROD_MAX_AGE):
+        # ⚡ (2026.12.30) 묵은 자료가 있으면 기다리지 않고 바로 그려요 → 새 시세 계산은 뒤에서, 끝나면 화면이 저절로 바뀌어요
+        _prod_kick(key)
+        _TL.stale = (key, p["t"])
     if len(P["items"]) > 3:
         for k_ in sorted((k_ for k_ in P["items"] if k_ != key), key=lambda k_: P["seen"].get(k_, 0))[:-1]:
             P["items"].pop(k_, None)
@@ -15101,6 +15179,43 @@ def board_product() -> dict:
     return p
 
 
+def _live_hours() -> bool:
+    """평일 08:00~20:00(넥장 프리·정규장·애프터) — 시세가 움직이는 시간."""
+    now = data.now_kst()
+    return now.weekday() < 5 and dtime(8, 0) <= now.time() <= dtime(20, 0)
+
+
+def _prod_kick(key: tuple) -> None:
+    """새 자료를 뒤에서 한 번 만들어요(이미 만드는 중이면 그냥 둬요). 화면은 그동안 지난 자료로 바로 그려요."""
+    P = _prod_store()
+    with P["lock"]:
+        if P.get("kick"):
+            return
+        P["kick"] = True
+
+    def work():
+        try:
+            logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").setLevel(logging.ERROR)
+            be_nice()                                 # 누가 화면을 그리는 중이면 비켜 줘요
+            with P["build"]:
+                cur = P["items"].get(key)
+                if cur is None or time.time() - cur["t"] > 20:      # 그 사이 일꾼이 이미 새로 만들었으면 건너뛰어요
+                    P["items"][key] = _board_build()
+        except Exception as e:  # noqa: BLE001
+            _log_tab_err("새 시세 계산(뒤)", e)
+        finally:
+            P["kick"] = False
+    threading.Thread(target=work, daemon=True, name="board-kick").start()
+
+
+@st.fragment(run_every=1.5)
+def _prod_wait(key: tuple, t0: float) -> None:
+    """지난 자료로 먼저 그렸을 때: 새 자료가 다 되면 화면 전체를 한 번 새로 그려요."""
+    p = _prod_store()["items"].get(key)
+    if p is not None and p["t"] > t0 + 1:
+        st.rerun()
+
+
 def render_board():
     with click_first(soft=True):          # 누른 표시만 기억해 둬요(보드는 끝까지 그려요)
         _render_board()
@@ -15110,6 +15225,12 @@ def _render_board():
     st.markdown('<div id="home-top" style="scroll-margin-top:70px"></div>', unsafe_allow_html=True)
     p = board_product()
     df, quotes, core_info = p["df"], p["quotes"], p["core_info"]
+    if getattr(_TL, "stale", None):
+        k_, t_ = _TL.stale
+        age = int(time.time() - t_)
+        ago = f"{age}초" if age < 120 else (f"{age // 60}분" if age < 7200 else f"{age // 3600}시간")
+        st.caption(f"⏳ {ago} 전에 계산한 시세로 먼저 보여드려요 — 새 시세를 뒤에서 계산 중이고, 몇 초 뒤 저절로 바뀌어요.")
+        _prod_wait(k_, t_)
     if core_info:
         bg = core_info["bg"]
         st.caption(f"⚡ 빠른 화면: 시가총액 3,000억↑ 주요 {core_info['core']}종목 + 시총이 작아도 최근 신고가 "
@@ -15189,6 +15310,26 @@ def _make_jobs(p: dict) -> dict:
 def _snap_flow3(df, trends_all):
     with st.container(key="snap_flow3"):
         render_flow3(df, trends_all)                # 🧩 상승 확산 · 거래대금 · 수급이 어느 테마에 몰렸나(3열)
+
+
+def _share_scan_quotes(quotes: dict) -> None:
+    """⚡ 전체 종목 보드가 방금 받은 전 종목 시세를 🏁 신고가 후보 등 전 종목 화면도 같이 써요(네이버에 같은 시세를 두 번 묻지 않게).
+    전 종목 목록의 95% 넘게 들어 있을 때만 넣고, 그 화면이 지금 받는 중이면 건드리지 않아요."""
+    try:
+        uni = swr(("krx_universe", "v2"), 86400, data.fetch_krx_universe, first_wait=False, empty=[]) or []
+        codes = tuple(sorted({u["code"] for u in uni}))
+        if not codes:
+            return
+        got = {c: quotes[c] for c in codes if quotes.get(c)}
+        if len(got) < 0.95 * len(codes):
+            return
+        store = _bg_store()
+        with store["lock"]:
+            it = store["items"].get(("scan_quotes", codes))
+            if it is None or not it["busy"]:
+                store["items"][("scan_quotes", codes)] = {"value": got, "t": time.time(), "busy": False}
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _prefetch_scan_quotes() -> None:
