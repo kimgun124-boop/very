@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import ctypes
-import datetime as dt
 import hashlib
 import json
 import os
@@ -39,7 +38,7 @@ import chatlog
 import kakao_send as ks
 import ports
 
-VERSION = "2026-12-30b"
+VERSION = "2026-12-30c"
 CONF, STATE = os.path.join(HERE, "bot_config.json"), os.path.join(HERE, "bot_state.json")
 ks.LOG = os.path.join(HERE, "kakao_bot.log")
 log = ks.log
@@ -149,17 +148,49 @@ def setup() -> int:
 
 
 # ───────────── 카톡방 읽기 ─────────────
-def chat_list(room: int) -> int:
-    h = win32gui.FindWindowEx(room, None, "EVA_VH_ListControl_Dblclk", None)
-    if h:
-        return h
-    names = []
+_WAY: dict = {}                                        # 이 방에서 실제로 글이 복사된 칸과 방법 {room, h, front}
+
+
+def tree(room: int) -> str:
+    """방 창의 칸 구조(글 내용은 넣지 않아요) — 카톡 판이 달라 안 될 때 고치는 데 써요."""
+    out = []
+    for c in [room, *ks._children(room)]:
+        try:
+            l, t, r, b = win32gui.GetWindowRect(c)
+            out.append(f"{win32gui.GetClassName(c)}[{r - l}x{b - t}@{l},{t}{'' if win32gui.IsWindowVisible(c) else ' 숨음'}]"
+                       f"<{win32gui.GetClassName(win32gui.GetParent(c)) if c != room and win32gui.GetParent(c) else '-'}")
+        except Exception:  # noqa: BLE001
+            pass
+    return " | ".join(out)
+
+
+def list_candidates(room: int) -> list[int]:
+    """대화 목록일 만한 칸을 그럴듯한 순서로: 이름에 ListControl → 스크롤 막대가 붙은 칸 → 큰 칸 → 창 자체."""
+    def size(h: int) -> int:
+        l, t, r, b = win32gui.GetWindowRect(h)
+        return (r - l) * (b - t)
+    rows = []
     for c in ks._children(room):
-        n = win32gui.GetClassName(c)
-        names.append(n)
-        if "ListControl" in n:
-            return c
-    raise RuntimeError(f"대화 목록 칸을 못 찾았어요(방 안의 칸: {', '.join(dict.fromkeys(names))})")
+        try:
+            n = win32gui.GetClassName(c)
+            if not win32gui.IsWindowVisible(c) or "EDIT" in n.upper():
+                continue
+            if "Scroll" in n:
+                par = win32gui.GetParent(c)
+                if par and par != room:
+                    rows.append((1, -size(par), par))
+                rows.append((3, -size(c), c))
+            else:
+                rows.append((0 if "ListControl" in n else 2, -size(c), c))
+        except Exception:  # noqa: BLE001
+            continue
+    return list(dict.fromkeys([h for *_, h in sorted(rows)] + [room]))
+
+
+def chat_list(room: int) -> int:
+    if _WAY.get("room") == room and win32gui.IsWindow(_WAY["h"]):
+        return _WAY["h"]
+    return list_candidates(room)[0]
 
 
 def picture_hash(h: int) -> str | None:
@@ -255,30 +286,85 @@ def _clip_restore(old: dict) -> None:
         log(f"클립보드 되돌리기 실패: {e}")
 
 
-def read_room(room: int) -> str:
-    lst = chat_list(room)
+def _front_copy(room: int, h: int) -> None:
+    """뒤에서 복사가 안 되는 판: 방을 잠깐 앞으로 가져와 대화 칸 왼쪽 가장자리를 누르고 진짜 키로 복사해요."""
+    ks._front(room)
+    l, t, r, b = win32gui.GetWindowRect(h)
+    e = ks.chat_input(room)
+    b = min(b, win32gui.GetWindowRect(e)[1] - 10)       # 입력칸보다 위쪽만
+    x, y = l + 6, t + (b - t) * 2 // 3
+    hit = win32gui.WindowFromPoint((x, y))
+    if hit != room and not win32gui.IsChild(room, hit):
+        raise RuntimeError("대화창이 다른 창에 가려져 있어요")
+    old = win32api.GetCursorPos()
+    win32api.SetCursorPos((x, y))
+    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+    time.sleep(0.2)
+    win32api.SetCursorPos(old)
+    if win32gui.GetForegroundWindow() != room:          # 다른 창에 Ctrl+A가 들어가지 않게
+        raise RuntimeError("카톡방이 앞으로 오지 않았어요")
+    ks._combo(win32con.VK_CONTROL, ord("A"))
+    time.sleep(0.2)
+    ks._combo(win32con.VK_CONTROL, ord("C"))
+
+
+def _copy(room: int, h: int, front: bool) -> str:
+    """한 칸에서 한 가지 방법으로 복사해 본 글(안 되면 빈 글). 클립보드는 되돌려 놓아요."""
     old = _clip_read()
     seq = ctypes.windll.user32.GetClipboardSequenceNumber
     s0 = seq()
     try:
-        _ctrl_key(lst, ord("A"))
-        _ctrl_key(lst, ord("C"))
+        if front:
+            _front_copy(room, h)
+        else:
+            _ctrl_key(h, ord("A"))
+            _ctrl_key(h, ord("C"))
         for _ in range(15):
             if seq() != s0:
-                break
+                time.sleep(0.15)
+                return _clip_read().get(win32con.CF_UNICODETEXT) or ""
             time.sleep(0.1)
-        else:
-            raise RuntimeError("대화 글이 복사되지 않았어요")
-        time.sleep(0.1)
-        return _clip_read().get(win32con.CF_UNICODETEXT) or ""
+        return ""
     finally:
         if seq() != s0:
             _clip_restore(old)
 
 
+def read_room(room: int) -> str:
+    day = ports.now_kst().strftime("%Y-%m-%d")
+    if _WAY.get("room") == room and win32gui.IsWindow(_WAY["h"]):
+        raw = _copy(room, _WAY["h"], _WAY["front"])
+        if chatlog.parse_chat(raw, day):
+            return raw
+        _WAY.clear()                                    # 되던 방법이 안 되면 처음부터 다시 찾아요
+    cands = list_candidates(room)
+    got = []
+    for front in (False, True):
+        for h in cands[:2] if front else cands[:6]:
+            try:
+                raw = _copy(room, h, front)
+            except Exception as e:  # noqa: BLE001
+                got.append(f"{win32gui.GetClassName(h)}: {e}")
+                continue
+            if chatlog.parse_chat(raw, day):
+                _WAY.update(room=room, h=h, front=front)
+                log(f"대화 읽는 방법: {win32gui.GetClassName(h)} · {'방을 잠깐 앞으로 가져와서' if front else '뒤에서 조용히'}")
+                return raw
+            got.append(f"{win32gui.GetClassName(h)}{'(앞)' if front else ''}: {len(raw)}자"
+                       + (f" 모양 {_shape(raw)}" if raw else ""))
+    raise RuntimeError(f"대화 글이 복사되지 않았어요 — 해 본 것: {' / '.join(got)} — 창 구조: {tree(room)}")
+
+
+def _shape(raw: str) -> str:
+    """복사된 글의 모양만(글자는 가려서) 기록해요: 한글 → 가, 영문 → a, 숫자 → 0."""
+    s = re.sub(r"[가-힣]+", "가", " ⏎ ".join(raw.splitlines()[:4]))
+    return re.sub(r"\d+", "0", re.sub(r"[A-Za-z]+", "a", s))[:120]
+
+
 def get_room() -> int:
     """방 창 찾기(없으면 열기). 작게 내려 두었으면 앞으로 가져오지 않고 펴기만 해요."""
-    room = win32gui.FindWindow(None, ks.ROOM) or ks.open_room(ks.ROOM)
+    room = ks.open_room(ks.ROOM)
     if win32gui.IsIconic(room):
         win32gui.ShowWindow(room, win32con.SW_SHOWNOACTIVATE)
         time.sleep(0.5)

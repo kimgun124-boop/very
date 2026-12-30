@@ -41,7 +41,7 @@ try:
 except Exception:  # noqa: BLE001
     pass
 
-VERSION = "2026-12-30a"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
+VERSION = "2026-12-30c"                                             # 기록에 남는 판 번호(어느 판이 돌았는지 확인용)
 ROOM = os.environ.get("KAKAO_ROOM", "시황 및 정보 전달 카톡방")      # 카톡방 이름(창 제목과 똑같이)
 BASE = "https://raw.githubusercontent.com/kimgun124-boop/very/snapshots"
 APP = "https://hyoseok.streamlit.app"
@@ -168,8 +168,37 @@ def kakao_main() -> int:
     raise RuntimeError("카카오톡 PC 창을 못 찾았어요 — 카카오톡이 켜져 있고 로그인돼 있는지 확인")
 
 
+def _classes(h: int) -> list[str]:
+    out = []
+    for c in _children(h):
+        try:
+            out.append(win32gui.GetClassName(c))
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
+def find_room(name: str) -> int:
+    """제목이 방 이름과 같은 창이 여러 개면(공지·서랍·숨은 창 등) 진짜 대화창을 골라요. 없으면 0."""
+    best, score = 0, -1
+    wins: list[int] = []
+    win32gui.EnumWindows(lambda h, _: wins.append(h) or True, None)
+    for h in wins:
+        try:
+            if win32gui.GetWindowText(h) != name:
+                continue
+            cs = _classes(h)
+            s = (8 * any("ListControl" in c for c in cs) + 4 * any(c.upper() == "RICHEDIT50W" for c in cs)
+                 + 2 * any("RICHEDIT" in c.upper() for c in cs) + bool(win32gui.IsWindowVisible(h)))
+        except Exception:  # noqa: BLE001 — 그사이 닫힌 창
+            continue
+        if s > score:
+            best, score = h, s
+    return best
+
+
 def open_room(name: str) -> int:
-    h = win32gui.FindWindow(None, name)
+    h = find_room(name)
     if h:
         return h
     main = kakao_main()
@@ -189,7 +218,7 @@ def open_room(name: str) -> int:
         _enter(edit)
         for _ in range(10):
             time.sleep(0.7)
-            h = win32gui.FindWindow(None, name)
+            h = find_room(name)
             if h:
                 win32api.SendMessage(edit, win32con.WM_SETTEXT, 0, "")
                 return h
@@ -198,6 +227,9 @@ def open_room(name: str) -> int:
 
 def chat_input(room: int) -> int:
     e = win32gui.FindWindowEx(room, None, "RICHEDIT50W", None)
+    if not e:                                           # 카톡 판에 따라 이름(RichEdit20W)이나 깊이가 달라요 → 보이는 것 중 가장 아래 칸
+        rs = [c for c in _children(room) if "RICHEDIT" in win32gui.GetClassName(c).upper() and win32gui.IsWindowVisible(c)]
+        e = max(rs, key=lambda c: win32gui.GetWindowRect(c)[3], default=0)
     if not e:
         raise RuntimeError("카톡방 입력칸을 못 찾았어요")
     return e
