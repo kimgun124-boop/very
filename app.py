@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import gc
 import hashlib
+import json
 import warnings
 
 # (11/02) Streamlit 서버가 Python 3.14 · pandas 3.1로 올라가면서 yfinance 안쪽 코드가
@@ -14985,7 +14986,7 @@ ETF_BRAND = {"코덱스": "kodex", "타이거": "tiger", "라이즈": "rise", "�
              "플러스": "plus", "하나로": "hanaro", "히어로즈": "heroes"}      # 운용사 브랜드를 한글로 쳐도 찾게
 
 
-def load_etf_names() -> dict[str, str]:
+def load_etf_names(block: bool = True) -> dict[str, str]:
     """관심종목 검색용 ETF {코드: 이름}: 국내 상장 ETF 전부(6시간 기억). 못 받으면 📦 ETF 탭의 목록으로, 그것도 없으면 빈 칸이에요(주식 검색은 그대로 돼요)."""
     def load():
         got = data.fetch_etf_names()
@@ -14995,11 +14996,13 @@ def load_etf_names() -> dict[str, str]:
     got = None
     if time.time() - _ETF_NAMES_FAIL["t"] > 60:
         try:
-            got = swr(("etf_names", "v1"), 21600, load, "ETF 목록을 불러오는 중이에요.")
+            got = swr(("etf_names", "v1"), 21600, load, "ETF 목록을 불러오는 중이에요.", first_wait=block, empty={})
         except Exception:  # noqa: BLE001
             _ETF_NAMES_FAIL["t"] = time.time()
     if got:
         return got
+    if not block:                    # 홈 화면은 ETF 목록을 기다리지 않아요(받으면 다시 그려요)
+        return {}
     try:
         return {x["code"]: x["name"] for x in load_etf_items()[0]}
     except Exception:  # noqa: BLE001
@@ -15135,7 +15138,7 @@ def _wl_rows(df: pd.DataFrame, histories: dict, quotes: dict) -> list[dict]:
                       ma60=(price / float(c_.tail(60).mean()) - 1) * 100 if len(c_) >= 60 else None,
                       pace=holdings.volume_pace(qq.get("volume"), _vol50(h), data.now_kst(), qq.get("status")))
         out.append({**x, **ex, "price": price, "chg": chg, "hi": hi, "to_hi": (price / hi - 1) * 100 if price and hi else None, "new": bool(hi and (qq.get("high") or 0) >= hi * 0.9995 and dsh in (0, None)),
-                    "spark": cl, "flow": fl.get(c), "fs": s, "q": q.get(c),
+                    "spark": cl, "flow": fl.get(c), "fs": s, "q": q.get(c), "hs": h,
                     "f5": (s["flow5_외국인"] or 0) + (s["flow5_기관"] or 0) if s.get("flow5_외국인") is not None and s.get("flow5_기관") is not None else None})
     return out
 
@@ -15213,8 +15216,259 @@ def _wl_cells(r: dict) -> str:
     return ('<div class="wl-m">' + "".join(f'<div><span>{k}</span><b{"" if not s or pd.isna(s) else f" style=color:{UP if s > 0 else DOWN}"}>{v}</b></div>' for k, v, s in r) + "</div>")
 
 
+# ── ② 관심종목 보드(브라우저 안에서 도는 화면: watchboard.py) ──
+WB_KEY = "wl_board"
+WB_TAIL = 3                                  # 최근 봉 3개는 1분마다 새로, 그 앞(지난 봉)은 한 번만 보내요
+_WL_FULL: dict = {}                          # 코드 → (받은 시각, 일봉 표)
+_WL_SAVE = {"lock": threading.Lock(), "dirty": False, "run": False, "res": None}
+
+
+def _wb_sector_hint(g, s) -> str:
+    bad = ("", "기타", "기타 업종", "신규상장", "nan", "None")
+    g_, s_ = (re.sub(r"\([^)]*\)", "", str(x or "")).strip() for x in (g, s))
+    return g_ if g_ not in bad else (s_ if s_ not in bad else "")
+
+
+def _wb_index(df: pd.DataFrame) -> dict:
+    """검색용 전체 목록(코스피·코스닥 전 종목 + 국내 상장 ETF). 목록이 바뀔 때만 다시 만들어요."""
+    memo = _memo_store()
+    uni, etf = load_universe() or [], load_etf_names(block=False)
+    sig = (len(uni), len(etf), len(df))
+    got = memo.get("wb_index")
+    if got and got["sig"] == sig:
+        return got
+    info = {r["code"]: r for r in df.drop_duplicates("code")[["code", "name", "sector", "group"]].to_dict("records") if data.is_kr(r["code"])}
+    names = {**{u["code"]: u["name"] for u in uni}, **{c: r["name"] for c, r in info.items()}}
+    etf = {c: n for c, n in etf.items() if c not in names}
+    codes = [*names, *etf]
+    ver = hashlib.md5(("|".join(codes) + f"#{len(codes)}").encode()).hexdigest()[:10]
+    out = {"sig": sig, "ver": ver, "c": codes, "n": [*names.values(), *etf.values()], "k": "S" * len(names) + "E" * len(etf),
+           "h": [_wb_sector_hint(info[c]["group"], info[c]["sector"]) if c in info else "" for c in names] + [""] * len(etf),
+           "names": {**names, **etf}}
+    memo["wb_index"] = out
+    memo["wb_names"] = out["names"]
+    return out
+
+
+def _wb_full(codes: tuple) -> dict:
+    """관심종목 5년 안팎 일봉(뒤에서 받아 둬요). 아직 못 받은 종목은 빠져요 → 그동안은 보드의 1년치 일봉을 써요."""
+    def load():
+        need = [c for c in codes if c not in _WL_FULL or time.time() - _WL_FULL[c][0] > 3000]
+
+        def one(c):
+            b = data.fetch_chart_full(c)
+            if b is not None and len(b) > 30:
+                _WL_FULL[c] = (time.time(), b.tail(1300).reset_index(drop=True))
+        if need:
+            from concurrent.futures import ThreadPoolExecutor as _TPE
+            with _TPE(4) as ex:
+                list(ex.map(one, need))
+            if not any(c in _WL_FULL for c in need):
+                raise RuntimeError("긴 일봉을 받지 못했어요")          # 1분 뒤 다시
+        return True
+    swr(("wl_full", codes), 3600, load, first_wait=False, empty=None)
+    return {c: _WL_FULL[c][1] for c in codes if c in _WL_FULL}
+
+
+def _wb_pack(bars: pd.DataFrame | None) -> dict | None:
+    import lwchart
+    if bars is None or bars.empty:
+        return None
+    p = lwchart.pack(bars.dropna(subset=["open", "high", "low", "close"]))
+    return {"t": p["t"], **{k: [int(round(x)) for x in p[k]] for k in ("o", "h", "l", "c", "v")}} if p["t"] else None
+
+
+def _wb_f(v, d: int = 2):
+    try:
+        return None if v is None or v != v or abs(v) == float("inf") else round(float(v), d)
+    except (TypeError, ValueError):
+        return None
+
+
+def _wb_payload(df: pd.DataFrame, rows: list[dict], news: dict, locked: bool) -> dict:
+    ss = st.session_state
+    try:
+        cache = st.session_state[WB_KEY].cache
+    except Exception:  # noqa: BLE001
+        cache = None
+    cache = cache if isinstance(cache, dict) else {}
+    have = cache.get("have") if isinstance(cache.get("have"), dict) else {}
+    full = _wb_full(tuple(r["code"] for r in rows))
+    stocks, hist = [], {}
+    for r in rows:
+        code, e = r["code"], news.get(r["code"])
+        items = e or []
+        pick = homeboard.pick_news(items, r["name"])
+        ai = _wl_ai(code, r["name"], items)
+        bars = full.get(code)
+        if bars is None:
+            bars = r.get("hs")
+        try:
+            pk = _wb_pack(data.chart_with_live(bars, r["q"], "일봉")) if bars is not None and len(bars) else None
+        except Exception as e:  # noqa: BLE001
+            pk = None                                          # 이 종목 차트만 비워요(나머지는 그대로)
+            _log_tab_err("홈·관심종목 봉", e)
+        tail = None
+        if pk:
+            n = max(0, len(pk["t"]) - WB_TAIL)
+            h = {k: v[:n] for k, v in pk.items()}
+            tail = {k: v[n:] for k, v in pk.items()}
+            key = f"{n}|{h['t'][0] if n else 0}|{h['t'][-1] if n else 0}|{h['c'][-1] if n else 0}"
+            if have.get(code) != key:
+                hist[code] = {"key": key, "d": h}
+        stocks.append({
+            "code": code, "name": r["name"], "sector": r["sector"], "price": _wb_f(r["price"], 2), "chg": _wb_f(r["chg"]), "hi": _wb_f(r["hi"], 0), "lo": _wb_f(r["lo"], 0),
+            "to_hi": _wb_f(r["to_hi"]), "m1": _wb_f(r["m1"]), "m3": _wb_f(r["m3"]), "ma60": _wb_f(r["ma60"]), "rs": _wb_f(r["rs"], 0), "pace": _wb_f(r["pace"]),
+            "f5": _wb_f(r["f5"], 1), "new": bool(r["new"]), "spark": [v for v in (_wb_f(v, 1) for v in r["spark"]) if v is not None], "tail": tail,
+            "news": [{"t": x["title"], "u": x["url"], "s": x["source"], "tm": x["time"]} for x in pick], "ai": ai or [],
+            "newsState": "ok" if items else ("none" if code in news else "wait"), "flow": homeboard.flow_lines(r["flow"], r["fs"])})
+    idx = _wb_index(df)
+    msg = ss.pop("wl_wb_msg", None)
+    res = _WL_SAVE.get("res")
+    if res:
+        _WL_SAVE["res"] = None
+        if not res[0]:                                         # 뒤에서 저장하다 실패했으면 알려 줘요
+            msg = (False, f"저장에 실패했어요. {res[1]}")
+    return {"v": 1, "ack": ss.get("wl_ack", 0), "locked": locked, "phone": _phone(), "sel": ss.get("wl_sel"), "stocks": stocks, "hist": hist,
+            "index": None if cache.get("idx") == idx["ver"] else {k: idx[k] for k in ("ver", "c", "n", "k", "h")},
+            "msg": {"id": time.time_ns(), "ok": msg[0], "text": msg[1]} if msg else None}
+
+
+def _wb_save_async() -> None:
+    """고친 관심종목을 뒤에서 저장해요(GitHub 저장이 1~2초 걸려도 화면은 기다리지 않아요)."""
+    D = _watch_db()["d"]
+    homeboard.save_local(D)
+    snap, tok = json.loads(json.dumps(D)), _secret("GITHUB_TOKEN")
+    repo, br = _secret("GITHUB_REPO", "kimgun124-boop/very"), _secret("GITHUB_BRANCH") or None
+    S = _WL_SAVE
+    with S["lock"]:
+        S["dirty"], S["snap"] = True, (snap, tok, repo, br)
+        if S["run"]:
+            return
+        S["run"] = True
+
+    def work():
+        while True:
+            with S["lock"]:
+                if not S["dirty"]:
+                    S["run"] = False
+                    return
+                S["dirty"] = False
+                d, tok_, repo_, br_ = S["snap"]
+            try:
+                S["res"] = reports.save_github(d, tok_, repo_, br_, path=homeboard.WATCH_NAME) if tok_ else (True, "")
+            except Exception as ex:  # noqa: BLE001
+                S["res"] = (False, f"({type(ex).__name__})")
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _wb_apply(v: dict) -> tuple[bool, str]:
+    """브라우저가 보낸 새 모양(분야별 종목 순서)을 확인하고 저장. 서버가 다시 한 번 검사해요."""
+    D = _watch_db()["d"]
+    old = {x["code"]: x for x in D["stocks"]}
+    memo = _memo_store()
+    seen = memo.setdefault("wb_seen", {})                  # 관심종목이었던 적 있는 코드(뺐다가 되돌리기 위해)
+    seen.update({c: x["name"] for c, x in old.items()})
+    known = {**(memo.get("wb_names") or {}), **seen}
+    sent = v.get("names") if isinstance(v.get("names"), dict) else {}
+    out, seen = [], set()
+    for g in v.get("layout") or []:
+        if not isinstance(g, dict):
+            continue
+        sec = re.sub(r"\s+", " ", str(g.get("s") or "")).strip()[:20] or "기타"
+        for code in g.get("c") or []:
+            code = str(code)
+            if code in seen or not re.fullmatch(r"[0-9][0-9A-Z]{5}", code):
+                continue
+            if code not in old and known and code not in known:
+                continue                                   # 목록에 없는 코드는 넣지 않아요
+            seen.add(code)
+            out.append({"code": code, "name": old[code]["name"] if code in old else str(known.get(code) or sent.get(code) or code)[:30], "sector": sec})
+    if len(out) > homeboard.MAX_STOCKS:
+        return False, f"관심종목은 {homeboard.MAX_STOCKS}개까지예요."
+    D["stocks"] = out
+    _wb_save_async()
+    return True, ""
+
+
+def _wb_on_act() -> None:
+    """컴포넌트가 보낸 일(고치기 · 잠금 풀기). 화면은 이미 바뀌어 있고, 여기서는 확인하고 저장만 해요."""
+    ss = st.session_state
+    try:
+        v = ss[WB_KEY].act
+    except Exception:  # noqa: BLE001
+        return
+    if not isinstance(v, dict):
+        return
+    try:
+        ss["wl_ack"] = int(v.get("seq") or 0)
+    except (TypeError, ValueError):
+        return
+    if v.get("op") == "unlock":
+        ss["wl_unlock_open"] = True
+    elif v.get("op") == "layout":
+        if not (_is_owner() or _pin_open()):                # 브라우저 말만 믿지 않아요: 잠금이 풀려 있어야 저장해요
+            ss["wl_wb_msg"] = (False, "잠금이 풀려 있지 않아서 저장하지 않았어요. 비밀번호를 넣고 다시 해 주세요.")
+            ss["wl_unlock_open"] = True
+            return
+        ok, why = _wb_apply(v)
+        if not ok:
+            ss["wl_wb_msg"] = (False, why)
+
+
+def _hb_watch_board(df: pd.DataFrame, histories: dict, quotes: dict):
+    """② 관심종목: 누르면 바로(0.1초 안) 차트·뉴스·수급, 끌어서 옮기기, 검색해서 한 번에 넣기."""
+    import watchboard
+    ss = st.session_state
+    a, b = st.columns([4, 1], vertical_alignment="center")
+    with a:
+        _hb_head("관심종목", "누르면 바로 차트·뉴스·수급 · 끌어서 옮기고, 검색해서 한 번에 넣어요")
+    if b.button("닫기" if ss.get("wl_edit") else "채널 편집", key="wl_edit_go", icon=":material/close:" if ss.get("wl_edit") else ":material/edit:", width="stretch"):
+        ss["wl_edit"] = not ss.get("wl_edit")
+        _rerun_frag()
+    if ss.get("wl_msg"):
+        ok, m = ss.pop("wl_msg")
+        (st.success if ok else st.error)(m)
+    if ss.get("wl_edit"):
+        with st.container(border=True, key="wl_editor"):
+            _wl_editor(df)
+    unlocked = _is_owner() or _pin_open()
+    if ss.get("wl_unlock_open"):
+        if unlocked:
+            ss.pop("wl_unlock_open", None)
+        else:
+            with st.container(border=True, key="wl_unlock_box"):
+                if _wl_unlock():
+                    ss.pop("wl_unlock_open", None)
+                elif st.button("닫기", key="wl_unlock_x"):
+                    ss.pop("wl_unlock_open", None)
+                    _rerun_frag()
+    rows = _wl_rows(df, histories, quotes)
+    news = _wl_news(rows) if rows else {}
+    payload = _wb_payload(df, rows, news, locked=not (_is_owner() or _pin_open()))
+    watchboard.component()(key=WB_KEY, data=payload, on_act_change=_wb_on_act)
+    return None, None
+
+
 def _hb_watch(df: pd.DataFrame, histories: dict, quotes: dict):
-    """② 관심종목: 분야별 카드 → 고른 종목 3줄 요약. (차트를 그릴 자리, 고른 종목)을 돌려줘요."""
+    """② 관심종목. 새 보드(브라우저에서 도는 화면)가 안 되는 서버면 예전 화면으로."""
+    try:
+        import watchboard
+        ok = watchboard.available()
+    except Exception as e:  # noqa: BLE001
+        _log_tab_err("홈·관심종목 보드 불러오기", e)
+        ok = False
+    if ok:
+        try:
+            return _hb_watch_board(df, histories, quotes)
+        except Exception as e:  # noqa: BLE001
+            _log_tab_err("홈·관심종목 보드", e)
+            st.caption(f"새 관심종목 화면을 그리지 못해 예전 화면으로 보여줘요({type(e).__name__}).")
+    return _hb_watch_classic(df, histories, quotes)
+
+
+def _hb_watch_classic(df: pd.DataFrame, histories: dict, quotes: dict):
+    """(예전 화면, 컴포넌트가 안 될 때만) ② 관심종목: 분야별 카드 → 고른 종목 3줄 요약. (차트를 그릴 자리, 고른 종목)을 돌려줘요."""
     ss = st.session_state
     a, b = st.columns([4, 1], vertical_alignment="center")
     with a:
@@ -15333,7 +15587,7 @@ def _hb_pending() -> str:
     D = _watch_db()["d"]
     items, cs = _bg_store()["items"], D["stocks"]
     keys = ([("tg_day", tuple(x["id"] for x in D["channels"]))] if D["channels"] else []) + (
-        [("wl_news", tuple((x["code"], x["name"]) for x in cs)), ("wl_flow", tuple(x["code"] for x in cs))] if cs else [])
+        [("wl_news", tuple((x["code"], x["name"]) for x in cs)), ("wl_flow", tuple(x["code"] for x in cs)), ("wl_full", tuple(x["code"] for x in cs))] if cs else []) + [("etf_names", "v1")]
     left = [items[k] for k in keys if items.get(k) is not None and items[k]["value"] is None]
     return "받는 중" if any(x["busy"] for x in left) else ("시작 전" if any(not x["t"] for x in left) else "")
 
