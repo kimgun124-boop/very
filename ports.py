@@ -19,6 +19,7 @@ import math
 import os
 import re
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -647,3 +648,72 @@ def undo_edit(store: dict, who: str) -> bool:
     store["undo_edit"][who] = {"old": cur, "after": [t["id"] for t in new]}
     store["trades"] = [t for t in store["trades"] if t["who"] != who] + new
     return True
+
+
+# ─────────────────────────── 진입 비교 · 보유 바로 고치기 ───────────────────────────
+def entries(store: dict, who: str) -> dict[str, dict]:
+    """한 사람의 종목별 진입 기록: 매매마다 꼬리표(첫 진입·재진입·불타기·물타기·일부 매도·정리)와 그 뒤 평단·수량.
+    → {코드: {name, events, first, first_price, last, qty, avg, open_first}}"""
+    out = {}
+    for code, raw in by_person(store, who).items():
+        ts = sorted(raw, key=lambda t: t["date"])
+        q, avg, ev, open_first, entered = 0, 0.0, [], None, False
+        for t in ts:
+            px, n = float(t["price"]), int(t["qty"])
+            if t["side"] == "buy":
+                if q <= 0:
+                    tag = "재진입" if entered else "첫 진입"
+                    entered, open_first = True, t["date"]
+                else:
+                    tag = "불타기" if px > avg else "물타기" if px < avg else "추가"
+                avg, q = (avg * q + px * n) / (q + n), q + n
+            else:
+                n = min(n, q)
+                q -= n
+                tag = "정리" if q <= 0 else "일부 매도"
+                if q <= 0:
+                    avg = 0.0
+            ev.append({"id": t["id"], "date": t["date"], "side": t["side"], "price": px, "qty": n, "tag": tag, "avg": avg, "hold": q})
+        if not ev:
+            continue
+        out[code] = {"name": ts[-1]["name"], "events": ev, "first": ev[0]["date"], "first_price": ev[0]["price"], "last": ev[-1]["date"],
+                     "qty": q, "avg": avg, "open_first": open_first if q > 0 else None}
+    return out
+
+
+def open_lot(store: dict, who: str, code: str) -> list[dict]:
+    """지금 들고 있는 포지션의 매매(마지막으로 0주가 된 뒤부터). 안 들고 있으면 빈 목록."""
+    ts = sorted([t for t in store["trades"] if t["who"] == who and t["code"] == code], key=lambda t: t["date"])
+    q, start = 0, 0
+    for i, t in enumerate(ts):
+        if t["side"] == "buy" and q <= 0:
+            start = i
+        q += int(t["qty"]) if t["side"] == "buy" else -int(t["qty"])
+        q = max(q, 0)
+    return ts[start:] if q > 0 else []
+
+
+def set_holding(store: dict, who: str, code: str, name: str, qty: int, avg: float, date: str | None = None,
+                atr: float | None = None, new_id: str | None = None) -> str | None:
+    """보유 종목을 '수량·평단'으로 바로 고치기(앱 카드). 지금 포지션의 매수 기록을 평단 그대로인 매수 한 줄로 합치고,
+    그 포지션 안에서 판 기록(일부 매도)은 날짜·가격 그대로 남겨요. qty=0이면 지금 포지션을 지워요(✕).
+    예전에 다 팔고 끝난 매매는 건드리지 않아요. 되돌리기는 apply_edits의 '방금 고친 것 되돌리기'로."""
+    lot = open_lot(store, who, code)
+    dels = {t["id"] for t in lot}
+    adds = []
+    if qty > 0:
+        if avg <= 0:
+            return "평단가를 넣어 주세요"
+        sells = [t for t in lot if t["side"] == "sell"]
+        sold = sum(int(t["qty"]) for t in sells)
+        buy0 = next((t for t in lot if t["side"] == "buy"), None)
+        d = date or (buy0["date"] if buy0 else None)
+        if not d:
+            return "날짜가 필요해요"
+        adds.append({"id": new_id or uuid.uuid4().hex[:16], "date": d, "time": "", "who": who, "side": "buy",
+                     "code": code, "name": name, "price": float(avg), "qty": int(qty) + sold,
+                     "atr": atr if atr is not None else (buy0 or {}).get("atr"), "by": "앱", "src": "보유 수정"})
+        adds += [dict(t) for t in sells]          # 판 기록은 날짜·가격 그대로 다시 넣어요(합친 매수 뒤)
+    elif not lot:
+        return None
+    return apply_edits(store, who, {}, adds, dels)

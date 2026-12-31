@@ -5749,6 +5749,24 @@ PT_CSS = """<style>
 .pt .cmp td:first-child{color:var(--sub);font-weight:600}.pt .cmp td{font-weight:700}
 .pt ul{margin:0;padding-left:1.2rem}.pt li{margin:.45rem 0;font-size:1.12rem;line-height:1.6}.pt.x{overflow-x:auto;padding-top:.9rem}.pt.s{color:var(--sub);font-size:.95rem;font-weight:500;padding:.75rem .1rem}
 .pt .bs{display:inline-block;font-weight:800;border-radius:7px;padding:.05rem .5rem;font-size:.95rem;margin-right:.35rem}
+.en-g{margin:1.3rem 0 .5rem;display:flex;align-items:baseline;gap:.5rem}.en-g b{font-size:1.12rem;font-weight:800}.en-g span{color:var(--sub);font-size:.95rem;font-weight:700}
+.en-c{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:1rem 1.1rem;margin-bottom:.7rem}
+.en-t{display:flex;align-items:baseline;gap:.6rem;flex-wrap:wrap}.en-t b{font-size:1.18rem;font-weight:800}.en-t em{font-style:normal;color:var(--sub);font-size:.95rem}
+.en-t .now{margin-left:auto;font-weight:700}
+.en-v{display:flex;flex-wrap:wrap;gap:.4rem;margin:.55rem 0 .2rem}.en-v span{font-size:.9rem;font-weight:700;border-radius:999px;padding:.2rem .7rem;background:var(--pri-soft);color:var(--pri-ink)}
+.en-s{margin:.5rem 0 .3rem}.en-s svg{width:100%;height:auto;max-height:190px;display:block}
+.en-p{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem}
+.en-p>div{border:1px solid var(--line2);border-radius:12px;padding:.7rem .8rem;min-width:0}
+.en-p .w{display:flex;align-items:center;gap:.45rem;font-weight:800;font-size:1rem}.en-p .w i{width:10px;height:10px;border-radius:50%}
+.en-p .w u{margin-left:auto;text-decoration:none;font-size:.82rem;font-weight:800;border-radius:6px;padding:.08rem .5rem}
+.en-k{display:grid;grid-template-columns:auto 1fr;gap:.25rem .7rem;margin:.5rem 0 .35rem;font-size:.98rem}.en-k span{color:var(--sub)}.en-k b{text-align:right;font-weight:700}
+.en-e{display:flex;flex-direction:column;gap:.2rem;border-top:1px dashed var(--line);padding-top:.4rem;font-size:.88rem}
+.en-e div{display:flex;gap:.4rem;align-items:center}.en-e small{margin-left:auto;color:var(--sub)}
+.en-tag{font-size:.78rem;font-weight:800;border-radius:5px;padding:.02rem .4rem;white-space:nowrap}
+.en-none{color:var(--sub);font-size:.95rem;padding:.6rem 0}
+.ph-h{color:var(--sub);font-size:.85rem;font-weight:700;padding:0 .1rem}
+.ph-n b{font-size:1.08rem;font-weight:800;display:block;line-height:1.2}.ph-n small{color:var(--sub);font-size:.8rem}
+@media(max-width:760px){.en-p{grid-template-columns:1fr}.en-c{padding:.85rem .8rem}}
 @media(max-width:760px){.pt-2{gap:.6rem}.pt-c{padding:1rem .85rem;border-radius:14px}.pt-c .n{font-size:1.08rem}.pt-c .n u{display:none}.pt-c .r{font-size:1.75rem}.pt-c .m{font-size:1.02rem}
 .pt-k{grid-template-columns:1fr;gap:.5rem}.pt-k span{font-size:.85rem}.pt-k b{font-size:1.05rem}.pt-h div{display:block}.pt-h em{text-align:left;white-space:normal}.pt h4{font-size:1.18rem!important}
 .stApp .pt table{font-size:1rem}.stApp .pt th,.stApp .pt td{padding:.65rem .35rem;white-space:normal}
@@ -5810,8 +5828,153 @@ def _ports_cards(S: list[dict], holds: bool) -> None:
         _ports_card(s, PT_COLOR[i % 2], best is not None and s["ret"] == best, holds) for i, s in enumerate(S)) + "</div></div>", unsafe_allow_html=True)
 
 
+EN_TAG = {"첫 진입": ("#5B47F5", "#EEEBFE"), "재진입": ("#5B47F5", "#EEEBFE"), "불타기": (UP, "#FDECEC"), "추가": ("#51616C", "#F0F2F5"),
+          "물타기": ("#B26A00", "#FFF1DC"), "일부 매도": (DOWN, "#EEF4FC"), "정리": (DOWN, "#E3ECF9")}
+
+
+def _en_tag(t: str) -> str:
+    fg, bg = EN_TAG.get(t, ("#51616C", "#F0F2F5"))
+    return f'<span class="en-tag" style="color:{fg};background:{bg}">{t}</span>'
+
+
+def _en_svg(bars: list[dict], who_ev: list[tuple[str, dict]], avgs: list[tuple[str, float]]) -> str:
+    """가격 선 + 두 사람 매수(●)·매도(○) 점 + 지금 평단(점선). 첫 매매 한 달 전부터 오늘까지."""
+    if not bars or not who_ev:
+        return ""
+    first = min(e["date"] for _, ev in who_ev for e in ev)
+    lo_d = (pd.Timestamp(first) - pd.Timedelta(days=30)).strftime("%Y-%m-%d")
+    b = [x for x in bars if x["d"] >= lo_d] or bars[-60:]
+    if len(b) < 2:
+        return ""
+    W, H, P = 1000, 150, 10
+    ys = [x["c"] for x in b] + [e["price"] for _, ev in who_ev for e in ev] + [a for _, a in avgs]
+    lo, hi = min(ys), max(ys)
+    if hi <= lo:
+        hi = lo + 1
+    X = lambda i: P + (W - 2 * P) * i / (len(b) - 1)  # noqa: E731
+    Y = lambda v: P + (H - 2 * P) * (1 - (v - lo) / (hi - lo))  # noqa: E731
+    idx = {x["d"]: i for i, x in enumerate(b)}
+    pos = lambda d: idx.get(d, next((i for i, x in enumerate(b) if x["d"] >= d), len(b) - 1))  # noqa: E731
+    out = [f'<svg viewBox="0 0 {W} {H}" xmlns="http://www.w3.org/2000/svg">',
+           f'<polyline fill="none" stroke="#B4BBC4" stroke-width="1.6" points="{" ".join(f"{X(i):.1f},{Y(x["c"]):.1f}" for i, x in enumerate(b))}"/>']
+    for col, a in avgs:
+        out.append(f'<line x1="{P}" x2="{W - P}" y1="{Y(a):.1f}" y2="{Y(a):.1f}" stroke="{col}" stroke-width="1.2" stroke-dasharray="5 4" opacity=".8"/>')
+    for col, ev in who_ev:
+        for e in ev:
+            x, y = X(pos(e["date"])), Y(e["price"])
+            out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="7" fill="{col if e["side"] == "buy" else "#fff"}" stroke="{col if e["side"] == "sell" else "#fff"}" stroke-width="{2.4 if e["side"] == "sell" else 1.5}"/>')
+    d0, d1 = b[0]["d"], b[-1]["d"]
+    out.append(f'<text x="{P}" y="{H - 1}" font-size="13" fill="#8A93A0">{d0[2:].replace("-", ".")}</text>'
+               f'<text x="{W - P}" y="{H - 1}" font-size="13" fill="#8A93A0" text-anchor="end">{d1[2:].replace("-", ".")}</text></svg>')
+    return "".join(out)
+
+
+def _ports_entries(store: dict, a: dict, b: dict, bars_of) -> None:
+    """종목별 진입 비교 — 누가 어떤 종목에 언제·얼마에 들어갔나. 둘 다 산 / 한 사람만 산 종목으로 나눠요."""
+    e = html.escape
+    A, B = ports.entries(store, a["who"]), ports.entries(store, b["who"])
+    if not A and not B:
+        return
+    col = {a["who"]: PT_COLOR[0], b["who"]: PT_COLOR[1]}
+    md = lambda d: d[5:].replace("-", "/")  # noqa: E731
+    won = lambda v: f"{v:,.0f}"  # noqa: E731
+
+    def side(who: str, x: dict | None, now: float | None) -> str:
+        c = col[who]
+        if not x:
+            return f'<div><div class="w"><i style="background:{c}"></i>{e(who)}</div><div class="en-none">안 샀어요</div></div>'
+        hold = x["qty"] > 0
+        chip = (f'<u style="background:{c}1A;color:{c}">보유 {x["qty"]:,}주</u>' if hold else '<u style="background:#F0F2F5;color:#51616C">정리</u>')
+        rows = [("첫 진입", f'{md(x["first"])} · {won(x["first_price"])}')]
+        if hold:
+            rows.append(("평단", won(x["avg"]) + (f' <small style="color:{_pt_tone(now / x["avg"] - 1)}">{(now / x["avg"] - 1) * 100:+.1f}%</small>' if now else "")))
+            if x["open_first"] and x["open_first"] != x["first"]:
+                rows.append(("이번 진입", md(x["open_first"])))
+        else:
+            last = x["events"][-1]
+            rows.append(("정리", f'{md(last["date"])} · {won(last["price"])}'))
+        days = (data.now_kst().date() - pd.Timestamp(x["open_first"] or x["first"]).date()).days
+        rows.append(("보유 기간" if hold else "매매 기간", f"{days}일째" if hold else f'{(pd.Timestamp(x["last"]) - pd.Timestamp(x["first"])).days}일'))
+        ev = "".join(f'<div>{_en_tag(v["tag"])}<span>{md(v["date"])}</span><b>{won(v["price"])}</b><small>{v["qty"]:,}주</small></div>' for v in x["events"][-6:])
+        more = f'<div><small>앞의 {len(x["events"]) - 6}건 생략</small></div>' if len(x["events"]) > 6 else ""
+        return (f'<div><div class="w"><i style="background:{c}"></i>{e(who)}{chip}</div>'
+                f'<div class="en-k">{"".join(f"<span>{k}</span><b>{v}</b>" for k, v in rows)}</div><div class="en-e">{more}{ev}</div></div>')
+
+    def verdict(x: dict, y: dict) -> str:
+        out = []
+        dx, dy = x["open_first"] or x["first"], y["open_first"] or y["first"]
+        if dx != dy:
+            w, n = (a["who"], (pd.Timestamp(dy) - pd.Timestamp(dx)).days) if dx < dy else (b["who"], (pd.Timestamp(dx) - pd.Timestamp(dy)).days)
+            out.append(f"{_josa_s(w, '이', '가')} {n}일 먼저 진입")
+        else:
+            out.append("같은 날 진입")
+        px = x["avg"] if x["qty"] else x["first_price"]
+        py = y["avg"] if y["qty"] else y["first_price"]
+        if px and py and abs(px / py - 1) >= 0.0005:
+            w = a["who"] if px < py else b["who"]
+            out.append(f"{'평단' if x['qty'] and y['qty'] else '진입가'}은 {_josa_s(w, '이', '가')} {abs(1 - min(px, py) / max(px, py)) * 100:.1f}% 낮음")
+        return '<div class="en-v">' + "".join(f"<span>{e(t)}</span>" for t in out) + "</div>"
+
+    def card(code: str) -> str:
+        x, y = A.get(code), B.get(code)
+        nm = (x or y)["name"]
+        bars = bars_of(code)
+        now = bars[-1]["c"] if bars else None
+        chg = (bars[-1]["c"] / bars[-2]["c"] - 1) * 100 if len(bars) > 1 else None
+        svg = _en_svg(bars, [(col[w], v["events"]) for w, v in ((a["who"], x), (b["who"], y)) if v],
+                      [(col[w], v["avg"]) for w, v in ((a["who"], x), (b["who"], y)) if v and v["qty"]])
+        return (f'<div class="en-c"><div class="en-t"><b>{e(nm)}</b><em>{code}</em>'
+                + (f'<span class="now">{won(now)} <small style="color:{_pt_tone(chg)}">{chg:+.2f}%</small></span>' if now else "") + "</div>"
+                + (verdict(x, y) if x and y else "")
+                + (f'<div class="en-s">{svg}</div>' if svg else "")
+                + f'<div class="en-p">{side(a["who"], x, now)}{side(b["who"], y, now)}</div></div>')
+
+    def order(codes):
+        def k(c):
+            xs = [v for v in (A.get(c), B.get(c)) if v]
+            return (not any(v["qty"] > 0 for v in xs), -int(max(v["last"] for v in xs).replace("-", "")))
+        return sorted(codes, key=k)
+    both = order([c for c in A if c in B])
+    only_a, only_b = order([c for c in A if c not in B]), order([c for c in B if c not in A])
+    st.markdown(f'<div class="pt"><h4>종목별 진입 비교</h4><p class="s">누가 어떤 종목에 언제·얼마에 들어갔는지 — 보유 중인 종목이 위, 최근에 움직인 종목 순. '
+                f'그림: <b style="color:{PT_COLOR[0]}">●</b><b style="color:{PT_COLOR[1]}">●</b> 매수 · ○ 매도 · 점선 = 지금 평단</p></div>', unsafe_allow_html=True)
+    for title, codes in (("둘 다 산 종목", both), (f"{a['who']}만 산 종목", only_a), (f"{b['who']}만 산 종목", only_b)):
+        if not codes:
+            continue
+        html_cards = "".join(card(c) for c in codes[:12])
+        st.markdown(f'<div class="pt"><div class="en-g"><b>{e(title)}</b><span>{len(codes)}종목</span></div>{html_cards}</div>', unsafe_allow_html=True)
+        if len(codes) > 12:
+            with st.expander(f"{title} 나머지 {len(codes) - 12}종목"):
+                st.markdown('<div class="pt">' + "".join(card(c) for c in codes[12:]) + "</div>", unsafe_allow_html=True)
+
+
+def _josa_s(s: str, a: str, b: str) -> str:
+    return ports._josa(s, a, b)
+
+
 def _ports_compare(store: dict, S: list[dict], bars_of) -> None:
-    """누적 수익금 흐름 → 매수·매도 습관 → 같이 산 종목 → 차이 → 최근 매매."""
+    """① 종목별 진입 비교(누가·언제·얼마에) → ② 날짜별 진입 기록 → ③ 수익·습관 비교(접어 둠)."""
+    e = html.escape
+    a, b = S[0], S[1]
+    _ports_entries(store, a, b, bars_of)
+    head = f'<tr><th></th><th>{e(a["who"])}</th><th>{e(b["who"])}</th></tr>'
+    tags = {w: {v["id"]: v["tag"] for x in ports.entries(store, w).values() for v in x["events"]} for w in (a["who"], b["who"])}
+    days: dict = {}
+    for t in store["trades"]:
+        if t["who"] in (a["who"], b["who"]):
+            days.setdefault(t["date"], {}).setdefault(t["who"], []).append(t)
+    if days:
+        def acts(who, ts):
+            return "".join(f'<div>{_en_tag(tags[who].get(t["id"], "매수" if t["side"] == "buy" else "매도"))} <b>{e(t["name"])}</b>'
+                           f'<small>{t["price"]:,.0f}원 × {t["qty"]:,}주</small></div>' for t in ts) or '<span class="s">-</span>'
+        st.markdown(f'<div class="pt"><h4>날짜별 진입 기록</h4><table class="cmp"><thead>{head}</thead><tbody>' + "".join(
+            f'<tr><td>{d[5:].replace("-", "/")}</td><td>{acts(a["who"], x.get(a["who"], []))}</td><td>{acts(b["who"], x.get(b["who"], []))}</td></tr>'
+            for d, x in sorted(days.items(), reverse=True)[:20]) + "</tbody></table></div>", unsafe_allow_html=True)
+    with st.expander("수익 · 매매 습관 비교 (참고)"):
+        _ports_habits(store, S, bars_of)
+
+
+def _ports_habits(store: dict, S: list[dict], bars_of) -> None:
     e = html.escape
     a, b = S[0], S[1]
     rows = [{"날짜": pd.Timestamp(d), "이름": s["who"], "수익금": v} for s in (a, b) for d, v in ports.curve(store, s["who"], bars_of)]
@@ -5842,26 +6005,6 @@ def _ports_compare(store: dict, S: list[dict], bars_of) -> None:
     st.markdown('<div class="pt"><h4>무엇이 달랐나</h4>' + ("<ul>" + "".join(f"<li>{e(x)}</li>" for x in fs) + "</ul>" if fs else '<p class="s">두 사람 모두 매매를 적으면 차이를 정리해 드려요.</p>')
                 + (f'<p class="s">매도 기록이 {e(a["who"])} {a["sells"]}번, {e(b["who"])} {b["sells"]}번이라 승률과 평균은 아직 참고만 하세요.</p>' if few else "") + "</div>", unsafe_allow_html=True)
 
-    both = [c for c in a["stocks"] if c in b["stocks"]]
-    if both:
-        def cell(s):
-            x = s["buy_amt"] / s["buy_qty"] if s["buy_qty"] else None
-            y = f' · 매도 {s["sell_amt"] / s["sell_qty"]:,.0f}' if s["sell_qty"] else ""
-            return f'<td>{pct(s["ret"])}<small>매수 {_pt_num(x, ",.0f")}{y}</small><small>{s["first"][5:].replace("-", "/")} 첫 매수</small></td>'
-        st.markdown(f'<div class="pt"><h4>둘 다 산 종목</h4><table class="cmp"><thead>{head}</thead><tbody>' + "".join(
-            f'<tr><td>{e(a["stocks"][c]["name"])}</td>{cell(a["stocks"][c])}{cell(b["stocks"][c])}</tr>' for c in both) + "</tbody></table></div>", unsafe_allow_html=True)
-
-    days: dict = {}
-    for t in store["trades"]:
-        if t["who"] in (a["who"], b["who"]):
-            days.setdefault(t["date"], {}).setdefault(t["who"], []).append(t)
-    if days:
-        def acts(ts):
-            return "".join(f'<div><span class="bs" style="color:{UP if t["side"] == "buy" else DOWN};background:{"#FDECEC" if t["side"] == "buy" else "#EEF4FC"}">'
-                           f'{"매수" if t["side"] == "buy" else "매도"}</span>{e(t["name"])}<small>{t["price"]:,.0f}원 × {t["qty"]:,}주</small></div>' for t in ts) or "-"
-        st.markdown(f'<div class="pt"><h4>날짜별 매매</h4><table class="cmp"><thead>{head}</thead><tbody>' + "".join(
-            f'<tr><td>{d[5:].replace("-", "/")}</td><td>{acts(x.get(a["who"], []))}</td><td>{acts(x.get(b["who"], []))}</td></tr>'
-            for d, x in sorted(days.items(), reverse=True)[:15]) + "</tbody></table></div>", unsafe_allow_html=True)
 
 
 def _ports_pin() -> dict | None:
@@ -5924,6 +6067,80 @@ def _port_pin_form(store: dict):
                     st.error(err)
                 else:
                     st.success("저장했어요. 이제 이 비밀번호로 포트폴리오가 열려요.")
+
+
+def _ports_holds_edit(store: dict, who: str, quotes: dict) -> None:
+    """보유 종목 바로 고치기: 수량·평단가를 칸에서 고치고 저장, ✕로 지우기, 맨 아래에서 종목 추가.
+    장부(매매 기록)는 그대로 쓰고, 고친 보유는 '평단 그대로인 매수 한 줄'로 합쳐 적어요(그 포지션에서 판 기록은 남김)."""
+    ss = st.session_state
+    n = ss.setdefault("ports_ed_n", 0)
+    with st.container():
+        if ss.get("ports_ed_msg"):
+            ok, m = ss.pop("ports_ed_msg")
+            (st.success if ok else st.error)(m)
+    E = {c: x for c, x in ports.entries(store, who).items() if x["qty"] > 0}
+    today = data.now_kst().date()
+
+    def done(err: str | None, ok_msg: str):
+        ss["ports_ed_msg"] = (not err, err or ok_msg)
+        ss["ports_ed_n"] = n + 1
+        _rerun_frag()
+
+    with st.container(key=f"ph_box_{who}"):
+        h = st.columns([2.4, 1.2, 1.5, 1.4, 1.05, .55], vertical_alignment="bottom")
+        for c, t in zip(h, ("종목", "수량", "평단가", "첫 매수일", "", "")):
+            c.markdown(f'<div class="ph-h">{t}</div>', unsafe_allow_html=True)
+        if not E:
+            st.caption(f"{who} 보유 종목이 없어요. 아래에서 추가하세요.")
+        for code, x in sorted(E.items(), key=lambda kv: kv[1]["open_first"] or ""):
+            k = f"{who}_{code}_{n}"
+            c = st.columns([2.4, 1.2, 1.5, 1.4, 1.05, .55], vertical_alignment="center")
+            c[0].markdown(f'<div class="ph-n"><b>{html.escape(x["name"])}</b><small>{code}</small></div>', unsafe_allow_html=True)
+            qv = c[1].number_input("수량", min_value=0, step=1, value=int(x["qty"]), key=f"ph_q_{k}", label_visibility="collapsed")
+            av = c[2].number_input("평단가", min_value=0.0, step=10.0, value=float(round(x["avg"], 2)), format="%.0f" if data.is_kr(code) else "%.2f",
+                                   key=f"ph_a_{k}", label_visibility="collapsed")
+            dv = c[3].date_input("첫 매수일", value=pd.Timestamp(x["open_first"]).date(), max_value=today, key=f"ph_d_{k}", label_visibility="collapsed",
+                                 format="YYYY/MM/DD")
+            changed = qv != int(x["qty"]) or abs(av - x["avg"]) > 0.005 or str(dv) != x["open_first"]
+            if c[4].button("저장", key=f"ph_s_{k}", type="primary" if changed else "secondary", disabled=not changed, width="stretch"):
+                d = str(dv)
+                atr = ports.atr20(_ports_bars(code, quotes), d) if d != x["open_first"] else None
+                out, err = _ports_update(lambda s_, code=code, x=x, qv=qv, av=av, d=d, atr=atr: ports.set_holding(s_, who, code, x["name"], int(qv), float(av), d, atr))
+                done(err or out, f"{x['name']} {int(qv):,}주 · 평단 {av:,.0f}으로 고쳤어요." if qv else f"{x['name']}을(를) 지웠어요.")
+            if c[5].button("", key=f"ph_x_{k}", icon=":material/close:", help=f"{x['name']} 지우기(되돌리기 가능)", width="stretch"):
+                out, err = _ports_update(lambda s_, code=code, x=x: ports.set_holding(s_, who, code, x["name"], 0, 0))
+                done(err or out, f"{x['name']}을(를) 지웠어요. 실수면 '방금 고친 것 되돌리기'를 누르세요.")
+        with st.form(f"ph_add_{who}_{n}", border=False, clear_on_submit=True):
+            c = st.columns([2.4, 1.2, 1.5, 1.4, 1.6], vertical_alignment="bottom")
+            nm = c[0].text_input("종목 추가", placeholder="종목명 또는 6자리 코드", key=f"ph_an_{who}_{n}")
+            qv = c[1].number_input("수량", min_value=0, step=1, value=0, key=f"ph_aq_{who}_{n}")
+            av = c[2].number_input("평단가(매수가)", min_value=0.0, step=10.0, value=0.0, format="%.0f", key=f"ph_aa_{who}_{n}")
+            dv = c[3].date_input("매수일", value=today, max_value=today, key=f"ph_ad_{who}_{n}", format="YYYY/MM/DD")
+            go = c[4].form_submit_button("＋ 추가", type="primary", width="stretch")
+        if go:
+            nm = (nm or "").strip()
+            if not nm or qv <= 0 or av <= 0:
+                done("종목·수량·평단가를 모두 넣어 주세요.", "")
+            known = {ports.norm(t["name"]): (t["code"], t["name"]) for t in store["trades"]}
+            hit = known.get(ports.norm(nm))
+            cand = []
+            if not hit:
+                hit, cand = ports.resolve(nm, naver_search)
+            if not hit:
+                done(f"'{nm}' 종목을 못 찾았어요." + (f" 혹시 {' · '.join(cand)}?" if cand else ""), "")
+            d = str(dv)
+            t = {"id": uuid.uuid4().hex[:16], "date": d, "time": f"{data.now_kst():%H:%M}", "who": who, "side": "buy", "code": hit[0], "name": hit[1],
+                 "price": float(av), "qty": int(qv), "atr": ports.atr20(_ports_bars(hit[0], quotes), d), "by": "앱", "src": "앱"}
+            out, err = _ports_update(lambda s_: ports.apply_edits(s_, who, {}, [t], set()))
+            done(err or out, f"{hit[1]} {int(qv):,}주 · {av:,.0f}원 매수를 적었어요." + (" (이미 있던 종목이라 추가 매수로 들어가요)" if hit[0] in E else ""))
+    b1, _ = st.columns([1.4, 3.6])
+    if (store.get("undo_edit") or {}).get(who) and b1.button("방금 고친 것 되돌리기", key=f"ph_undo_{who}", icon=":material/undo:", width="stretch"):
+        out, err = _ports_update(lambda s_: ports.undo_edit(s_, who))
+        done(err, "되돌렸어요. 한 번 더 누르면 고친 상태로 돌아가요.")
+    st.markdown('<div class="pt s">수량·평단가·첫 매수일을 바꾸고 <b>저장</b> · <b>✕</b> 지우기 · 이미 있는 종목을 추가하면 추가 매수(불타기)로 적혀요. '
+                '팔았을 때는 카톡에 “삼성전자 150000원 5주 매도”처럼 적거나 아래 ‘매매 기록 한 줄씩 고치기’에서 매도 줄을 넣으세요.</div>', unsafe_allow_html=True)
+    with st.expander("매매 기록 한 줄씩 고치기 (날짜 · 매도 기록까지)"):
+        _ports_edit(store, who, quotes, head=False)
 
 
 def _ports_edit(store: dict, who: str, quotes: dict, head: bool = True) -> None:
@@ -6109,11 +6326,11 @@ def _ports_body(quotes: dict, home: bool):
         S = [ports.summary(store, n, bars_of) for n in pair]
         _ports_cards(S, holds=True)
         st.markdown('<div class="pt s">큰 숫자는 (평가손익 + 실현손익) ÷ 지금까지 산 금액이에요. 수수료와 세금은 뺀 숫자예요.</div>', unsafe_allow_html=True)
+        with st.expander("✏️ 보유 종목 고치기 — 수량·평단가 · ✕ 지우기 · 추가", expanded=True):
+            _ports_holds_edit(store, st.segmented_control("누구", pair, default=pair[0], required=True, key="ports_edit_who", label_visibility="collapsed"), q)
         _ports_compare(store, S, bars_of)
         if any(s["unpriced"] for s in S):
             st.caption("현재가를 못 받은 종목은 평가금액과 수익에서 뺐어요.")
-        st.markdown('<div class="pt"><h4>기록 고치기</h4></div>', unsafe_allow_html=True)
-        _ports_edit(store, st.segmented_control("누구 기록", pair, default=pair[0], required=True, key="ports_edit_who", label_visibility="collapsed"), q, head=False)
         return
     who = view
     s = ports.summary(store, who, bars_of)
@@ -6125,9 +6342,9 @@ def _ports_body(quotes: dict, home: bool):
         _ports_table(rows)
         st.markdown('<div class="pt s">손절가는 평단 -8%(첫 매수일 ATR이 더 크면 ATR)이고 +2R에 본전으로 올려요. 익절가는 첫 매수가 기준 3R이에요. 수수료와 세금은 뺀 숫자예요.</div>', unsafe_allow_html=True)
     else:
-        st.info(f"{who} 보유 종목이 없어요. 카톡방에 '삼성전자 70000원 10주 매수'처럼 적으면 여기에 나와요.")
-
-    _ports_edit(store, who, q)
+        st.info(f"{who} 보유 종목이 없어요. 카톡방에 '삼성전자 70000원 10주 매수'처럼 적거나 아래에서 추가하세요.")
+    st.markdown('<div class="pt"><h4>보유 종목 고치기</h4></div>', unsafe_allow_html=True)
+    _ports_holds_edit(store, who, q)
 
 
 # ─────────────────────────── 👀 보유 살피기 ───────────────────────────
