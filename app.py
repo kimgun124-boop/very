@@ -6122,7 +6122,8 @@ def _ports_holds_edit(store: dict, who: str, quotes: dict) -> None:
             if not nm or qv <= 0 or av <= 0:
                 done("종목·수량·평단가를 모두 넣어 주세요.", "")
             known = {ports.norm(t["name"]): (t["code"], t["name"]) for t in store["trades"]}
-            hit = known.get(ports.norm(nm))
+            known.update({t["code"]: (t["code"], t["name"]) for t in store["trades"]})      # 6자리 코드로 넣어도
+            hit = known.get(ports.norm(nm)) or known.get(nm)
             cand = []
             if not hit:
                 hit, cand = ports.resolve(nm, naver_search)
