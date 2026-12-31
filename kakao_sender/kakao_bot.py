@@ -2,7 +2,7 @@
 
 '일당백very' 카톡방에 "삼성전자 70000원 10주 매수"처럼 적으면 카톡 프로필 이름별 장부에 기록하고 평단·손절가·익절가를 답장해요.
   1. 카톡방 화면이 바뀌었을 때만 대화 글을 복사해 읽어요(복사하기 전 클립보드 글은 되돌려 놓아요).
-  2. 새로 올라온 글 중 매매 글·명령만 골라 ports.py로 기록(GitHub ports 브랜치, 암호화) → 보드 앱 '포트폴리오' 탭에 같이 보여요.
+  2. 방에 보이는 글 전체에서 아직 처리하지 않은 매매 글·명령만 골라(꺼져 있던 동안 올라온 글도 켜면 적어요) ports.py로 기록(GitHub ports 브랜치, 암호화) → 보드 앱 '포트폴리오' 탭에 같이 보여요.
   3. 답장은 이 PC에 로그인된 카카오톡 계정 이름으로 올라가요.
 
 쓰는 법: python kakao_bot.py --setup   → GitHub 토큰 넣기(처음 한 번)
@@ -47,7 +47,7 @@ import ports
 
 ports.USE_PACK = True                                  # 네이버가 막힌 PC에서는 아침 묶음으로 종목·일봉을 찾아요
 
-VERSION = "2026-12-31b"
+VERSION = "2026-12-31c"
 ROOM = os.environ.get("KAKAO_BOT_ROOM", "일당백very")      # 봇이 읽고 답하는 방(사진 전송 방 ks.ROOM과 따로예요)
 CONF, STATE = os.path.join(HERE, "bot_config.json"), os.path.join(HERE, "bot_state.json")
 ks.LOG = os.path.join(HERE, "kakao_bot.log")
@@ -57,7 +57,7 @@ POLL = 3                                               # 몇 초마다 방 화�
 FORCE = 60                                             # 화면을 못 찍을 때는 이 간격으로만 읽어요
 RECHECK = 600                                          # 화면이 그대로여도 10분에 한 번은 읽어요(놓친 글 확인)
 ASK_OLD = 10                                           # 이보다 오래된(분) "포트"·"도움말"에는 뒤늦게 답하지 않아요(다른 PC가 이미 답했을 수 있음)
-MAX_BATCH = 20                                         # 한 번에 처리할 새 글 수(꺼져 있던 사이 쌓인 글 포함)
+MAX_BATCH = 200                                        # 한 번에 처리할 글 수(꺼져 있던 사이 쌓인 글 포함)
 
 
 def _json(path: str) -> dict:
@@ -430,6 +430,36 @@ def check() -> int:
     return 0 if ok else 1
 
 
+def pick(msgs: list[dict], known: set, people: dict, now) -> list[dict]:
+    """방에 보이는 글 전체에서 아직 처리하지 않은 매매 글·명령만(오래된 것부터). 10분 넘은 글은 late=True."""
+    got = []
+    for m in msgs:
+        cmd = ports.parse(m["text"], people) if m["date"] else None
+        age = chatlog.age_min(m, now)
+        if not cmd or age is None or age < -5:          # 날짜·시각을 모르거나 아직 안 온 시각(날짜 어림이 틀린 어제 글)은 건너뛰어요
+            continue
+        ids = ports.msg_ids(m["date"], m["who"], m["clock"], m["text"], m["guess"])
+        if known & set(ids):
+            continue
+        if cmd["cmd"] in ("port", "all", "help") and age > ASK_OLD:
+            continue
+        known.add(ids[0])
+        got.append({**m, "id": ids[0], "late": age > ASK_OLD})
+    return got
+
+
+def digest(late: list[list[str]]) -> str:
+    """꺼져 있던 동안 올라온 글의 결과: 하나면 평소 답장 그대로, 여럿이면 한 번에 모아서."""
+    if len(late) == 1:
+        return late[0][1]
+    rows = []
+    for text, ans in late:
+        ls = ans.replace(ports.BOT, "").strip().splitlines()
+        avg = next((x for x in ls if x.startswith("평단")), "")
+        rows.append(f"· {ls[0]}{f' · {avg}' if avg else '' if '취소했어요' in ls[0] else f' ({text})'}")
+    return f"{ports.BOT} 꺼져 있던 동안 올라온 글 {len(late)}건을 처리했어요\n" + "\n".join(rows)
+
+
 def run() -> int:
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateMutexW(None, False, "ValueChainBoard_KakaoBot_One")
@@ -442,15 +472,18 @@ def run() -> int:
         st = {"room": ROOM}
     ppl_at = 0.0
     todo, out = st.get("todo") or [], st.get("out") or []      # 아직 처리 못 한 글 / 아직 못 보낸 답장
+    late = st.get("late") or []                         # 꺼져 있던 동안의 글을 처리한 결과(모아서 한 번에 답해요)
+    order = st.get("known") or []                       # 이미 본 매매 글·명령의 번호
+    known = set(order)
     seen, last_err, err_at = None, "", 0.0
     read_at = 0.0
 
     def keep():
-        _save(STATE, {"room": ROOM, "tail": st.get("tail") or [], "todo": todo, "out": out})
+        _save(STATE, {"room": ROOM, "known": order[-3000:], "todo": todo, "late": late, "out": out})
 
     while True:
         try:
-            if not todo and not out:
+            if not todo and not late and not out:
                 room = get_room()
                 pic = picture_hash(chat_list(room))
                 gap = FORCE if pic is None else RECHECK if pic == seen else 0
@@ -467,25 +500,22 @@ def run() -> int:
                     if time.time() - ppl_at > RECHECK:         # 다른 PC·앱에서 바뀐 이름 연결을 받아요
                         c["people"] = {**c["people"], **remote.load()[0]["people"]}
                         ppl_at = time.time()
-                    new = chatlog.new_messages(st.get("tail"), msgs)
-                    if new is None:
-                        log(f"기준을 새로 잡았어요(글 {len(msgs)}개) — 지금부터 올라오는 글만 봐요")
-                        new = []
-                    st["tail"] = chatlog.tail(msgs)
-                    fresh = []
-                    for m in new:
-                        cmd = ports.parse(m["text"], c["people"]) if m["date"] else None
-                        if cmd and not (cmd["cmd"] in ("port", "all", "help") and (chatlog.age_min(m, ports.now_kst()) or 0) > ASK_OLD):
-                            fresh.append(m)
-                    if len(fresh) > MAX_BATCH:
-                        log(f"새 매매 글이 {len(fresh)}개라 최근 {MAX_BATCH}개만 처리해요")
-                    todo.extend(fresh[-MAX_BATCH:])
-                    keep()
+                    fresh = pick(msgs, known, c["people"], ports.now_kst())
+                    if fresh:
+                        order.extend(m["id"] for m in fresh)
+                        n = sum(m["late"] for m in fresh)
+                        if n:
+                            log(f"꺼져 있던 동안 올라온 매매 글 {n}개를 찾았어요")
+                        if len(fresh) > MAX_BATCH:
+                            log(f"매매 글이 {len(fresh)}개라 최근 {MAX_BATCH}개만 처리해요")
+                        todo.extend(fresh[-MAX_BATCH:])
+                        keep()
             while todo:
                 m = todo[0]
                 try:
                     ports.pack_thru = ""
-                    ans = ports.handle(remote, c["people"], m["who"], m["text"], m["date"], m["clock"])
+                    ans = ports.handle(remote, c["people"], m["who"], m["text"], m["date"], m["clock"],
+                                       late=bool(m.get("late")), guess=bool(m.get("guess")))
                 except ports.StoreError:               # 인터넷·GitHub 문제: 글을 남겨 두고 잠시 뒤 다시
                     raise
                 except Exception as e:  # noqa: BLE001 — 글 하나 때문에 봇 전체가 막히지 않게
@@ -495,8 +525,14 @@ def run() -> int:
                     ans += f"\n※ 이 PC는 네이버가 막혀 {ports.pack_thru[5:].replace('-', '/')} 종가로 계산했어요"
                 log(f"처리: {m['who']} — {m['text']} → {(ans or '대답 없음').splitlines()[0]}")
                 todo.pop(0)
-                if ans:
+                if ans and m.get("late"):
+                    late.append([m["text"], ans])
+                elif ans:
                     out.append(ans)
+                keep()
+            if late:
+                out.append(digest(late))
+                late.clear()
                 keep()
             while out:
                 with ks.ui_lock(60):

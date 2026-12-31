@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 from cryptography.fernet import Fernet, InvalidToken
 
-PORTS_VERSION = "2026-12-31-p6"
+PORTS_VERSION = "2026-12-31-p9"
 KST = timezone(timedelta(hours=9))
 REPO, BRANCH, PATH = "kimgun124-boop/very", "ports", "user_ports.json"
 BASE_STOP, TARGET_R, BE_R = 8.0, 3.0, 2.0
@@ -641,9 +641,26 @@ def resolve(stock: str, finder=search) -> tuple[tuple[str, str] | None, list[str
     return None, [n for _, n in found[:3]]
 
 
+def msg_ids(date: str, sender: str, clock: str, text: str, guess: bool = False) -> list[str]:
+    """이 글의 번호들. 카톡에서 날짜 줄이 안 보여 날짜를 어림한 글(guess)은 지난 열흘 날짜의 번호까지(같은 글을 다음 날 또 적지 않게)."""
+    d0 = datetime.strptime(date, "%Y-%m-%d")
+    return [msg_id((d0 - timedelta(days=i)).strftime("%Y-%m-%d"), sender, clock, text) for i in range(11 if guess else 1)]
+
+
+def _when(date: str, clock: str) -> tuple[str, int]:
+    """(날짜, 그날 몇 분) — 시각이 없으면(앱에서 넣은 것) -1."""
+    t = re.search(r"(\d{1,2}):(\d{2})", clock or "")
+    if not t:
+        return date, -1
+    h, ap = int(t[1]), clock.upper()
+    h = h % 12 + 12 if "오후" in ap or "PM" in ap else h % 12 if "오전" in ap or "AM" in ap else h
+    return date, h * 60 + int(t[2])
+
+
 def handle(remote, people: dict, sender: str, text: str, date: str, clock: str,
-           finder=search, bars_of=fetch_bars) -> str | None:
-    """카톡 글 한 개 → 장부에 반영하고 답장 글(대답할 필요 없으면 None)."""
+           finder=search, bars_of=fetch_bars, late: bool = False, guess: bool = False) -> str | None:
+    """카톡 글 한 개 → 장부에 반영하고 답장 글(대답할 필요 없으면 None).
+    late = 봇이 꺼져 있던 동안 올라온 글(앱에 이미 손으로 넣은 매매면 또 적지 않아요), guess = 날짜를 어림한 글."""
     cmd = parse(text, people)
     if not cmd:
         return None
@@ -675,14 +692,19 @@ def handle(remote, people: dict, sender: str, text: str, date: str, clock: str,
             return f"{BOT} 자동으로 만들 수 있는 장부가 가득 찼어요({MAX_AUTO}개)"
     if cmd["cmd"] == "port":
         return port_text(remote.load()[0], who, bars_of)
-    mid = msg_id(date, sender, clock, text)
+    ids = msg_ids(date, sender, clock, text, guess)
+    mid = ids[0]
     if cmd["cmd"] == "undo":
         def undo(store):
-            if mid in store.setdefault("undone", []):          # 같은 취소 글을 두 번 읽어도 한 번만
+            if set(ids) & set(store.setdefault("undone", [])):  # 같은 취소 글을 두 번 읽어도 한 번만
                 return None
+            store["undone"] = (store["undone"] + [mid])[-200:]  # 취소할 게 없었어도 적어 둬요(나중에 다시 읽고 뒤의 매매를 지우지 않게)
             for i in range(len(store["trades"]) - 1, -1, -1):
-                if store["trades"][i]["who"] == who:
-                    store["undone"] = (store["undone"] + [mid])[-200:]
+                t = store["trades"][i]
+                at = _when(t["date"], t.get("time") or "")
+                if at > _when(date, clock) or (late and at[1] < 0):      # 취소 글보다 뒤에 적은 매매는 건드리지 않아요
+                    continue
+                if t["who"] == who:
                     _done(store, [store["trades"][i]["id"]])
                     return store["trades"].pop(i)
             return False
@@ -710,7 +732,10 @@ def handle(remote, people: dict, sender: str, text: str, date: str, clock: str,
              "price": cmd["price"], "qty": cmd["qty"], "atr": atr20(bars, date), "by": sender, "src": "카톡"}
 
     def put(store):
-        if mid in store.get("done", []):              # 다른 PC의 봇이 이미 처리한 글(그 뒤 취소·삭제했어도 다시 적지 않아요)
+        if set(ids) & ({*store.get("done", [])} | {t["id"] for t in store["trades"]}):      # 다른 PC의 봇이 이미 처리한 글(그 뒤 취소·삭제했어도 다시 적지 않아요)
+            return None
+        if late and any(t.get("src") != "카톡" and all(t[k] == trade[k] for k in ("who", "side", "code", "date", "qty", "price")) for t in store["trades"]):
+            _done(store, [mid])                       # 봇이 꺼진 동안 앱에서 손으로 넣은 같은 매매
             return None
         got = add_trade(store, trade)
         if isinstance(got, tuple):
