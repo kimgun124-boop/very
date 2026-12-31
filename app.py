@@ -306,7 +306,7 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "ports": ("PORTS_VERSION", "Remote", "position", "atr20", "add_trade", "summary", "curve", "findings", "apply_edits"), "bt": ("FORMAT", "load", "situation", "sit_feats"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
             "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "homeboard": ("HOMEBOARD_VERSION", "index_pos", "day_posts", "ai_stories"), "guard": ("GUARD_VERSION", "kind", "hit", "JS"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
-            "nav": ("NAV_VERSION", "2026-12-31-nav13"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-30-h1"), "ports": ("PORTS_VERSION", "2026-12-31-p6"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
+            "nav": ("NAV_VERSION", "2026-12-31-nav13"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-31-h2"), "ports": ("PORTS_VERSION", "2026-12-31-p6"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
             "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9p2m")}
 
 
@@ -14922,7 +14922,9 @@ def _hb_index() -> None:
 # ── ② 관심종목 ──
 @st.cache_resource(show_spinner=False)
 def _watch_db() -> dict:
-    """모든 접속이 같이 쓰는 관심종목 한 벌. 켜질 때 GitHub의 최신 파일을 먼저 봐요."""
+    """모든 접속이 같이 쓰는 관심종목 한 벌. 켜질 때 GitHub의 최신 파일을 먼저 봐요.
+    user_watch.json을 저장소에서 직접 고쳤으면 아래 날짜도 바꿔요: 함수 글이 바뀌어야 켜져 있던 서버가 옛 목록을 버리고 다시 읽어요.
+    (목록 고친 날: 2026-12-31 텔레그램 채널 8개 추가)"""
     tok, d = _secret("GITHUB_TOKEN"), None
     if tok and not data.MOCK:
         d = reports.fetch_github_json(homeboard.WATCH_NAME, tok, _secret("GITHUB_REPO", "kimgun124-boop/very"), _secret("GITHUB_BRANCH") or None)
@@ -15308,7 +15310,7 @@ def _hb_telegram() -> None:
         return
     today = d["day"] == data.now_kst().date()
     _hb_head("텔레그램 내러티브", f'{d["day"]:%m/%d}{"" if today else " (오늘 글이 아직 없어 가장 최근 날)"} · '
-             + " · ".join(f"{k} {v}건" for k, v in d["by"].items()) + f' · {d["at"]:%H:%M} 확인')
+             + f'채널 {len(d["by"])}곳 · 글 {d["n"]}건 · {d["at"]:%H:%M} 확인')
     ai = d.get("ai")
     rows = ai["stories"] if ai else d["stories"]
     if ai and ai["summary"]:
@@ -15323,6 +15325,7 @@ def _hb_telegram() -> None:
     st.caption((f'AI가 {ai["at"]:%H:%M}까지 올라온 글로 정리했어요. ' if ai else "글에 자주 나온 이야기를 세어 보여줘요. ")
                + ("종목 옆 숫자는 그 종목이 나온 글 수예요. " if d["hot"] else "") + "채널에서 도는 이야기일 뿐 확인된 사실이 아니에요."
                + (f" 못 받은 채널: {', '.join(d['errs'])}" if d["errs"] else ""))
+    st.caption("채널별 글: " + " · ".join(f"{k} {v}" for k, v in sorted(d["by"].items(), key=lambda t: -t[1])))
 
 
 def _hb_pending() -> str:

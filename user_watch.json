@@ -78,6 +78,38 @@
   {
    "id": "awake_schedule",
    "name": "AWAKE"
+  },
+  {
+   "id": "nje2e",
+   "name": "너쟁이 Trend following"
+  },
+  {
+   "id": "fr1to100",
+   "name": "일당백"
+  },
+  {
+   "id": "sunstudy111",
+   "name": "선진짱 주식공부방"
+  },
+  {
+   "id": "ojsa_signal",
+   "name": "오주사 시그널리포트"
+  },
+  {
+   "id": "butterdaddy",
+   "name": "버터대디"
+  },
+  {
+   "id": "mimi_ATH",
+   "name": "미미의 신고가"
+  },
+  {
+   "id": "one_going",
+   "name": "요약하는 고잉"
+  },
+  {
+   "id": "kimcharger",
+   "name": "김찰저"
   }
  ]
 }
