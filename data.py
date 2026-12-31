@@ -3292,6 +3292,27 @@ def fetch_chart(code: str, tf: str = "일봉") -> pd.DataFrame:
         return empty_frame()
 
 
+def fetch_chart_full(code: str) -> pd.DataFrame:
+    """상장 이후 전체 일봉(수정주가) — 홈 관심종목 차트가 6개월~전체 기간·일/주/월봉을 브라우저에서 바로 바꾸게.
+    국내는 네이버 fchart(count를 넉넉히 → 있는 만큼 다 와요), 해외는 야후 max. 못 받으면 3년 일봉이라도."""
+    if MOCK:
+        return mock_history(code, 900)
+    try:
+        if is_kr(code) or code in ("KOSPI", "KOSDAQ", "KPI200"):
+            r = session.get(FCHART_URL, params={"symbol": code, "timeframe": "day", "count": 12000, "requestType": 0},
+                            timeout=12)
+            r.raise_for_status()
+            d = parse_fchart(decode(r.content))[1]
+        else:
+            import yfinance as yf
+            d = normalize_yf(yf.Ticker(code).history(period="max", interval="1d", auto_adjust=False))
+        if d is not None and len(d):
+            return d
+    except Exception:
+        pass
+    return fetch_chart(code, "일봉")
+
+
 def chart_with_live(bars: pd.DataFrame, quote: dict | None, tf: str, today: date | None = None) -> pd.DataFrame:
     """실시간 시세로 마지막 봉을 고치거나(오늘·이번 주·이번 달), 장중인데 봉이 없으면 새로 붙여요."""
     if bars is None or bars.empty or not quote or not quote.get("price"):

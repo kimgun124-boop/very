@@ -15012,26 +15012,30 @@ def _hb_wait() -> None:
     st.rerun()
 
 
+@st.cache_data(ttl=300, show_spinner=False, max_entries=30)
+def load_chart_full(code: str) -> pd.DataFrame:
+    """상장 이후 전체 일봉(홈 관심종목 차트용). 5분 동안 다시 받지 않아요."""
+    return data.fetch_chart_full(code)
+
+
 def _hb_chart(r: dict) -> None:
-    """홈용 작은 차트. 그리기 도구가 있는 큰 차트는 종목 차트 화면에."""
+    """홈 관심종목 차트 — 브라우저 안에서 도는 캔들 차트(lwchart).
+    상장 이후 전체 일봉을 한 번 넘겨 두면 일봉·주봉·월봉 / 6개월·1년·2년·3년·전체 바꾸기는 서버를 다시 돌리지 않아
+    누르는 즉시(0.1초 안) 바뀌어요. 그리기 도구가 있는 큰 차트는 '크게 보기'(종목 차트 화면)."""
+    import streamlit.components.v1 as components
+
+    import lwchart
     ph = _phone()
-    with st.container(key="hb_tf_row", horizontal=True, vertical_alignment="center", horizontal_alignment="distribute"):
-        tf = st.segmented_control("봉 종류", list(data.CHART_TF), default="일봉", key="hb_tf", label_visibility="collapsed") or "일봉"
-        st.markdown(f'<div class="hb-h one"><a href="?chart={html.escape(r["code"])}" target="_self">크게 보기 →</a></div>', unsafe_allow_html=True, width="content")
-    bars = load_chart(r["code"], tf)
+    st.markdown(f'<div class="hb-h one" style="display:flex;justify-content:flex-end"><a href="?chart={html.escape(r["code"])}" target="_self">크게 보기 →</a></div>',
+                unsafe_allow_html=True)
+    bars = load_chart_full(r["code"])
     if bars is None or bars.empty:
         st.caption("봉 데이터를 받지 못했어요. 잠시 뒤 다시 받아요.")
         return
-    bars = data.chart_with_live(bars, r["q"], tf)
-    fig = candle_fig(bars, tf, {"일봉": 250, "주봉": 104, "월봉": 120}[tf], True, True, r["hi"], "KRW", False)     # 어느 봉이든 1년 이상
-    _fig_phone(fig, 340 if ph else 460)
-    if not ph:
-        fig.update_xaxes(tickfont=dict(size=12), nticks=8)
-        fig.update_yaxes(tickfont=dict(size=12))
-        fig.update_layout(margin=dict(l=4, r=fig.layout.margin.r + 34, t=8, b=46))      # PC는 카드 여백만큼 더
-    fig.update_layout(dragmode=False)                        # 차트 위에서 손가락으로 쓸어도 화면이 내려가게
-    st.markdown(_ma_legend(tf), unsafe_allow_html=True)
-    st.plotly_chart(fig, key="hb_fig", config={"displayModeBar": False, "scrollZoom": False})
+    bars = data.chart_with_live(bars, r["q"], "일봉")          # 오늘 봉은 실시간 시세로(주봉·월봉도 이 일봉으로 묶어요)
+    h = 400 if ph else 540
+    components.html(lwchart.html(bars, key="hb", height=h, line=r["hi"], krw=data.is_kr(r["code"]), phone=ph, up=UP, down=DOWN),
+                    height=h)
 
 
 # ── ④ 52주 신고가 ──
