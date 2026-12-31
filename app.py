@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import gc
 import hashlib
+import hmac
 import json
 import warnings
 
@@ -557,6 +558,42 @@ def _pin_open() -> bool:
 def _is_owner() -> bool:
     """이 화면에서 앱 주인 비밀번호(내 보유·비상 열쇠)를 넣었는지."""
     return bool(st.session_state.get("hold_unlocked"))
+
+
+WL_TRUST_DAYS = 180          # 관심종목 고치기: 비밀번호를 한 번 넣은 기기는 이 기간 동안 다시 묻지 않아요(쓸 때마다 다시 180일)
+
+
+def _wl_trust_key() -> bytes:
+    """기기 기억 도장의 열쇠. 서버만 아는 열쇠에 지금 비밀번호의 지문을 섞어서, 비밀번호를 바꾸면 예전 기기 기억이 전부 풀려요."""
+    try:
+        fp = hashlib.sha256(json.dumps((holdings.load_settings().get("lock") or {}).get("pw"), sort_keys=True, default=str).encode()).hexdigest()
+    except Exception:  # noqa: BLE001
+        fp = ""
+    return hashlib.sha256(f"wl-trust|{_friends_key() or _secret('OWNER_KEY')}|{fp}".encode()).digest()
+
+
+def _wl_trust_make() -> str:
+    exp = int(time.time()) + WL_TRUST_DAYS * 86400
+    return f"{exp}.{hmac.new(_wl_trust_key(), f'wl|{exp}'.encode(), hashlib.sha256).hexdigest()[:40]}"
+
+
+def _wl_trust_ok(tok) -> bool:
+    try:
+        exp, sig = str(tok or "").split(".", 1)
+        if int(exp) < time.time() or len(sig) != 40:
+            return False
+        return hmac.compare_digest(sig, hmac.new(_wl_trust_key(), f"wl|{int(exp)}".encode(), hashlib.sha256).hexdigest()[:40])
+    except (ValueError, TypeError):
+        return False
+
+
+def _wl_trusted() -> bool:
+    """비밀번호를 한 번 넣어 '이 기기 기억'을 켠 기기에서 연 화면인지(관심종목 고치기만 열려요 — 내 보유·보안은 따로예요)."""
+    return time.time() < st.session_state.get("wl_trust_until", 0)
+
+
+def _wl_can_edit() -> bool:
+    return _is_owner() or _pin_open() or _wl_trusted()
 
 
 def _guard_alert(ip: str, why: str) -> None:
@@ -14990,7 +15027,7 @@ def _wl_done(msg: str) -> None:
 
 def _wl_unlock() -> bool:
     """첫 화면은 링크를 아는 누구나 보니까, 넣고 빼기는 앱 주인만(내 보유와 같은 비밀번호)."""
-    if _is_owner() or _pin_open():
+    if _wl_can_edit():
         return True
     cfg, ip = holdings.load_settings(), _client_ip()
     if not holdings.has_password(cfg):
@@ -15005,17 +15042,22 @@ def _wl_unlock() -> bool:
         a, b = st.columns([3, 1])
         pw = a.text_input("비밀번호", type="password", label_visibility="collapsed", placeholder="비밀번호")
         go = b.form_submit_button("열기", type="primary", width="stretch")
+        rem = st.checkbox(f"이 기기 기억하기 — {WL_TRUST_DAYS}일 동안 다시 묻지 않아요 (학교 컴퓨터처럼 같이 쓰는 기기면 꺼 두세요)", value=True, key="wl_remember")
     if go and pw:
         if holdings.check_password(cfg, pw) or security.owner_key_ok(pw, _secret("OWNER_KEY")):
             security.success("hold", ip)
             _sec_log("관심종목 고치기 열기", ip, True)
             _rehash_if_old(cfg, pw)
             st.session_state.update(hold_unlocked=True, hold_seen=time.time())
+            if rem:
+                st.session_state["wl_trust_tok"] = _wl_trust_make()
             _rerun_frag()
         if holdings._check(pw, _ports_pin()):
             security.success("hold", ip)
             _sec_log("관심종목 고치기 열기(간편)", ip, True)
             st.session_state["port_open"] = time.time()
+            if rem:
+                st.session_state["wl_trust_tok"] = _wl_trust_make()
             _rerun_frag()
         _sec_log("관심종목 비밀번호", ip, False)
         st.error(security.fail("hold", ip, _alert_hook(), "관심종목 비밀번호") or "비밀번호가 달라요.")
@@ -15172,12 +15214,20 @@ def _wl_rows(df: pd.DataFrame, histories: dict, quotes: dict) -> list[dict]:
             if price and cl:
                 cl = [*cl[:-1], price] if t.iloc[-1].date() == data.now_kst().date() else [*cl, price]
         s = data.trend_summary(fl.get(c))
-        ex = {"rs": num("rs"), "lo": None, "m1": None, "m3": None, "ma60": None, "pace": None, "frg5": s.get("flow5_외국인"), "inst5": s.get("flow5_기관")}
+        ex = {"rs": num("rs"), "lo": None, "m1": None, "m3": None, "ma60": None, "pace": None, "frg5": s.get("flow5_외국인"), "inst5": s.get("flow5_기관"),
+              "align": None, "mas": None}
         if h is not None and len(h) and price:
             c_ = h["close"].astype(float)
             ex.update(lo=float(y["low"].min()), m1=(price / float(c_.iloc[-22]) - 1) * 100 if len(c_) > 22 else None, m3=(price / float(c_.iloc[-64]) - 1) * 100 if len(c_) > 64 else None,
                       ma60=(price / float(c_.tail(60).mean()) - 1) * 100 if len(c_) >= 60 else None,
                       pace=holdings.volume_pace(qq.get("volume"), _vol50(h), data.now_kst(), qq.get("status")))
+            if len(c_) >= 120:                      # 이평선 배열: 다른 화면(정배열 판정)과 같은 기준 — 현재가 > 20일선 > 60일선 > 120일선
+                cc = c_.to_numpy(float).copy()
+                if t.iloc[-1].date() == data.now_kst().date():
+                    cc[-1] = price
+                m20, m60, m120 = (float(cc[-n:].mean()) for n in (20, 60, 120))
+                ex["align"] = "정배열" if price > m20 > m60 > m120 else "역배열" if price < m20 < m60 < m120 else "혼조"
+                ex["mas"] = [m20, m60, m120]
         out.append({**x, **ex, "price": price, "chg": chg, "hi": hi, "to_hi": (price / hi - 1) * 100 if price and hi else None, "new": bool(hi and (qq.get("high") or 0) >= hi * 0.9995 and dsh in (0, None)),
                     "spark": cl, "flow": fl.get(c), "fs": s, "q": q.get(c), "hs": h,
                     "f5": (s["flow5_외국인"] or 0) + (s["flow5_기관"] or 0) if s.get("flow5_외국인") is not None and s.get("flow5_기관") is not None else None})
@@ -15394,7 +15444,7 @@ def _wb_payload(df: pd.DataFrame, rows: list[dict], news: dict, locked: bool) ->
         stocks.append({
             "code": code, "name": r["name"], "sector": r["sector"], "price": _wb_f(r["price"], 2), "chg": _wb_f(r["chg"]), "hi": _wb_f(r["hi"], 0), "lo": _wb_f(r["lo"], 0),
             "to_hi": _wb_f(r["to_hi"]), "m1": _wb_f(r["m1"]), "m3": _wb_f(r["m3"]), "ma60": _wb_f(r["ma60"]), "rs": _wb_f(r["rs"], 0), "pace": _wb_f(r["pace"]),
-            "f5": _wb_f(r["f5"], 1), "new": bool(r["new"]), "spark": [v for v in (_wb_f(v, 1) for v in r["spark"]) if v is not None], "tail": tail,
+            "f5": _wb_f(r["f5"], 1), "new": bool(r["new"]), "align": r.get("align"), "mas": [_wb_f(v, 0) for v in r["mas"]] if r.get("mas") else None, "spark": [v for v in (_wb_f(v, 1) for v in r["spark"]) if v is not None], "tail": tail,
             "news": [{"t": x["title"], "u": x["url"], "s": x["source"], "tm": x["time"]} for x in pick], "ai": ai or [],
             "newsState": "ok" if items else ("none" if code in news else "wait"), "flow": homeboard.flow_lines(r["flow"], r["fs"]),
             **({"tr": trd[code]["tr"], "avg": trd[code]["avg"], "trw": trw} if code in trd else {})})
@@ -15406,6 +15456,7 @@ def _wb_payload(df: pd.DataFrame, rows: list[dict], news: dict, locked: bool) ->
         if not res[0]:                                         # 뒤에서 저장하다 실패했으면 알려 줘요
             msg = (False, f"저장에 실패했어요. {res[1]}")
     return {"v": 1, "ack": ss.get("wl_ack", 0), "locked": locked, "phone": _phone(), "sel": ss.get("wl_sel"), "stocks": stocks, "hist": hist,
+            "trust": ss.get("wl_trust_tok") if not locked else None, "trustRes": ss.get("wl_trust_res"),
             "index": None if cache.get("idx") == idx["ver"] else {k: idx[k] for k in ("ver", "c", "n", "k", "h")},
             "msg": {"id": time.time_ns(), "ok": msg[0], "text": msg[1]} if msg else None}
 
@@ -15482,8 +15533,19 @@ def _wb_on_act() -> None:
         return
     if v.get("op") == "unlock":
         ss["wl_unlock_open"] = True
+    elif v.get("op") == "trust":                            # 이 브라우저가 들고 있는 '기억 도장' 확인 → 맞으면 비밀번호 없이 열어요
+        ok = _wl_trust_ok(v.get("token"))
+        ss["wl_trust_res"] = {"seq": ss["wl_ack"], "ok": ok}
+        _sec_log("관심종목 고치기 열기(기억된 기기)" if ok else "관심종목 기기 기억 도장 거절", _client_ip(), ok)
+        if ok:
+            ss["wl_trust_until"] = time.time() + 7 * 86400   # 이 화면(세션) 동안
+            ss["wl_trust_tok"] = _wl_trust_make()            # 쓸 때마다 기간을 새로 늘려요
+    elif v.get("op") == "forget":                           # '이 기기 기억' 끄기 → 다음부터 다시 물어요
+        for k in ("wl_trust_tok", "wl_trust_until", "wl_trust_res"):
+            ss.pop(k, None)
+        _sec_log("관심종목 기기 기억 끄기", _client_ip(), True)
     elif v.get("op") == "layout":
-        if not (_is_owner() or _pin_open()):                # 브라우저 말만 믿지 않아요: 잠금이 풀려 있어야 저장해요
+        if not _wl_can_edit():                              # 브라우저 말만 믿지 않아요: 잠금이 풀려 있어야 저장해요
             ss["wl_wb_msg"] = (False, "잠금이 풀려 있지 않아서 저장하지 않았어요. 비밀번호를 넣고 다시 해 주세요.")
             ss["wl_unlock_open"] = True
             return
@@ -15508,7 +15570,7 @@ def _hb_watch_board(df: pd.DataFrame, histories: dict, quotes: dict):
     if ss.get("wl_edit"):
         with st.container(border=True, key="wl_editor"):
             _wl_editor(df)
-    unlocked = _is_owner() or _pin_open()
+    unlocked = _wl_can_edit()
     if ss.get("wl_unlock_open"):
         if unlocked:
             ss.pop("wl_unlock_open", None)
@@ -15521,7 +15583,7 @@ def _hb_watch_board(df: pd.DataFrame, histories: dict, quotes: dict):
                     _rerun_frag()
     rows = _wl_rows(df, histories, quotes)
     news = _wl_news(rows) if rows else {}
-    payload = _wb_payload(df, rows, news, locked=not (_is_owner() or _pin_open()))
+    payload = _wb_payload(df, rows, news, locked=not _wl_can_edit())
     watchboard.component()(key=WB_KEY, data=payload, on_act_change=_wb_on_act)
     return None, None
 

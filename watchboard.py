@@ -45,6 +45,7 @@ _CSS = r"""
 .chip{display:inline-flex;align-items:center;gap:.4rem;height:46px;padding:0 .95rem;border-radius:12px;font-weight:700;font-size:.93rem;white-space:nowrap;border:1.5px solid var(--ln);background:#fff;color:var(--sb)}
 .chip.lock:hover{border-color:var(--p);color:var(--pi);background:var(--soft)}
 .chip.ok{color:#17824A;background:#EAF7F0;border-color:#CDEBDB;cursor:default}
+button.chip.ok{cursor:pointer}button.chip.ok:hover{border-color:#9ED9BB}
 .chip svg{width:17px;height:17px}
 /* 검색 결과 */
 .res{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:30;background:#fff;border:1px solid var(--ln);border-radius:14px;box-shadow:0 12px 36px rgba(16,24,40,.16);max-height:min(430px,62vh);overflow:auto;padding:.35rem}
@@ -62,11 +63,12 @@ _CSS = r"""
 .res .emp{padding:1rem;color:var(--sb);text-align:center;font-size:.93rem}
 .res .hd{padding:.3rem .65rem .15rem;font-size:.78rem;font-weight:700;color:var(--sb)}
 /* 본문: 왼쪽 목록 · 오른쪽 자세히 */
-.main{display:grid;grid-template-columns:minmax(330px,430px) minmax(0,1fr);gap:1.1rem;align-items:start}
+.main{display:grid;grid-template-columns:minmax(400px,42%) minmax(0,1fr);gap:1.1rem;align-items:start}
 .list{display:flex;flex-direction:column;gap:.75rem;min-width:0}
-.sec{background:#fff;border:1.5px solid var(--ln);border-radius:14px;padding:.2rem .45rem .35rem;transition:border-color .12s,background .12s,box-shadow .12s}
+.sec{background:var(--c0,#fff);border:1.5px solid var(--c1,var(--ln));border-radius:14px;padding:.2rem .45rem .35rem;box-shadow:inset 0 2.5px 0 var(--c2,transparent);transition:border-color .12s,background .12s,box-shadow .12s}
 .sec.over{border-color:var(--p);background:#FBFAFF;box-shadow:0 0 0 4px rgba(91,71,245,.10)}
-.sh{display:flex;align-items:center;gap:.4rem;padding:.55rem .35rem .4rem;border-bottom:1px solid var(--ln2);min-height:2.6rem}
+.sh{display:flex;align-items:center;gap:.45rem;padding:.6rem .35rem .4rem;border-bottom:1px solid var(--c5,var(--ln2));min-height:2.6rem}
+.sh .hd{width:11px;height:11px;border-radius:50%;background:var(--c2,#C5CBD6);box-shadow:0 0 0 3px var(--c3,#EEF0F4);flex:none}
 .sh .t{font-weight:800;font-size:1.04rem;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .sh .m{font-size:.84rem;color:var(--sb);white-space:nowrap}
 .sh .sp{flex:1}
@@ -75,24 +77,38 @@ _CSS = r"""
 .ib:hover{background:var(--soft);color:var(--pi)}
 .ib svg{width:18px;height:18px}
 .ro{display:none}.ed .ro{display:inline-flex}
-.r{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 72px 92px;gap:.5rem;align-items:center;padding:.55rem .4rem;border-radius:10px;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;border-bottom:1px solid var(--ln2);transition:background .08s}
+.r{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 92px 104px;gap:.6rem;align-items:center;padding:.55rem .5rem;border-radius:10px;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;border-bottom:1px solid var(--c5,var(--ln2));transition:background .08s}
 .r:last-child{border-bottom:0}
-.r:hover{background:#FAFAFE}
-.r.on{background:var(--soft)}
-.r:active{background:var(--soft)}
+.r:hover{background:rgba(255,255,255,.78)}
+.r.on{background:var(--c3,var(--soft));box-shadow:inset 3px 0 0 var(--c2,var(--p))}
+.r:active{background:var(--c3,var(--soft))}
+.byal.ed .r{cursor:pointer}
 .ed .r{cursor:grab}
 .r .nm{font-weight:800;font-size:1.04rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:.35rem}
+.r .nm .nt{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .r .sub{font-size:.82rem;color:var(--sb);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .r .p{text-align:right;font-variant-numeric:tabular-nums;line-height:1.3}
 .r .p b{display:block;font-size:1.03rem;font-weight:800}
 .r .p em{display:block;font-style:normal;font-weight:800;font-size:.93rem}
-.r svg.sp{width:72px;height:28px;display:block}
+.r svg.sp{width:92px;height:30px;display:block}
 .r .x{position:absolute;right:-7px;top:-7px;width:24px;height:24px;border-radius:50%;background:#fff;border:1px solid var(--ln);box-shadow:0 2px 6px rgba(16,24,40,.14);color:#6B7280;display:none;align-items:center;justify-content:center;z-index:3}
 .r .x:hover{background:#FDECEC;color:var(--up);border-color:#F6C5C8}
 .r .x svg{width:13px;height:13px}
 .ed .r:hover .x{display:flex}
 .r.skel .p b,.r.skel .p em{color:#B4BBC6;font-weight:600}
 .badge{font-size:.7rem;font-weight:800;color:#C0262E;background:#FCE4E5;border-radius:6px;padding:.03rem .35rem;flex:none}
+.al{font-size:.7rem;font-weight:800;border-radius:6px;padding:.03rem .38rem;flex:none;color:#0B7D56;background:#D9F6E8;white-space:nowrap}
+.al.n{color:#5B6573;background:#EAEDF2}.al.r{color:#2358B8;background:#E1ECFB}
+.r .dt,.dh .dt{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c2,#C5CBD6);margin-right:.35rem;flex:none;vertical-align:baseline}
+/* 보기 바: 분야별·배열별 + 정배열 거르기 */
+.fbar{display:flex;align-items:center;gap:.45rem .7rem;flex-wrap:wrap;padding:0 .1rem .05rem}
+.fcs{display:flex;gap:.35rem;flex-wrap:wrap}
+.wb .fc{display:inline-flex;align-items:center;gap:.35rem;height:32px;padding:0 .75rem;border-radius:999px;border:1.5px solid #DDE2EA;background:#F6F7FA;font-size:.86rem;font-weight:700;color:var(--sb);transition:background .08s,border-color .08s}
+.wb .fc b{font-weight:800;font-variant-numeric:tabular-nums}
+.wb .fc:hover{border-color:#CBD2DC;color:var(--k)}
+.wb .fc.on{background:var(--soft);color:var(--pi);border-color:var(--p)}
+.wb .fc[data-f=A].on{background:#D9F6E8;color:#0B7D56;border-color:#6FD3A8}
+.wb .fc[data-f=N].on,.wb .fc[data-f=U].on{background:#EAEDF2;color:#3B4452;border-color:#B8C0CC}
 .r.drag{opacity:.35}
 .ghost{position:fixed;left:0;top:0;z-index:9999;pointer-events:none;background:#fff;border:1.5px solid var(--p);border-radius:12px;box-shadow:0 14px 36px rgba(91,71,245,.28);opacity:.97;transform:rotate(-1.2deg)}
 .r.ib4{box-shadow:0 -2px 0 0 var(--p)}.r.ia4{box-shadow:0 2px 0 0 var(--p)}
@@ -104,7 +120,7 @@ _CSS = r"""
 .addrow:hover{background:var(--soft)}
 .empty{padding:2rem 1rem;text-align:center;color:var(--sb);border:1.5px dashed var(--ln);border-radius:14px;background:#fff}
 /* 자세히 */
-.det{background:#fff;border:1.5px solid var(--ln);border-radius:14px;padding:1rem 1.1rem 1.1rem;min-width:0;position:sticky;top:.6rem}
+.det{background:#fff;border:1.5px solid var(--c1,var(--ln));border-radius:14px;padding:1rem 1.1rem 1.1rem;min-width:0;position:sticky;top:.6rem;box-shadow:inset 0 3px 0 var(--c2,transparent)}
 .dh{display:flex;align-items:baseline;gap:.7rem;flex-wrap:wrap}
 .dh .n{font-size:1.45rem;font-weight:800;letter-spacing:-.025em}
 .dh .c{font-size:.9rem;color:var(--sb)}
@@ -112,8 +128,10 @@ _CSS = r"""
 .dh .ch{font-size:1.1rem;font-weight:800}
 .dh a{font-size:.9rem;font-weight:700;color:var(--pi);text-decoration:none;white-space:nowrap}
 .dh a:hover{text-decoration:underline}
+.dh .al{font-size:.8rem;padding:.1rem .5rem;align-self:center}
+.alm{margin:.35rem 0 0;font-size:.82rem;color:var(--sb);line-height:1.6}.alm b{color:var(--k);font-weight:700;font-variant-numeric:tabular-nums}.alm em{font-style:normal;font-weight:800;color:var(--k);margin-right:.4rem}
 .fx{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem;margin:.8rem 0 .7rem}
-.fx div{background:#F8F9FC;border-radius:10px;padding:.45rem .65rem;min-width:0}
+.fx div{background:var(--c0,#F8F9FC);border-radius:10px;padding:.45rem .65rem;min-width:0}
 .fx span{display:block;font-size:.76rem;color:var(--sb)}
 .fx b{display:block;font-size:1.02rem;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tb{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.4rem}
@@ -158,14 +176,14 @@ _CSS = r"""
 .toast.err{background:#9B1C24}
 /* 휴대폰 */
 .ph1 .main{grid-template-columns:minmax(0,1fr)}
-.ph1 .det{position:static;margin:.3rem 0 .5rem;padding:.8rem .75rem .9rem;border-color:var(--p)}
+.ph1 .det{position:static;margin:.3rem 0 .5rem;padding:.8rem .75rem .9rem;border-color:var(--c2,var(--p))}
 .ph1 .cwrap{height:300px}
 .ph1 .two{grid-template-columns:minmax(0,1fr)}
 .ph1 .fx{grid-template-columns:repeat(3,minmax(0,1fr));gap:.3rem}
 .ph1 .fx div{padding:.35rem .45rem}.ph1 .fx b{font-size:.9rem}
 .ph1 .dh .n{font-size:1.2rem}.ph1 .dh .pr{font-size:1.2rem}
 .ph1 .r{grid-template-columns:minmax(0,1fr) 56px 84px;padding:.65rem .3rem}
-.ph1 .r svg.sp{width:56px}
+.ph1 .r svg.sp{width:56px;height:28px}
 .ph1.ed .r .x{display:flex;right:2px;top:2px;width:26px;height:26px}
 .ph1 .chip span{display:none}.ph1 .chip{padding:0 .75rem}
 .ph1 .rr{flex-wrap:wrap}.ph1 .rr .to{flex-basis:100%;justify-content:flex-start}
@@ -179,6 +197,39 @@ const LWV = '__LWV__';
 const UPC = '#D6333B', DNC = '#1F66C9';
 const MAS = __MAS__, MACOL = __MACOL__;
 const PERIODS = [['6개월',6],['1년',12],['2년',24],['3년',36],['5년',60]];
+// 분야 색: 비슷한 분야는 같은 계열(연한 형광), 분야마다 ±12°만 달라요. 위에서부터 먼저 맞는 규칙을 써요.
+const FAM = [
+  [/기타|스팩|신규상장|ETF|지수|레버리지|인버스/, -1],
+  [/^AI 인프라|설계|팹리스/, 220],
+  [/우주|위성|발사체|드론|항공|방산|국방|로봇|휴머노이드|자율주행/, 185],
+  [/바이오|제약|헬스|의료|병원|신약|백신|진단/, 150],
+  [/은행|증권|금융|보험|카드|크립토|코인|디지털자산|지주|종합상사/, 100],
+  [/전력|전선|원전|SMR|원자력|2차전지|배터리|리튬|희토류|전략광물|ESS|연료전지|태양광|풍력|수소|에너지|정유|가스|석유|발전|충전/, 52],
+  [/반도체|메모리|파운드리|패키징|OSAT|HBM|기판|MLCC|수동부품|전자부품|디스플레이|OLED|칩|EDA|HDD|하드웨어|통신장비|소부장|유리기판|장비|전공정|후공정|인프라 장비/, 220],
+  [/조선|해운|자동차|철강|화학|소재|건설|건자재|인프라|기계|운송|산업재|물류/, 28],
+  [/AI|소프트웨어|SW|보안|양자|핀테크|결제|플랫폼|클라우드|네트워크|통신|인터넷|하이퍼스케일러|네오클라우드|데이터센터|IT|빅테크/, 270],
+  [/미디어|엔터|게임|화장품|뷰티|소비|유통|인바운드|카지노|면세|여행|백화점|식품|음식|콘텐츠|더마/, 335],
+];
+const FAMH = [52, 28, 335, 270, 220, 185, 150, 100];
+function mkTone(h, sat) {
+  const S = k => Math.round(sat * k);
+  return {h, v: `--c0:hsl(${h} ${S(.9)}% 97.5%);--c1:hsl(${h} ${S(.75)}% 88%);--c2:hsl(${h} ${S(.85)}% 65%);--c3:hsl(${h} ${S(.95)}% 93.5%);--c5:hsl(${h} ${S(.55)}% 92%)`};
+}
+const TONES = new Map();
+function tone(sec) {
+  let t = TONES.get(sec); if (t) return t;
+  let hs = 0; for (const ch of String(sec)) hs = (hs * 31 + ch.charCodeAt(0)) >>> 0;
+  let fam = null; for (const [re, h] of FAM) if (re.test(sec)) { fam = h; break; }
+  if (fam === -1) t = mkTone(218, 14);
+  else { if (fam == null) fam = FAMH[hs % FAMH.length]; t = mkTone((fam + (hs % 25) - 12 + 360) % 360, 100); }
+  TONES.set(sec, t); return t;
+}
+const AL_TONE = {A: mkTone(158, 100), N: mkTone(218, 14), U: mkTone(218, 14)};
+const AL_NAME = {A: '정배열', N: '정배열 아님', U: '판정 불가'};
+const alignKey = s => s.align === '정배열' ? 'A' : s.align ? 'N' : 'U';
+const lsGet = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+const lsDel = k => { try { localStorage.removeItem(k); } catch (e) {} };
 const INST = new WeakMap();
 const G = (window.__wb = window.__wb || {idx:null, hist:{}, lw:null});
 const ICON = {
@@ -253,6 +304,10 @@ function make(root, c0) {
   let undo = null, toastT = null, lastMsgId = null, reported = '';
   let res = { open: false, q: '', sector: null, items: [], i: 0 };
   let renaming = null;               // 이름 바꾸는 분야
+  let view = lsGet('wb_view') === 'al' ? 'al' : 'sec';              // 분야별 · 배열별
+  let filt = ['A', 'N', 'U'].includes(lsGet('wb_filter')) ? lsGet('wb_filter') : 'all';   // 전체 · 정배열 · 정배열 아님 · 판정 불가
+  let trust = false, trustTry = false, trySeq = 0;              // 이 기기 기억(비밀번호 한 번만)
+  const visible = s => filt === 'all' || alignKey(s) === filt;
   const byCode = () => new Map(stocks.map(s => [s.code, s]));
   const layoutOf = () => { const m = new Map(); for (const s of stocks) { if (!m.has(s.sector)) m.set(s.sector, []); m.get(s.sector).push(s.code); } return [...m].map(([s, cs]) => ({s, c: cs})); };
 
@@ -289,35 +344,58 @@ function make(root, c0) {
   G.known = G.known || new Map();
 
   // ───────── 목록 만들기 ─────────
-  function rowHtml(s) {
+  function rowHtml(s, own) {
     const has = num(s.price);
-    const sub = [num(s.to_hi) ? '고점 ' + pct(s.to_hi) : '', num(s.f5) ? '외인+기관 5일 ' + won(s.f5) : ''].filter(Boolean).join(' · ');
-    return `<div class="r${s.code === sel && showDet ? ' on' : ''}${has ? '' : ' skel'}" data-code="${s.code}">
-      <div style="min-width:0"><div class="nm">${esc(s.name)}${s.new ? '<span class="badge">오늘 신고가</span>' : ''}</div><div class="sub">${sub ? esc(sub) : (has ? esc(s.code) : '자료를 받는 중…')}</div></div>
-      <div>${spark(s.spark, 72, 28)}</div>
+    const parts = [num(s.to_hi) ? '고점 ' + pct(s.to_hi) : '', num(s.f5) ? '외인+기관 5일 ' + won(s.f5) : ''].filter(Boolean);
+    if (own) parts.unshift(s.sector);
+    const sub = parts.length ? (own ? '<i class="dt"></i>' : '') + esc(parts.join(' · ')) : (has ? esc(s.code) : '자료를 받는 중…');
+    const al = s.align === '정배열' ? '<span class="al">정배열</span>' : '';
+    return `<div class="r${s.code === sel && showDet ? ' on' : ''}${has ? '' : ' skel'}" data-code="${s.code}"${own ? ` style="${tone(s.sector).v}"` : ''}>
+      <div style="min-width:0"><div class="nm"><span class="nt">${esc(s.name)}</span>${al}${s.new ? '<span class="badge">오늘 신고가</span>' : ''}</div><div class="sub">${sub}</div></div>
+      <div>${spark(s.spark, 92, 30)}</div>
       <div class="p"><b>${has ? px(s.price) : '-'}</b><em class="${sgn(s.chg)}">${pct(s.chg, 2)}</em></div>
       <button class="x ro" data-x="${s.code}" aria-label="${esc(s.name)} 빼기">${ICON.x}</button></div>`;
   }
+  const avgOf = rs => { const ch = rs.map(r => r.chg).filter(num); return ch.length ? ch.reduce((a, b) => a + b, 0) / ch.length : null; };
   function render() {
-    wb.className = 'wb' + (phone ? ' ph1' : '') + (editable ? ' ed' : '');
-    const L = layoutOf(), bc = byCode();
+    wb.className = 'wb' + (phone ? ' ph1' : '') + (editable ? ' ed' : '') + (view === 'al' ? ' byal' : '');
+    const bc = byCode();
+    const cn = {A: 0, N: 0, U: 0}; for (const s of stocks) cn[alignKey(s)]++;
+    if (filt !== 'all' && filt === 'U' && !cn.U) filt = 'all';
     const top = `<div class="top"><div class="sbox${editable ? '' : ' dis'}">${ICON.search}<input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="${editable ? '종목·ETF 이름이나 코드를 치면 바로 넣어요 (예: 삼성, ㅅㅅ, 코덱스, 069500)' : '종목 이름이나 코드 — 넣으려면 잠금을 풀어 주세요'}" value="${esc(res.q)}"${editable ? '' : ' readonly'}><span class="kbd">${editable ? '/' : ''}</span><div class="res" id="res" hidden></div></div>`
-      + (editable ? `<span class="chip ok">${ICON.unlock}<span>편집 중</span></span>` : `<button class="chip lock" id="lockb">${ICON.lock}<span>잠금 풀고 편집</span></button>`) + '</div>';
+      + (editable ? (trust ? `<button class="chip ok" id="forgetb" title="이 기기에서는 비밀번호를 다시 묻지 않아요. 누르면 기억을 꺼요">${ICON.unlock}<span>편집 중 · 기억됨</span></button>` : `<span class="chip ok">${ICON.unlock}<span>편집 중</span></span>`)
+                  : `<button class="chip lock" id="lockb">${ICON.lock}<span>잠금 풀고 편집</span></button>`) + '</div>';
+    const chip = (k, lab, n) => `<button class="fc${filt === k ? ' on' : ''}" data-f="${k}">${lab}<b>${n}</b></button>`;
+    const fbar = `<div class="fbar"><div class="seg" id="vws"><button data-v="sec" class="${view === 'sec' ? 'on' : ''}">분야별</button><button data-v="al" class="${view === 'al' ? 'on' : ''}">배열별</button></div>`
+      + `<div class="fcs">${chip('all', '전체', stocks.length)}${chip('A', '정배열', cn.A)}${chip('N', '정배열 아님', cn.N)}${cn.U ? chip('U', '판정 불가', cn.U) : ''}</div></div>`;
     let list = '';
-    if (!L.length) list = `<div class="empty">아직 관심종목이 없어요.${editable ? ' 위 검색창에서 종목을 넣어 보세요.' : ''}</div>`;
-    for (const g of L) {
-      const rs = g.c.map(code => bc.get(code)); const ch = rs.map(r => r.chg).filter(num);
-      const avg = ch.length ? ch.reduce((a, b) => a + b, 0) / ch.length : null;
-      const head = renaming === g.s
-        ? `<input id="rn" value="${esc(g.s)}" maxlength="20">`
-        : `<span class="t">${esc(g.s)}</span><button class="ib ro" data-ren="${esc(g.s)}" title="분야 이름 바꾸기">${ICON.pen}</button>`;
-      list += `<div class="sec" data-sec="${esc(g.s)}"><div class="sh">${head}<span class="m">${rs.length}종목 · 평균 <b class="${sgn(avg)}">${pct(avg, 2)}</b></span><span class="sp"></span><button class="ib ro" data-add="${esc(g.s)}" title="이 분야에 종목 넣기">${ICON.plus}</button></div>`
-        + `<div class="rows">${rs.map(rowHtml).join('')}</div></div>`;
+    if (view === 'sec') {
+      for (const g of layoutOf()) {
+        const all = g.c.map(code => bc.get(code)), rs = all.filter(visible); if (!rs.length) continue;
+        const avg = avgOf(rs);
+        const head = renaming === g.s
+          ? `<span class="hd"></span><input id="rn" value="${esc(g.s)}" maxlength="20">`
+          : `<span class="hd"></span><span class="t">${esc(g.s)}</span><button class="ib ro" data-ren="${esc(g.s)}" title="분야 이름 바꾸기">${ICON.pen}</button>`;
+        list += `<div class="sec" data-sec="${esc(g.s)}" style="${tone(g.s).v}"><div class="sh">${head}<span class="m">${rs.length === all.length ? rs.length : rs.length + '/' + all.length}종목 · 평균 <b class="${sgn(avg)}">${pct(avg, 2)}</b></span><span class="sp"></span><button class="ib ro" data-add="${esc(g.s)}" title="이 분야에 종목 넣기">${ICON.plus}</button></div>`
+          + `<div class="rows">${rs.map(r => rowHtml(r, false)).join('')}</div></div>`;
+      }
+    } else {
+      for (const k of ['A', 'N', 'U']) {
+        const rs = stocks.filter(s => alignKey(s) === k && visible(s)); if (!rs.length) continue;
+        const avg = avgOf(rs);
+        list += `<div class="sec" data-al="${k}" style="${AL_TONE[k].v}"><div class="sh"><span class="hd"></span><span class="t">${AL_NAME[k]}</span><span class="m">${rs.length}종목 · 평균 <b class="${sgn(avg)}">${pct(avg, 2)}</b></span></div>`
+          + `<div class="rows">${rs.map(r => rowHtml(r, true)).join('')}</div></div>`;
+      }
     }
-    list += `<div class="newsec" id="newsec">여기로 끌어 오면 새 분야가 돼요</div>`;
-    wb.innerHTML = top + `<div class="main"><div class="list" id="list">${list}</div><div id="detslot"></div></div>`;
+    if (!list) list = `<div class="empty">${stocks.length ? '이 조건에 맞는 종목이 없어요.' : '아직 관심종목이 없어요.' + (editable ? ' 위 검색창에서 종목을 넣어 보세요.' : '')}</div>`;
+    if (view === 'sec') list += `<div class="newsec" id="newsec">여기로 끌어 오면 새 분야가 돼요</div>`;
+    wb.innerHTML = top + `<div class="main"><div class="list" id="list">${fbar}${list}</div><div id="detslot"></div></div>`;
     mountDetail(); bindTop(); if (renaming) { const i = wb.querySelector('#rn'); if (i) { i.focus(); i.select(); } }
     if (res.open) renderRes();
+  }
+  function fixSel() {                                        // 보기·거르기를 바꿨을 때 눌러 둔 종목이 안 보이면 보이는 첫 종목으로
+    const vis = stocks.filter(visible); if (!vis.length || vis.some(s => s.code === sel)) return;
+    if (phone) showDet = false; else sel = vis[0].code;
   }
 
   // ───────── 자세히(차트·숫자·뉴스·수급) ─────────
@@ -325,7 +403,7 @@ function make(root, c0) {
   function ensureDet() {
     if (det) return;
     det = document.createElement('div'); det.className = 'det';
-    det.innerHTML = `<div class="dh" id="dh"></div><div class="fx" id="fx"></div>
+    det.innerHTML = `<div class="dh" id="dh"></div><div class="alm" id="alm"></div><div class="fx" id="fx"></div>
       <div class="tb"><div class="seg" id="tfs"></div><div class="seg" id="ps"></div><div class="ma" id="mal"></div></div>
       <div class="cwrap"><div class="lg" id="lg"></div><div class="cv" id="cv"></div><div class="cmsg" id="cmsg">차트를 불러오는 중…</div></div>
       <div class="trl" id="trl"></div>
@@ -353,9 +431,15 @@ function make(root, c0) {
     paintChart(curCode !== sel);
   }
   function paintText(s) {
-    det.querySelector('#dh').innerHTML = `<span class="n">${esc(s.name)}</span><span class="c">${esc(s.code)} · ${esc(s.sector)}</span>`
+    det.style.cssText = tone(s.sector).v;
+    const alc = s.align === '정배열' ? '' : s.align === '역배열' ? ' r' : ' n', alt = s.align === '정배열' ? '정배열' : s.align === '역배열' ? '역배열' : '정배열 아님';
+    det.querySelector('#dh').innerHTML = `<span class="n">${esc(s.name)}</span><span class="c"><i class="dt"></i>${esc(s.code)} · ${esc(s.sector)}</span>` + (s.align ? `<span class="al${alc}">${alt}</span>` : '')
       + (num(s.price) ? `<span class="pr">${px(s.price)}원</span><span class="ch ${sgn(s.chg)}">${pct(s.chg, 2)}</span>` : '')
       + `<a href="?chart=${encodeURIComponent(s.code)}" target="_self">크게 보기 →</a>`;
+    const cmp = (x, y) => x > y ? '&gt;' : x < y ? '&lt;' : '=';
+    det.querySelector('#alm').innerHTML = s.mas && num(s.price)
+      ? `<em>정배열 판정</em>현재가 <b>${px(s.price)}</b> ${cmp(s.price, s.mas[0])} 20일선 <b>${px(s.mas[0])}</b> ${cmp(s.mas[0], s.mas[1])} 60일선 <b>${px(s.mas[1])}</b> ${cmp(s.mas[1], s.mas[2])} 120일선 <b>${px(s.mas[2])}</b>`
+      : (num(s.price) ? '<em>정배열 판정</em>일봉이 120일치 이상 있어야 판정해요.' : '');
     const cell = (k, v, sg) => `<div><span>${k}</span><b class="${sg == null ? '' : sgn(sg)}">${v}</b></div>`;
     det.querySelector('#fx').innerHTML = cell('52주 고점', px(s.hi)) + cell('고점 대비', pct(s.to_hi), s.to_hi) + cell('52주 저점', px(s.lo))
       + cell('1개월', pct(s.m1), s.m1) + cell('3개월', pct(s.m3), s.m3) + cell('60일선 대비', pct(s.ma60), s.ma60)
@@ -582,6 +666,7 @@ function make(root, c0) {
     const names = {}; stocks.forEach(s => names[s.code] = s.name);
     send('layout', {layout: layoutOf(), names});
     sel = it.code; res.q = ''; res.open = false; res.sector = null;
+    if (filt !== 'all') { filt = 'all'; lsSet('wb_filter', 'all'); }
     render();
     const r = wb.querySelector(`.r[data-code="${it.code}"]`); if (r) r.scrollIntoView({block: 'nearest', behavior: 'smooth'});
     toast(`${it.name}${josa(it.name, '을', '를')} ‘${sector}’에 넣었어요.`, '되돌리기', () => restore(prev, `${it.name}${josa(it.name, '을', '를')} 뺐어요.`));
@@ -616,6 +701,14 @@ function make(root, c0) {
   // ───────── 목록 누르기·빼기·이름 바꾸기 ─────────
   wb.addEventListener('click', e => {
     if (drag.moved) { drag.moved = false; return; }
+    const vb = e.target.closest('[data-v]');
+    if (vb) { view = vb.dataset.v === 'al' ? 'al' : 'sec'; lsSet('wb_view', view); fixSel(); render(); return; }
+    const fb = e.target.closest('[data-f]');
+    if (fb) { filt = fb.dataset.f; lsSet('wb_filter', filt); fixSel(); render(); return; }
+    if (e.target.closest('#forgetb')) {
+      toast('이 기기 기억을 끌까요? 다음부터 비밀번호를 물어봐요.', '끄기', () => { lsDel('wb_trust'); trust = false; send('forget'); render(); toast('이 기기 기억을 껐어요.'); });
+      return;
+    }
     const x = e.target.closest('[data-x]');
     if (x) {
       e.stopPropagation(); if (!editable) return;
@@ -663,7 +756,7 @@ function make(root, c0) {
     return document.scrollingElement;
   }
   wb.addEventListener('pointerdown', e => {
-    if (!editable || e.button > 0) return;
+    if (!editable || view === 'al' || e.button > 0) return;
     if (e.target.closest('[data-x],[data-add],[data-ren],input,button')) return;
     const row = e.target.closest('.r'); if (!row) return;
     drag.st = {x: e.clientX, y: e.clientY, row, id: e.pointerId, touch: e.pointerType !== 'mouse', t: 0};
@@ -746,7 +839,9 @@ function make(root, c0) {
   A.update = function (d) {
     if (drag.on) { A.pendingData = d; return; }                  // 끄는 중에는 화면을 다시 만들지 않고, 놓은 뒤에 반영해요
     if (window.__wbdbg) window.__wbdbg.push({bytes: JSON.stringify(d).length, index: !!d.index, hist: Object.keys(d.hist || {}).length, ack: d.ack});   // 시험용 기록(평소엔 꺼져 있어요)
-    D = d; phone = !!d.phone; editable = !d.locked;
+    D = d; phone = !!d.phone; editable = !d.locked; trust = !!d.trust;
+    if (d.trust && lsGet('wb_trust') !== d.trust) lsSet('wb_trust', d.trust);        // 서버가 준 '이 기기 기억' 도장은 이 브라우저에 보관
+    if (d.trustRes && trySeq && d.trustRes.seq === trySeq && !d.trustRes.ok) lsDel('wb_trust');   // 거절된 도장은 버려요
     if (d.index) {                                           // 종목 목록(처음 한 번만 와요)
       const n = d.index.n, c = d.index.c;
       G.idx = {ver: d.index.ver, c, n, k: d.index.k, h: d.index.h, nl: n.map(x => x.toLowerCase()), ch: n.map(cho)};
@@ -775,10 +870,12 @@ function make(root, c0) {
     const have = {}; for (const code in G.hist) have[code] = G.hist[code].key;
     const rep = JSON.stringify({idx: G.idx ? G.idx.ver : '', have});
     if (rep !== reported) { reported = rep; A.c.setStateValue('cache', {idx: G.idx ? G.idx.ver : '', have}); }
+    if (!d.locked) trustTry = false;                          // 잠겨 있으면 기억해 둔 도장으로 한 번만 열어 봐요
+    else if (!trustTry && lsGet('wb_trust')) { trustTry = true; setTimeout(() => { send('trust', {token: lsGet('wb_trust')}); trySeq = sent; }, 0); }
   };
   function patchRows() {                                      // 입력 중에는 목록 숫자만 갱신
     const bc = byCode();
-    wb.querySelectorAll('.r').forEach(el => { const s = bc.get(el.dataset.code); if (s) { const t = document.createElement('div'); t.innerHTML = rowHtml(s); const n = t.firstElementChild; el.replaceWith(n); } });
+    wb.querySelectorAll('.r').forEach(el => { const s = bc.get(el.dataset.code); if (s) { const t = document.createElement('div'); t.innerHTML = rowHtml(s, view === 'al'); const n = t.firstElementChild; el.replaceWith(n); } });
     const s = bc.get(sel); if (s) { paintText(s); paintChart(false); }
   }
   A.dispose = () => { document.removeEventListener('keydown', A.k); window.removeEventListener('pointermove', A.pm); window.removeEventListener('pointerup', A.pu); window.removeEventListener('pointercancel', A.pc); };
