@@ -346,10 +346,79 @@ def build_scan(out_path: str):
     print(_js({**meta, "bytes": len(raw)}))
 
 
+# ─────────────────────────── 국내 상장 ETF(한국·미국) 묶음 ───────────────────────────
+# 📦 ETF 탭이 켜자마자 쓰는 ETF 일봉 300일. 목록·분류는 네이버 ETF 목록(안 되면 KRX), 오늘 값은 앱이 실시간 시세로 붙여요.
+ETF_URL = os.environ.get("ETF_URL") or "https://raw.githubusercontent.com/kimgun124-boop/very/warm/etf.npz"
+
+
+def load_etf(timeout: float = 20.0) -> dict:
+    try:
+        if ETF_URL.startswith("file://"):
+            with open(ETF_URL[7:], "rb") as f:
+                raw = f.read()
+        else:
+            raw = _download(ETF_URL, timeout)
+        got = unpack_scan(raw)
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"{exc.__class__.__name__}: {exc}"[:200]}
+    age = time.time() - float(got["meta"].get("built") or 0)
+    if age > MAX_AGE:
+        return {"error": f"ETF 묶음이 오래됐어요({age / 3600:.0f}시간 전)", "meta": got["meta"]}
+    got["age"] = age
+    return got
+
+
+def build_etf(out_path: str):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import data
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import time as dtime
+    t0 = time.time()
+    items, diag = data.fetch_etf_list()
+    print("ETF 목록:", {k: v for k, v in diag.items()}, flush=True)
+    if len(items) < 200:
+        raise SystemExit(f"ETF 목록이 너무 적어서 저장 안 해요: {diag}")
+    codes = sorted({x["code"] for x in items})
+    now = data.now_kst()
+    exp = data.last_session_day()
+    done_today = now.weekday() >= 5 or now.time() >= dtime(15, 40) or now.time() < dtime(9, 0)
+    thru = exp if done_today else np.busday_offset(exp, -1, roll="forward")
+
+    def one(c):
+        for k in range(3):
+            h = data.fetch_history(c, data.SCAN_BARS)[1]
+            if h is not None and not h.empty:
+                return c, data.bars_to_arr(h)
+            time.sleep(1.5 * (k + 1))
+        return c, None
+    arrs = {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for c, a in pool.map(one, codes):
+            if a is not None:
+                keep = a[0] <= thru
+                if keep.any():
+                    arrs[c] = tuple(x[keep] for x in a)
+    static = [{k: x.get(k) for k in ("code", "name", "tab", "region", "kind", "aum", "nav")} for x in items]
+    reg = {}
+    for x in items:
+        reg[x["region"] + " · " + x["kind"]] = reg.get(x["region"] + " · " + x["kind"], 0) + 1
+    meta = {"built": time.time(), "built_kst": data.now_kst().strftime("%Y-%m-%d %H:%M"), "data_version": data.DATA_VERSION,
+            "n_list": len(items), "n_arr": len(arrs), "thru": str(thru), "diag": diag, "groups": reg, "secs": round(time.time() - t0)}
+    print("ETF 묶음:", {k: v for k, v in meta.items()}, flush=True)
+    if len(arrs) < 0.8 * len(codes):
+        raise SystemExit(f"ETF 일봉을 너무 적게 받아서 저장 안 해요: {meta}")
+    raw = pack_scan(arrs, {}, static, meta)
+    with open(out_path, "wb") as f:
+        f.write(raw)
+    print(f"ETF 묶음 저장 {len(raw) / 1e6:.1f}MB", flush=True)
+
+
 if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] == "build":
         build(sys.argv[2] if len(sys.argv) > 2 else "warm.npz")
     elif len(sys.argv) >= 2 and sys.argv[1] == "scan":
         build_scan(sys.argv[2] if len(sys.argv) > 2 else "scan.npz")
+    elif len(sys.argv) >= 2 and sys.argv[1] == "etf":
+        build_etf(sys.argv[2] if len(sys.argv) > 2 else "etf.npz")
     else:
         print(__doc__)

@@ -2154,6 +2154,191 @@ def _item_page_industry(code: str) -> str:
         return ""
 
 
+# ─────────────────────────── 국내 상장 ETF(한국·미국) ───────────────────────────
+ETF_LIST_URL = "https://finance.naver.com/api/sise/etfItemList.nhn"
+KRX_JSON_URL = "http://data.krx.co.kr/comm/bldAttendant/getJsonData.cmd"
+ETF_TABS = {1: "국내 시장지수", 2: "국내 업종·테마", 3: "국내 파생", 4: "해외 주식", 5: "원자재", 6: "채권", 7: "기타"}
+ETF_KINDS = ["시장 대표지수", "업종·테마", "배당·리츠", "커버드콜·인컴", "레버리지·인버스", "채권·금리", "통화"]
+_ETF_US = re.compile(r"미국|S&P|나스닥|NASDAQ|다우|필라델피아|러셀|뉴욕|(?<![A-Za-z])US(?![A-Za-z])|테슬라|엔비디아|애플|마이크로소프트|아마존|"
+                     r"알파벳|구글|메타플랫폼|팔란티어|브로드컴|버크셔|빅테크|FANG|팡플러스|월가|매그니피센트|M7", re.I)
+_ETF_NONUS = re.compile(r"중국|차이나|China|CSI|홍콩|항셍|HSCEI|일본|니케이|Nikkei|토픽스|TOPIX|인도|Nifty|니프티|베트남|VN30|유럽|유로스톡스|"
+                        r"독일|대만|인도네시아|브라질|멕시코|호주|캐나다|영국|글로벌|Global|선진국|신흥국|이머징|아시아|월드|World|ACWI|유로스탁스|STOXX|TDF|TRF|자산배분|멀티에셋|"
+                        r"금현물|금선물|골드|Gold|KRX금|은선물|실버|구리|원유|WTI|천연가스|농산물|옥수수|팔라듐|백금|비트코인|이더리움|"
+                        r"엔선물|엔화|유로화|위안", re.I)
+_ETF_US_INDEX = re.compile(r"(S&P\s?500|나스닥\s?100|NASDAQ\s?100|다우존스(\s?30)?|러셀\s?(2000|1000)|토탈마켓|나스닥종합)"
+                           r"(TR)?\s*(\(H\)|\(합성[^)]*\))?\s*$", re.I)
+
+
+def classify_etf(name: str, tab: int | None = None) -> tuple[str, str] | None:
+    """이름(+네이버 분류)으로 (지역, 종류). 한국·미국 말고(중국·일본·원자재·글로벌 등)는 None.
+    네이버 분류: 1 국내 시장지수 · 2 국내 업종/테마 · 3 국내 파생 · 4 해외 주식 · 5 원자재 · 6 채권 · 7 기타."""
+    n = str(name or "")
+    tab = int(tab or 0)
+    us = bool(_ETF_US.search(n))
+    nonus = bool(_ETF_NONUS.search(n))
+    if us and (not nonus or "미국" in n):
+        region = "미국"
+    elif nonus or tab in (4, 5):
+        return None
+    else:
+        region = "국내"
+    if re.search(r"레버리지|인버스|2X|곱버스|울트라|Ultra", n, re.I):
+        kind = "레버리지·인버스"
+    elif tab == 6 or re.search(r"국채|국고채|채권|회사채|통안채|단기채|크레딧|금리|(?<![A-Za-z])CD|KOFR|SOFR|머니마켓|MMF|단기자금|하이일드|"
+                               r"투자등급|은행채|금융채|특수채|물가채|TIPS|국공채|종합채", n, re.I):
+        kind = "채권·금리"
+    elif re.search(r"달러|엔선물|엔화|유로화|위안", n):
+        kind = "통화"
+    elif re.search(r"커버드콜|프리미엄|타겟위클리|인컴|옵션|위클리", n):
+        kind = "커버드콜·인컴"
+    elif re.search(r"배당|리츠|REIT", n, re.I):
+        kind = "배당·리츠"
+    elif tab == 1 or (region == "미국" and _ETF_US_INDEX.search(n)):
+        kind = "시장 대표지수"
+    else:
+        kind = "업종·테마"
+    return region, kind
+
+
+def _etf_naver() -> list[dict]:
+    r = session.get(ETF_LIST_URL, params={"etfType": 0, "targetColumn": "market_sum", "sortOrder": "desc"}, timeout=12)
+    r.raise_for_status()
+    js = json.loads(decode(r.content))
+    out = []
+    for it in ((js.get("result") or {}).get("etfItemList") or []):
+        code = str(it.get("itemcode") or "").strip().upper()
+        if not _KR_CODE.fullmatch(code):
+            continue
+        out.append({"code": code, "name": str(it.get("itemname") or code).strip(), "tab": int(it.get("etfTabCode") or 0),
+                    "price": to_num(it.get("nowVal")), "chg": to_num(it.get("changeRate")), "nav": to_num(it.get("nav")),
+                    "ret3m": to_num(it.get("threeMonthEarnRate")), "vol": to_num(it.get("quant")),
+                    "value_m": to_num(it.get("amonut")), "aum": to_num(it.get("marketSum"))})
+    return out
+
+
+def _etf_krx() -> list[dict]:
+    """(대신) KRX 정보데이터시스템 'ETF 전종목 시세'. 네이버 분류(탭)는 없어서 이름으로만 나눠요."""
+    day = last_session_day()
+    for back in range(6):
+        d = np.busday_offset(np.datetime64(day, "D"), -back, roll="backward")
+        r = session.post(KRX_JSON_URL, timeout=15, headers={"Referer": "http://data.krx.co.kr/contents/MDC/MDI/mdiLoader/index.cmd"},
+                         data={"bld": "dbms/MDC/STAT/standard/MDCSTAT04301", "locale": "ko_KR", "trdDd": str(d).replace("-", ""),
+                               "share": "1", "money": "1", "csvxls_isNo": "false"})
+        r.raise_for_status()
+        rows = (r.json() or {}).get("output") or []
+        out = []
+        for it in rows:
+            code = str(it.get("ISU_SRT_CD") or "").strip().upper()
+            if not _KR_CODE.fullmatch(code):
+                continue
+            num = lambda k: to_num(str(it.get(k) or "").replace(",", ""))  # noqa: E731
+            tv = num("ACC_TRDVAL")
+            cap = num("MKTCAP")
+            out.append({"code": code, "name": str(it.get("ISU_ABBRV") or code).strip(), "tab": 0, "price": num("TDD_CLSPRC"),
+                        "chg": num("FLUC_RT"), "nav": num("NAV"), "ret3m": None, "vol": num("ACC_TRDVOL"),
+                        "value_m": tv / 1e6 if tv else None, "aum": cap / 1e8 if cap else None})
+        if len(out) > 300:
+            return out
+    return []
+
+
+def fetch_etf_list() -> tuple[list[dict], dict]:
+    """국내 상장 ETF 전체 → 한국·미국만 골라 [{code, name, tab, region, kind, price, chg, nav, ret3m, vol, value(억원), aum(억원)}].
+    네이버 금융 ETF 목록(한 번에 전부·실시간) → 안 되면 KRX. 진단: {"src", "all", "keep", "dropped": {분류: 개수}, "err"}."""
+    diag = {"src": None, "all": 0, "keep": 0, "dropped": {}, "err": []}
+    if MOCK:
+        rng = np.random.default_rng(3)
+        base = [("069500", "KODEX 200", 1), ("229200", "KODEX 코스닥150", 1), ("122630", "KODEX 레버리지", 3), ("091160", "KODEX 반도체", 2),
+                ("360750", "TIGER 미국S&P500", 4), ("133690", "TIGER 미국나스닥100", 4), ("411060", "ACE KRX금현물", 5),
+                ("305720", "KODEX 2차전지산업", 2), ("458730", "TIGER 미국배당다우존스", 4), ("192090", "TIGER 차이나CSI300", 4),
+                ("114260", "KODEX 국고채3년", 6), ("261240", "KODEX 미국달러선물", 3), ("409820", "KODEX 미국나스닥100레버리지(합성 H)", 4)]
+        items = [{"code": c, "name": n, "tab": tb, "price": float(rng.uniform(5e3, 5e4)), "chg": float(rng.normal(0, 1.5)), "nav": None,
+                  "ret3m": float(rng.normal(3, 8)), "vol": float(rng.uniform(1e4, 1e7)), "value_m": float(rng.uniform(100, 5e5)),
+                  "aum": float(rng.uniform(50, 7e4))} for c, n, tb in base]
+        diag["src"] = "MOCK"
+    else:
+        items = []
+        for src, fn in (("네이버", _etf_naver), ("KRX", _etf_krx)):
+            try:
+                items = fn()
+            except Exception as exc:  # noqa: BLE001
+                diag["err"].append(f"{src}: {exc.__class__.__name__}: {exc}"[:160])
+                items = []
+            if len(items) > 300:
+                diag["src"] = src
+                break
+    out = []
+    for it in items:
+        cl = classify_etf(it["name"], it.get("tab"))
+        if cl is None:
+            k = ETF_TABS.get(it.get("tab"), "이름상 해외·원자재")
+            diag["dropped"][k] = diag["dropped"].get(k, 0) + 1
+            continue
+        v = it.get("value_m")
+        out.append({**{k: x for k, x in it.items() if k != "value_m"}, "region": cl[0], "kind": cl[1],
+                    "value": v / 100 if v is not None else None})
+    diag["all"], diag["keep"] = len(items), len(out)
+    return out, diag
+
+
+def etf_frame(items: list[dict], arrs: dict, quotes: dict, today: date | None = None) -> pd.DataFrame:
+    """ETF 한 줄씩: 현재가·등락·거래대금·순자산·NAV 괴리 + 일봉(아침 묶음)으로 52주 고가 거리·오늘 신고가·기간 수익률·이평선 추세.
+    오늘 값은 실시간 시세(없으면 ETF 목록 값)로 붙여요."""
+    today = today or now_kst().date()
+    t64 = np.datetime64(today, "D")
+    rows = []
+    for it in items:
+        c = it["code"]
+        q = quotes.get(c) or {}
+        price = q.get("price") or it.get("price")
+        a = arrs.get(c)
+        r = {"code": c, "name": it["name"], "region": it["region"], "kind": it["kind"], "price": price, "aum": it.get("aum"),
+             "nav": it.get("nav"), "ret3m_nv": it.get("ret3m")}
+        prev = q.get("prev")
+        if a is not None and len(a[0]):
+            d, o, h, l, cl, v = (np.asarray(x) for x in a)
+            keep = d < t64                                   # 오늘 봉은 실시간 값으로
+            d, h, l, cl, v = d[keep], h[keep].astype(float), l[keep].astype(float), cl[keep].astype(float), v[keep].astype(float)
+        else:
+            d = h = l = cl = v = np.zeros(0)
+        if not prev and len(cl):
+            prev = float(cl[-1])
+        chg = (price / prev - 1) * 100 if price and prev else it.get("chg")
+        vol = q.get("volume") if q.get("volume") is not None else it.get("vol")
+        r.update(chg=chg, volume=vol, value=(price * vol / 1e8) if price and vol else it.get("value"))
+        n = len(cl)
+        r["bars"] = n
+        if n and price:
+            yr = d >= t64 - np.timedelta64(364, "D")
+            prior = float(np.nanmax(h[yr])) if yr.any() else None
+            hi_today = float(q.get("high") or price)
+            r["high52"] = max(prior or 0, hi_today, float(price)) or None
+            r["to_high"] = (r["high52"] / price - 1) * 100 if r["high52"] else None
+            r["new_high"] = bool(prior and hi_today >= prior and n >= 60)
+            if prior:
+                idx = np.flatnonzero(yr)
+                last_hi = idx[np.argmax(h[yr])] if len(idx) else None
+                r["days_since_high"] = 0 if r["new_high"] else (int(n - 1 - last_hi) + 1 if last_hi is not None else None)
+            lo = float(np.nanmin(l[yr])) if yr.any() else None
+            r["from_low"] = (price / min(lo, float(q.get("low") or price)) - 1) * 100 if lo else None
+            for k, w in (("r1w", 5), ("r1m", 21), ("r3m", 63), ("r6m", 126), ("r1y", 250)):
+                r[k] = (price / cl[-w] - 1) * 100 if n >= w and cl[-w] > 0 else None
+            cc = np.append(cl, float(price))
+            ma = {w: float(cc[-w:].mean()) if len(cc) >= w else None for w in (20, 60, 120)}
+            r["above20"] = bool(ma[20] and price > ma[20]) if ma[20] else None
+            r["above60"] = bool(ma[60] and price > ma[60]) if ma[60] else None
+            r["aligned"] = bool(ma[20] and ma[60] and ma[120] and price > ma[20] > ma[60] > ma[120]) if ma[120] else None
+            vv = v[-20:]
+            avg = float(np.nanmean(vv)) if len(vv) and np.isfinite(vv).any() else None
+            r["vol_x"] = (vol / avg) if vol and avg else None
+        nav = it.get("nav")
+        r["gap"] = (price / nav - 1) * 100 if price and nav else None
+        rows.append(r)
+    cols = ["code", "name", "region", "kind", "price", "chg", "volume", "value", "aum", "nav", "gap", "high52", "to_high", "new_high",
+            "days_since_high", "from_low", "r1w", "r1m", "r3m", "r6m", "r1y", "ret3m_nv", "above20", "above60", "aligned", "vol_x", "bars"]
+    return pd.DataFrame(rows).reindex(columns=cols)
+
+
 def fetch_krx_universe() -> list[dict]:
     """코스피·코스닥 상장 종목 전체 [{code, name, market, industry, product}]. 스팩·ETF·ETN·우선주는 빼요.
     네이버 모바일 → 한국거래소 KIND → 네이버 PC 순서로 시도해요(해외 서버에서 막히는 곳이 있어서)."""
