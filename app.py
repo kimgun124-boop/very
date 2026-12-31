@@ -5714,6 +5714,7 @@ def _ports_update(fn):
     try:
         out = fn(_ports_mock()) if data.MOCK else _ports_remote().update(fn)
         _ports_load.clear()
+        swr_clear("wb_ports")                               # 관심종목 차트의 매수·매도 표시도 새 장부로
         return out, ""
     except ports.StoreError as e:
         return None, str(e)
@@ -15325,8 +15326,42 @@ def _wb_f(v, d: int = 2):
         return None
 
 
+def _wb_trades() -> tuple[dict, bool]:
+    """👥 포트폴리오 매매를 관심종목 차트에 찍을 모양으로(잠금을 푼 화면에만 보내요).
+    → ({코드: {"tr": [[yyyymmdd, 'b'|'s', 가격, 수량, 사람]], "avg": [[사람, 평단, 수량]]}}, 두 사람 이상인지)"""
+    try:
+        if data.MOCK:
+            store = _ports_mock()
+        elif _secret("GITHUB_TOKEN"):
+            store = swr(("wb_ports",), 20, lambda: _ports_remote().load()[0], empty=None)
+        else:
+            store = None
+    except Exception as e:  # noqa: BLE001 — 장부를 못 열어도 차트는 그대로
+        _log_tab_err("관심종목 차트 매매 표시", e)
+        store = None
+    if not store or not store.get("trades"):
+        return {}, False
+    out: dict = {}
+    for tr in store["trades"]:
+        try:
+            d = int(str(tr["date"])[:10].replace("-", ""))
+            out.setdefault(str(tr["code"]), {"tr": [], "avg": []})["tr"].append(
+                [d, "b" if tr["side"] == "buy" else "s", round(float(tr["price"]), 2), int(tr["qty"]), str(tr["who"])])
+        except (KeyError, TypeError, ValueError):
+            continue
+    people = sorted({str(tr.get("who")) for tr in store["trades"]})
+    for who in people:
+        for code, x in ports.entries(store, who).items():
+            if x["qty"] > 0 and code in out:
+                out[code]["avg"].append([who, round(float(x["avg"]), 2), int(x["qty"])])
+    for v in out.values():
+        v["tr"].sort(key=lambda r: r[0])
+    return out, len(people) > 1
+
+
 def _wb_payload(df: pd.DataFrame, rows: list[dict], news: dict, locked: bool) -> dict:
     ss = st.session_state
+    trd, trw = _wb_trades() if not locked else ({}, False)
     try:
         cache = st.session_state[WB_KEY].cache
     except Exception:  # noqa: BLE001
@@ -15361,7 +15396,8 @@ def _wb_payload(df: pd.DataFrame, rows: list[dict], news: dict, locked: bool) ->
             "to_hi": _wb_f(r["to_hi"]), "m1": _wb_f(r["m1"]), "m3": _wb_f(r["m3"]), "ma60": _wb_f(r["ma60"]), "rs": _wb_f(r["rs"], 0), "pace": _wb_f(r["pace"]),
             "f5": _wb_f(r["f5"], 1), "new": bool(r["new"]), "spark": [v for v in (_wb_f(v, 1) for v in r["spark"]) if v is not None], "tail": tail,
             "news": [{"t": x["title"], "u": x["url"], "s": x["source"], "tm": x["time"]} for x in pick], "ai": ai or [],
-            "newsState": "ok" if items else ("none" if code in news else "wait"), "flow": homeboard.flow_lines(r["flow"], r["fs"])})
+            "newsState": "ok" if items else ("none" if code in news else "wait"), "flow": homeboard.flow_lines(r["flow"], r["fs"]),
+            **({"tr": trd[code]["tr"], "avg": trd[code]["avg"], "trw": trw} if code in trd else {})})
     idx = _wb_index(df)
     msg = ss.pop("wl_wb_msg", None)
     res = _WL_SAVE.get("res")

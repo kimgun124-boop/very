@@ -128,11 +128,23 @@ _CSS = r"""
 .lg b{font-weight:700;color:var(--k)}
 .cmsg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--sb);font-size:.92rem;z-index:1;background:#fff}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem;margin-top:.8rem}
+.trl{margin-top:.75rem}.trl:empty{display:none}
+.trl h5{margin:0 0 .4rem;font-size:.98rem;font-weight:800}.trl h5 small{font-weight:600;color:var(--sb);font-size:.78rem;margin-left:.35rem}
+.trl .lk{font-size:.85rem;color:var(--sb);background:#F8F9FC;border-radius:10px;padding:.5rem .75rem}
+.trr{display:flex;flex-direction:column;gap:.3rem;max-height:236px;overflow:auto}
+.wb .tri{display:flex;align-items:center;gap:.55rem;padding:.45rem .7rem;border-radius:10px;background:#F8F9FC;text-align:left;font-size:.93rem;font-variant-numeric:tabular-nums;width:100%;border-left:4px solid transparent}
+.wb .tri:hover,.wb .tri.on{background:#EEF0F6}.wb .tri.b{border-left-color:var(--up)}.wb .tri.s{border-left-color:var(--dn)}
+.tri .dt{font-weight:800;white-space:nowrap}.tri .dt small{font-weight:600;color:var(--sb);margin-left:.15rem}
+.tri .sd{font-size:.78rem;font-weight:800;border-radius:5px;padding:.05rem .45rem;white-space:nowrap}.tri.b .sd{background:#FDECEC;color:var(--up)}.tri.s .sd{background:#EAF1FB;color:var(--dn)}
+.tri .w{color:var(--sb);font-weight:700;white-space:nowrap}.tri b{font-weight:800;white-space:nowrap}.tri .am{margin-left:auto;color:var(--sb);font-size:.84rem;white-space:nowrap}
+.lg .lt{font-weight:800}.lg .lt.b{color:var(--up)}.lg .lt.s{color:var(--dn)}
+.ma .mk{width:auto!important;height:auto!important;background:none!important;font-style:normal;font-size:.78rem;line-height:1}.ma .mk.b{color:var(--up)}.ma .mk.s{color:var(--dn)}
 .s3{background:#F8F9FC;border-radius:12px;padding:.75rem .9rem;min-width:0}
 .s3 h5{margin:0 0 .35rem;font-size:.98rem;font-weight:800}
 .s3 h5 small{font-weight:600;color:var(--sb);font-size:.78rem;margin-left:.35rem}
 .s3 ol{margin:0;padding-left:1.1rem}
 .s3 li{font-size:.95rem;line-height:1.5;margin:0 0 .25rem;overflow-wrap:anywhere}
+@media(max-width:640px){.wb .tri{flex-wrap:wrap;gap:.2rem .45rem;font-size:.9rem}.tri .am{margin-left:0}.trr{max-height:320px}}
 .s3 li::marker{color:var(--p);font-weight:800}
 .s3 a{color:var(--k);text-decoration:none}.s3 a:hover{color:var(--pi);text-decoration:underline}
 .s3 li small{display:block;color:var(--sb);font-size:.8rem}
@@ -316,7 +328,9 @@ function make(root, c0) {
     det.innerHTML = `<div class="dh" id="dh"></div><div class="fx" id="fx"></div>
       <div class="tb"><div class="seg" id="tfs"></div><div class="seg" id="ps"></div><div class="ma" id="mal"></div></div>
       <div class="cwrap"><div class="lg" id="lg"></div><div class="cv" id="cv"></div><div class="cmsg" id="cmsg">차트를 불러오는 중…</div></div>
+      <div class="trl" id="trl"></div>
       <div class="two" id="two"></div>`;
+    det.querySelector('#trl').onclick = e => { const b = e.target.closest('[data-d]'); if (b) goTrade(+b.dataset.d, b); };
     det.querySelector('#tfs').innerHTML = Object.keys(MAS).map(k => `<button data-tf="${k}">${k}</button>`).join('');
     det.querySelector('#ps').innerHTML = PERIODS.map(p => `<button data-p="${p[0]}">${p[0]}</button>`).join('');
     det.querySelector('#tfs').onclick = e => { const b = e.target.closest('[data-tf]'); if (!b) return; tf = b.dataset.tf; save('tf', tf); paintChart(false); markSeg(); };
@@ -414,13 +428,51 @@ function make(root, c0) {
     chart.subscribeCrosshairMove(p => { if (!p || !p.time) { legend(); return; } legend(idxOf.get(p.time.year * 10000 + p.time.month * 100 + p.time.day)); });
     return true;
   }
-  let hiLine = null;
+  let hiLine = null, avgLines = [], trWho = false;
+  const trAt = new Map();                                    // 봉 번호 → 그 봉에 든 우리 매매
+  const fd = d => { const x = String(d); return `${x.slice(0,4)}.${x.slice(4,6)}.${x.slice(6)}`; };
+  const dow = d => '일월화수목금토'[new Date(Date.UTC(Math.floor(d/10000), Math.floor(d/100)%100-1, d%100)).getUTCDay()];
+  const amt = v => v >= 1e8 ? (v/1e8).toFixed(v >= 1e10 ? 0 : 1) + '억' : v >= 1e4 ? Math.round(v/1e4).toLocaleString('ko-KR') + '만원' : Math.round(v).toLocaleString('ko-KR') + '원';
+  function barAt(b, d) { let lo = 0, hi = b.length - 1, r = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (b[m].t <= d) { r = m; lo = m + 1; } else hi = m - 1; } return r; }
+  // 👥 포트폴리오 매수·매도를 차트에(▲ 매수 · ▼ 매도, 글에 날짜) + 평단선 + 아래 목록(누르면 그날로)
+  function paintTrades(s, S) {
+    const T = (s.tr || []).slice().sort((a, b) => a[0] - b[0]);
+    trWho = !!s.trw; trAt.clear();
+    const mk = [], narrow = phone || (det.querySelector('#cv').clientWidth || 999) < 560;
+    for (const r of T) {
+      const i = barAt(S.b, r[0]); if (i < 0) continue;
+      if (!trAt.has(i)) trAt.set(i, []); trAt.get(i).push(r);
+      mk.push({time: ymd(S.b[i].t), position: r[1] === 'b' ? 'belowBar' : 'aboveBar', color: r[1] === 'b' ? UPC : DNC, shape: r[1] === 'b' ? 'arrowUp' : 'arrowDown',
+               text: narrow ? fd(r[0]).slice(5).replace('.', '/')                 // 휴대폰은 좁아서 날짜만(누가·몇 주는 아래 목록과 위 글자에)
+                 : (trWho ? r[4] + ' ' : '') + fd(r[0]).slice(5).replace('.', '/') + ' ' + (r[1] === 'b' ? '매수' : '매도') + ' ' + r[3].toLocaleString('ko-KR') + '주'});
+    }
+    try { cs.setMarkers(mk); } catch (e) {}
+    avgLines.forEach(l => { try { cs.removePriceLine(l); } catch (e) {} }); avgLines = [];
+    for (const [w, a, q] of (s.avg || [])) if (num(a)) avgLines.push(cs.createPriceLine({price: a, color: '#7C3AED', lineWidth: 1, lineStyle: 1, axisLabelVisible: true,
+      title: (trWho ? w + ' ' : '') + '평단 ' + q.toLocaleString('ko-KR') + '주'}));
+    const box = det.querySelector('#trl');
+    if (!T.length) { box.innerHTML = !editable ? '<div class="lk">🔒 잠금을 풀면 👥 포트폴리오에 적은 매수·매도가 이 차트에 날짜와 함께 표시돼요.</div>' : ''; return; }
+    const far = T.filter(r => barAt(S.b, r[0]) < 0).length;
+    box.innerHTML = `<h5>우리 매매 기록 ${T.length}건<small>👥 포트폴리오에 적은 매수·매도 · 누르면 차트가 그날로 가요${far ? ` · ${far}건은 차트보다 오래전` : ''}</small></h5><div class="trr">`
+      + T.slice().reverse().map(r => `<button class="tri ${r[1]}" data-d="${r[0]}"><span class="dt">${fd(r[0])}<small>(${dow(r[0])})</small></span>`
+        + `<span class="sd">${r[1] === 'b' ? '매수' : '매도'}</span>${trWho ? `<span class="w">${esc(r[4])}</span>` : ''}`
+        + `<b>${px(r[2])}원 × ${r[3].toLocaleString('ko-KR')}주</b><span class="am">${amt(r[2] * r[3])}</span></button>`).join('') + '</div>';
+  }
+  function goTrade(d, btn) {                                 // 목록에서 누른 날을 차트 가운데로
+    if (!chart || !cdata) return;
+    const i = barAt(cdata.b, d); if (i < 0) return;
+    const r = chart.timeScale().getVisibleLogicalRange(); const span = r ? Math.max(30, r.to - r.from) : 120;
+    chart.timeScale().setVisibleLogicalRange({from: i - span * 0.6, to: i + span * 0.4});
+    legend(i);
+    det.querySelectorAll('.tri.on').forEach(e => e.classList.remove('on')); if (btn) btn.classList.add('on');
+  }
   function legend(i) {
     const lg = det.querySelector('#lg'); const S = cdata; if (!S || !S.b.length) { lg.innerHTML = ''; return; }
     const b = S.b; if (i == null || i < 0 || i >= b.length) i = b.length - 1;
     const x = b[i], pv = i > 0 ? b[i-1].c : x.o, ch = (x.c / pv - 1) * 100, k = ch > 0 ? 'up' : ch < 0 ? 'dn' : 'flat';
     const t = String(x.t), v = x.v >= 1e8 ? (x.v/1e8).toFixed(1) + '억' : x.v >= 1e4 ? Math.round(x.v/1e4).toLocaleString('ko-KR') + '만' : Math.round(x.v).toLocaleString('ko-KR');
-    lg.innerHTML = `<span>${t.slice(0,4)}.${t.slice(4,6)}.${t.slice(6)}</span><span>시 <b>${px(x.o)}</b></span><span>고 <b class="up">${px(x.h)}</b></span><span>저 <b class="dn">${px(x.l)}</b></span><span>종 <b class="${k}">${px(x.c)} ${pct(ch, 2)}</b></span><span>거래량 <b>${v}</b></span>`;
+    lg.innerHTML = `<span>${t.slice(0,4)}.${t.slice(4,6)}.${t.slice(6)}</span><span>시 <b>${px(x.o)}</b></span><span>고 <b class="up">${px(x.h)}</b></span><span>저 <b class="dn">${px(x.l)}</b></span><span>종 <b class="${k}">${px(x.c)} ${pct(ch, 2)}</b></span><span>거래량 <b>${v}</b></span>`
+      + (trAt.get(i) || []).map(r => `<span class="lt ${r[1]}">${trWho ? esc(r[4]) + ' ' : ''}${fd(r[0]).slice(5)} ${r[1] === 'b' ? '매수' : '매도'} ${px(r[2])}원×${r[3].toLocaleString('ko-KR')}주</span>`).join('');
   }
   function setView() {
     if (!chart || !cdata || !cdata.b.length) return;
@@ -444,7 +496,9 @@ function make(root, c0) {
     if (hiLine) { cs.removePriceLine(hiLine); hiLine = null; }
     if (num(s.hi)) hiLine = cs.createPriceLine({price: s.hi, color: '#F5A623', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '52주 고점'});
     idxOf.clear(); S.b.forEach((x, i) => idxOf.set(x.t, i));
-    det.querySelector('#mal').innerHTML = MAS[tf].map(([n, lab], i) => `<span><i style="background:${MACOL[i]}"></i>${lab}</span>`).join('') + (num(s.hi) ? '<span><i style="background:none;height:0;border-top:2px dashed #F5A623"></i>52주 고점</span>' : '');
+    paintTrades(s, S);
+    det.querySelector('#mal').innerHTML = MAS[tf].map(([n, lab], i) => `<span><i style="background:${MACOL[i]}"></i>${lab}</span>`).join('') + (num(s.hi) ? '<span><i style="background:none;height:0;border-top:2px dashed #F5A623"></i>52주 고점</span>' : '')
+      + (trAt.size ? '<span><i class="mk b">▲</i>우리 매수</span><span><i class="mk s">▼</i>우리 매도</span>' : '') + ((s.avg || []).length ? '<span><i style="background:none;height:0;border-top:2px dotted #7C3AED"></i>우리 평단</span>' : '');
     if (keep) chart.timeScale().setVisibleLogicalRange(keep); else setView();
     legend();
   }
