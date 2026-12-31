@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 import pandas as pd
 import requests
 
-HOMEBOARD_VERSION = "2026-12-31-h2"
+HOMEBOARD_VERSION = "2026-12-31-h3"
 KST = timezone(timedelta(hours=9))
 WATCH_NAME = "user_watch.json"
 WATCH_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), WATCH_NAME)
@@ -30,7 +30,8 @@ DEFAULT_CHANNELS = [{"id": "HANAStrategy", "name": "하나증권 투자전략"},
                     {"id": "butterdaddy", "name": "버터대디"},
                     {"id": "mimi_ATH", "name": "미미의 신고가"},
                     {"id": "one_going", "name": "요약하는 고잉"},
-                    {"id": "kimcharger", "name": "김찰저"}]
+                    {"id": "kimcharger", "name": "김찰저"},
+                    {"id": "good_trader_x100", "name": "굿트레이더"}]
 DEFAULT_STOCKS = [{"code": "437730", "name": "삼현", "sector": "로봇"},
                   {"code": "468530", "name": "프로티나", "sector": "바이오·헬스케어"}]
 
