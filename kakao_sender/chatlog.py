@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 
 _HEAD = re.compile(r"^\[(?P<who>.+?)\] \[(?P<clock>(?:오전|오후|AM|PM)?\s*\d{1,2}:\d{2}(?:\s*(?:AM|PM))?)\] ?(?P<text>.*)$")
 _DATE = re.compile(r"^-*\s*(\d{4})년 (\d{1,2})월 (\d{1,2})일(?: [월화수목금토일]요일)?\s*-*$")
@@ -52,6 +53,20 @@ def new_messages(prev: list, cur: list[dict]) -> list[dict] | None:
     if len(prev) == 1 and prev[0] in ks:
         return cur[len(ks) - ks[::-1].index(prev[0]):]
     return None
+
+
+def age_min(m: dict, now: datetime) -> float | None:
+    """글이 올라온 지 몇 분 됐는지. 시각을 못 읽으면 None."""
+    t = re.search(r"(\d{1,2}):(\d{2})", m["clock"])
+    if not t or not m["date"]:
+        return None
+    h, ap = int(t[1]), m["clock"].upper()
+    if "오후" in ap or "PM" in ap:
+        h = h % 12 + 12
+    elif "오전" in ap or "AM" in ap:
+        h %= 12
+    at = datetime.strptime(m["date"], "%Y-%m-%d").replace(hour=h, minute=int(t[2]))
+    return (now.replace(tzinfo=None) - at).total_seconds() / 60
 
 
 def tail(cur: list[dict], n: int = 12) -> list:

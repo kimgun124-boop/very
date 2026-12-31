@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 from cryptography.fernet import Fernet, InvalidToken
 
-PORTS_VERSION = "2026-12-30-p4"
+PORTS_VERSION = "2026-12-31-p5"
 KST = timezone(timedelta(hours=9))
 REPO, BRANCH, PATH = "kimgun124-boop/very", "ports", "user_ports.json"
 BASE_STOP, TARGET_R, BE_R = 8.0, 3.0, 2.0
@@ -136,6 +136,61 @@ def norm(s: str) -> str:
     return re.sub(r"[\s()·.&-]", "", s or "").upper()
 
 
+# 네이버가 막힌 곳(학교·회사 인터넷)의 카톡봇용: 아침마다 GitHub에 올라가는 전 종목 묶음으로 대신해요.
+# 보드 앱은 메모리를 아끼려고 쓰지 않아요(USE_PACK = False 그대로).
+USE_PACK = False
+PACK_URL = f"https://raw.githubusercontent.com/{REPO}/warm/scan.npz"
+_PACK: dict = {}
+pack_thru = ""                      # 방금 답장이 묶음 값을 썼으면 그 묶음의 마지막 날짜(답장에 밝히려고)
+
+
+def _pack() -> dict:
+    """{names: [(코드, 이름)], at: {코드: 순서}, thru, 배열들}. 6시간마다 새로 받고, 못 받으면 {}."""
+    if _PACK and time.time() - _PACK["got"] < 6 * 3600:
+        return _PACK
+    try:
+        import io
+
+        import numpy as np
+        r = requests.get(PACK_URL, headers={"Cache-Control": "no-cache"}, timeout=60)
+        r.raise_for_status()
+        z = np.load(io.BytesIO(r.content), allow_pickle=False)
+        new = {"names": [(u["code"], u["name"]) for u in json.loads(str(z["uni"]))],
+               "at": {c: i for i, c in enumerate(z["codes"].tolist())}, "thru": json.loads(str(z["meta"]))["thru"],
+               **{k: z[k] for k in ("offs", "dates", "high", "low", "close")}, "got": time.time()}
+        _PACK.clear()
+        _PACK.update(new)
+    except Exception:  # noqa: BLE001 — 못 받으면 받아 둔 것이라도(없으면 빈 것)
+        pass
+    return _PACK
+
+
+def _pack_search(name: str) -> list[tuple[str, str]]:
+    global pack_thru
+    p, q = _pack() if USE_PACK else {}, norm(name)
+    if not p or not q:
+        return []
+    pack_thru = p["thru"]
+    same = [x for x in p["names"] if q in (x[0], norm(x[1]))]
+    return same or [x for x in p["names"] if q in norm(x[1])][:10]
+
+
+def _pack_bars(code: str, count: int) -> list[dict]:
+    global pack_thru
+    p = _pack() if USE_PACK else {}
+    i = p["at"].get(code) if p else None
+    if i is None:
+        return []
+    pack_thru = p["thru"]
+    a, b = int(p["offs"][i]), int(p["offs"][i + 1])
+    day0 = datetime(1970, 1, 1)
+    out = []
+    for d, h, l, c in zip(*(p[k][max(a, b - count):b].tolist() for k in ("dates", "high", "low", "close"))):
+        if c > 0:
+            out.append({"d": (day0 + timedelta(days=d)).strftime("%Y-%m-%d"), "h": h or c, "l": l or c, "c": c})
+    return out
+
+
 def search(name: str) -> list[tuple[str, str]]:
     """네이버 자동완성 → [(코드, 이름)] 국내 종목만."""
     out: list[tuple[str, str]] = []
@@ -162,6 +217,9 @@ def search(name: str) -> list[tuple[str, str]]:
         if out:
             return out
     if err:
+        out = _pack_search(name)
+        if out or (USE_PACK and _PACK):
+            return out
         raise StoreError("네이버 종목 검색이 안 돼요. 잠시 뒤 다시 적어 주세요")
     return out
 
@@ -177,9 +235,9 @@ def fetch_bars(code: str, count: int = 400) -> list[dict]:
             h, l, c = float(h or 0), float(l or 0), float(c or 0)
             if c > 0:
                 out.append({"d": f"{d[:4]}-{d[4:6]}-{d[6:8]}", "h": h or c, "l": l or c, "c": c})
-        return out
+        return out or _pack_bars(code, count)
     except (requests.RequestException, ValueError):
-        return []
+        return _pack_bars(code, count)
 
 
 def atr20(bars: list[dict], upto: str) -> float | None:
@@ -563,6 +621,7 @@ def handle(remote, people: dict, sender: str, text: str, date: str, clock: str,
             for i in range(len(store["trades"]) - 1, -1, -1):
                 if store["trades"][i]["who"] == who:
                     store["undone"] = (store["undone"] + [mid])[-200:]
+                    _done(store, [store["trades"][i]["id"]])
                     return store["trades"].pop(i)
             return False
         t = remote.update(undo)
@@ -587,13 +646,26 @@ def handle(remote, people: dict, sender: str, text: str, date: str, clock: str,
         return f"{BOT} {name} 현재가 {won(last)}와 차이가 커요. 맞으면 끝에 '확인'을 붙여 다시 적어 주세요"
     trade = {"id": mid, "date": date, "time": clock, "who": who, "side": cmd["side"], "code": code, "name": name,
              "price": cmd["price"], "qty": cmd["qty"], "atr": atr20(bars, date), "by": sender, "src": "카톡"}
-    r = remote.update(lambda s: add_trade(s, trade))
+
+    def put(store):
+        if mid in store.get("done", []):              # 다른 PC의 봇이 이미 처리한 글(그 뒤 취소·삭제했어도 다시 적지 않아요)
+            return None
+        got = add_trade(store, trade)
+        if isinstance(got, tuple):
+            _done(store, [mid])
+        return got
+    r = remote.update(put)
     if r is None:
         return None                                   # 이미 적은 글
     if isinstance(r, str):
         return f"{BOT} {r}"
     before, after = r
     return trade_text(trade, position(after, bars), position(before, bars))
+
+
+def _done(store: dict, ids) -> None:
+    old = store.get("done", [])
+    store["done"] = (old + [i for i in ids if i not in old])[-1000:]
 
 
 def add_trade(store: dict, t: dict) -> tuple[list, list] | str | None:
@@ -632,6 +704,7 @@ def apply_edits(store: dict, who: str, edits: dict[str, dict], adds: list[dict],
     if len(store["trades"]) - len(old) + len(new) > MAX_TRADES:
         return "장부가 가득 찼어요"
     if new != old:
+        _done(store, sorted(dels))
         store.setdefault("undo_edit", {})[who] = {"old": old, "after": [t["id"] for t in new]}
         store["trades"] = [t for t in store["trades"] if t["who"] != who] + new
     return None

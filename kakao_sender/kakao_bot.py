@@ -35,11 +35,19 @@ import win32gui
 import win32process
 import win32ui
 
+try:                                                   # 학교·회사 보안 프로그램의 인증서도 윈도우가 믿으면 같이 믿어요
+    import truststore
+    truststore.inject_into_ssl()
+except Exception:  # noqa: BLE001
+    pass
+
 import chatlog
 import kakao_send as ks
 import ports
 
-VERSION = "2026-12-30e"
+ports.USE_PACK = True                                  # 네이버가 막힌 PC에서는 아침 묶음으로 종목·일봉을 찾아요
+
+VERSION = "2026-12-31a"
 CONF, STATE = os.path.join(HERE, "bot_config.json"), os.path.join(HERE, "bot_state.json")
 ks.LOG = os.path.join(HERE, "kakao_bot.log")
 log = ks.log
@@ -47,6 +55,7 @@ TASK = "ValueChainBoard_KakaoBot"
 POLL = 3                                               # 몇 초마다 방 화면이 바뀌었는지 볼지
 FORCE = 60                                             # 화면을 못 찍을 때는 이 간격으로만 읽어요
 RECHECK = 600                                          # 화면이 그대로여도 10분에 한 번은 읽어요(놓친 글 확인)
+ASK_OLD = 10                                           # 이보다 오래된(분) "포트"·"도움말"에는 뒤늦게 답하지 않아요(다른 PC가 이미 답했을 수 있음)
 MAX_BATCH = 20                                         # 한 번에 처리할 새 글 수(꺼져 있던 사이 쌓인 글 포함)
 
 
@@ -133,6 +142,9 @@ def setup() -> int:
             r = ports.Remote(tok, olds)
 
             def put(store):
+                for n, v in c["people"].items():            # 다른 PC에서 정한 카톡 이름은 그대로 물려받아요
+                    if not v.get("aliases"):
+                        v["aliases"] = (store["people"].get(n) or {}).get("aliases") or []
                 store["people"] = {**store["people"], **c["people"]}
                 store["saved"] = ports.now_kst().isoformat()       # 쓰기 권한까지 확인
             r.update(put)
@@ -419,7 +431,9 @@ def check() -> int:
         log(f"방 읽기 실패: {type(e).__name__}: {e}")
         ok = False
     try:
-        log(f"종목 검색 OK: {ports.search('삼성전자')[0]} · 일봉 {len(ports.fetch_bars('005930'))}개")
+        ports.pack_thru = ""
+        hit, bars = ports.search("삼성전자")[0], ports.fetch_bars("005930")
+        log(f"종목 검색 OK: {hit} · 일봉 {len(bars)}개" + (f" · 네이버가 막혀 있어 {ports.pack_thru} 종가 묶음을 써요" if ports.pack_thru else ""))
     except Exception as e:  # noqa: BLE001
         log(f"종목 검색 실패: {e}")
         ok = False
@@ -463,7 +477,11 @@ def run() -> int:
                         log(f"기준을 새로 잡았어요(글 {len(msgs)}개) — 지금부터 올라오는 글만 봐요")
                         new = []
                     st["tail"] = chatlog.tail(msgs)
-                    fresh = [m for m in new if m["date"] and ports.parse(m["text"], c["people"])]
+                    fresh = []
+                    for m in new:
+                        cmd = ports.parse(m["text"], c["people"]) if m["date"] else None
+                        if cmd and not (cmd["cmd"] in ("port", "all", "help") and (chatlog.age_min(m, ports.now_kst()) or 0) > ASK_OLD):
+                            fresh.append(m)
                     if len(fresh) > MAX_BATCH:
                         log(f"새 매매 글이 {len(fresh)}개라 최근 {MAX_BATCH}개만 처리해요")
                     todo.extend(fresh[-MAX_BATCH:])
@@ -471,12 +489,15 @@ def run() -> int:
             while todo:
                 m = todo[0]
                 try:
+                    ports.pack_thru = ""
                     ans = ports.handle(remote, c["people"], m["who"], m["text"], m["date"], m["clock"])
                 except ports.StoreError:               # 인터넷·GitHub 문제: 글을 남겨 두고 잠시 뒤 다시
                     raise
                 except Exception as e:  # noqa: BLE001 — 글 하나 때문에 봇 전체가 막히지 않게
                     log(f"처리 오류({type(e).__name__}: {e}) — {m['text']}")
                     ans = f"{ports.BOT} 이 글을 처리하다 오류가 났어요. 기록되지 않았을 수 있으니 '포트'로 확인해 주세요"
+                if ans and ports.pack_thru:
+                    ans += f"\n※ 이 PC는 네이버가 막혀 {ports.pack_thru[5:].replace('-', '/')} 종가로 계산했어요"
                 log(f"처리: {m['who']} — {m['text']} → {(ans or '대답 없음').splitlines()[0]}")
                 todo.pop(0)
                 if ans:
