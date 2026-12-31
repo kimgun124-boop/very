@@ -2165,6 +2165,7 @@ _ETF_NONUS = re.compile(r"중국|차이나|China|CSI|홍콩|항셍|HSCEI|일본|
                         r"독일|대만|인도네시아|브라질|멕시코|호주|캐나다|영국|글로벌|Global|선진국|신흥국|이머징|아시아|월드|World|ACWI|유로스탁스|STOXX|TDF|TRF|자산배분|멀티에셋|"
                         r"금현물|금선물|골드|Gold|KRX금|은선물|실버|구리|원유|WTI|천연가스|농산물|옥수수|팔라듐|백금|비트코인|이더리움|"
                         r"엔선물|엔화|유로화|위안", re.I)
+_ETF_KR_HINT = re.compile(r"코리아|Korea|한국|K-|코스피|코스닥|KRX|(?<!\d)200(?!\d)")   # 다우존스·S&P가 '지수 회사' 이름으로만 쓰인 한국 ETF
 _ETF_US_INDEX = re.compile(r"(S&P\s?500|나스닥\s?100|NASDAQ\s?100|다우존스(\s?30)?|러셀\s?(2000|1000)|토탈마켓|나스닥종합)"
                            r"(TR)?\s*(\(H\)|\(합성[^)]*\))?\s*$", re.I)
 
@@ -2175,19 +2176,23 @@ def classify_etf(name: str, tab: int | None = None) -> tuple[str, str] | None:
     n = str(name or "")
     tab = int(tab or 0)
     us = bool(_ETF_US.search(n))
+    if us and "미국" not in n and _ETF_KR_HINT.search(n):     # 예: TIGER 코리아배당다우존스, HK S&P코리아로우볼 → 한국
+        us = False
     nonus = bool(_ETF_NONUS.search(n))
-    if us and (not nonus or "미국" in n):
+    if tab in (1, 2):                    # 네이버가 '국내 시장지수·업종/테마'로 둔 건 국내(예: TIGER 중국소비테마 = 중국 소비 수혜 한국 종목)
+        region = "미국" if "미국" in n else "국내"
+    elif us and (not nonus or "미국" in n):
         region = "미국"
     elif nonus or tab in (4, 5):
         return None
     else:
         region = "국내"
-    if re.search(r"레버리지|인버스|2X|곱버스|울트라|Ultra", n, re.I):
+    if re.search(r"레버리지|인버스|2X|곱버스", n, re.I):                  # (울트라 = 미국 30년 국채 '울트라 선물', 레버리지 아님)
         kind = "레버리지·인버스"
     elif tab == 6 or re.search(r"국채|국고채|채권|회사채|통안채|단기채|크레딧|금리|(?<![A-Za-z])CD|KOFR|SOFR|머니마켓|MMF|단기자금|하이일드|"
                                r"투자등급|은행채|금융채|특수채|물가채|TIPS|국공채|종합채", n, re.I):
         kind = "채권·금리"
-    elif re.search(r"달러|엔선물|엔화|유로화|위안", n):
+    elif re.search(r"달러선물|엔선물|엔화선물|유로선물|위안선물", n):
         kind = "통화"
     elif re.search(r"커버드콜|프리미엄|타겟위클리|인컴|옵션|위클리", n):
         kind = "커버드콜·인컴"

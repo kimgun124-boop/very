@@ -235,7 +235,7 @@ if _qp_chart:
     st.session_state["main_tab_sel"] = "🕯️ 차트"       # 카드·신고가 후보에서 누르면 차트 탭으로 바로
     del st.query_params["chart"]
 
-REQUIRED = ("is_kr", "rs_leader_scan", "kt_rs", "ipo_scan", "market_of", "quote_url", "INDEXES", "fetch_index_histories", "index_summary",
+REQUIRED = ("is_kr", "fetch_etf_list", "etf_frame", "classify_etf", "rs_leader_scan", "kt_rs", "ipo_scan", "market_of", "quote_url", "INDEXES", "fetch_index_histories", "index_summary",
             "fetch_kr_shares", "fetch_fx", "format_krw", "fetch_investor_flows", "fetch_market_overview",
             "market_mood", "fetch_stock_trends", "trend_summary", "resolve_codes", "INST_DETAIL",
             "breakout_hold", "add_rs_ranks", "atr_pct", "BO_MODES",
@@ -306,7 +306,7 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "ports": ("PORTS_VERSION", "Remote", "position", "atr20", "add_trade", "summary", "curve", "findings", "apply_edits"), "bt": ("FORMAT", "load", "situation", "sit_feats"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
             "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "homeboard": ("HOMEBOARD_VERSION", "index_pos", "day_posts", "ai_stories"), "guard": ("GUARD_VERSION", "kind", "hit", "JS"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
-            "nav": ("NAV_VERSION", "2026-12-30-nav12"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-30-h1"), "ports": ("PORTS_VERSION", "2026-12-30-p4"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
+            "nav": ("NAV_VERSION", "2026-12-31-nav13"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-30-h1"), "ports": ("PORTS_VERSION", "2026-12-30-p4"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
             "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9p2m")}
 
 
@@ -16147,7 +16147,7 @@ NAV_DESC = {
     "🧪 원칙 검증": "대시보드가 대신하는 일과 내가 판단할 일 · 내 원칙의 과거 성적과 실전 성적",
     "🗺️ 테마 지도": "네이버 테마 전체의 등락·돈·신고가를 내 원칙으로 판정", "🧩 테마 쏠림": "상승 종목 · 거래대금 · 수급이 어느 테마에 몰렸나",
     "🔥 섹터 강세": "규칙을 통과한 주도섹터와 오늘 돈이 몰린 섹터 + 📅 1월 효과(1월 강세 업종 → 상반기)", "🧭 매매 판단": "국면 → 60일선 → 주도섹터 → 종목 → 리스크 순서로 지금 살지 말지",
-    "📋 리스트": "코스피·코스닥 전 종목(사이드바에서 내 보드만도 가능) — 현재가·신고가 거리·수급", "⭐ 내 종목": "내(친구) 관심종목과 포트폴리오",
+    "📋 리스트": "코스피·코스닥 전 종목(사이드바에서 내 보드만도 가능) — 현재가·신고가 거리·수급", "📦 ETF": "국내 상장 ETF 전부(한국·미국) — 오늘 흐름·52주 신고가·기간 수익률·추세", "⭐ 내 종목": "내(친구) 관심종목과 포트폴리오",
     "🕯️ 차트": "종목 검색 → 일·주·월봉 차트", "📥 리포트": "리포트를 넣으면 종목이 보드에 반영",
     "👥 포트폴리오": "두 사람 수익 비교 · 매매 분석 · 기록 고치기",
     "💼 내 보유": "보유 종목을 내 원칙으로 점검", "👀 보유 살피기": "보유 종목 실시간 수급·뉴스 + AI 판단",
@@ -16560,6 +16560,7 @@ def _make_jobs(p: dict) -> dict:
         "📉 하락장 점검": lambda: render_bear_check(df),
         "🎯 초기 매수": lambda: render_early(df, histories, quotes, fins_all),
         "🌙 종가배팅": lambda: render_zongbae(df),
+        "📦 ETF": lambda: render_etf(),
     }
     jobs["_strip"] = lambda: render_principle_strip(df, histories, quotes)
     return jobs
@@ -16804,6 +16805,258 @@ def _attach_flows(f: pd.DataFrame) -> pd.DataFrame:
 
 
 _TRENDS_BG: dict = {}
+
+
+# ─────────────────────────── 📦 국내 상장 ETF(한국·미국) ───────────────────────────
+@st.cache_resource(show_spinner=False)
+def _etf_pack() -> dict:
+    """📦 ETF 일봉 묶음(warm.py etf.npz, 아침마다 GitHub Actions가 만들어요). 하루 넘게 지나면 뒤에서 새로 받아요."""
+    box = {"ready": threading.Event(), "arr": {}, "uni": [], "meta": {}, "t": 0.0, "loaded": 0.0, "error": None, "busy": False}
+    _etf_pack_load(box)
+    return box
+
+
+def _etf_pack_load(box: dict) -> None:
+    if box["busy"]:
+        return
+    box["busy"] = True
+
+    def run():
+        try:
+            if data.MOCK and not os.environ.get("WARM_FORCE"):
+                got = {"error": "꺼짐"}
+            else:
+                got = warm_mod.load_etf() if hasattr(warm_mod, "load_etf") else {"error": "옛 warm.py"}
+            if got.get("arr"):
+                meta = got.get("meta") or {}
+                box.update(arr=got["arr"], uni=got.get("uni") or [], meta=meta, t=float(meta.get("built") or 0), error=None)
+            else:
+                box["error"] = got.get("error") or "비어 있음"
+        except Exception as exc:  # noqa: BLE001
+            box["error"] = repr(exc)[:200]
+        finally:
+            box["loaded"] = time.time()
+            box["busy"] = False
+            box["ready"].set()
+    threading.Thread(target=run, daemon=True, name="etf-pack").start()
+
+
+def _etf_arrays() -> dict:
+    """ETF 일봉 + 오늘 아침 뒤로 붙은 봉 없이 그대로(오늘 값은 실시간 시세로 붙여요)."""
+    box = _etf_pack()
+    box["ready"].wait(0 if box["arr"] else 12)
+    if time.time() - box["loaded"] > 6 * 3600 and time.time() - box["t"] > 20 * 3600:
+        _etf_pack_load(box)                  # 새 아침 묶음이 나왔을 시간이면 뒤에서 다시
+    return box
+
+
+def load_etf_items() -> tuple[list[dict], str]:
+    """ETF 목록(실시간 네이버 ETF 목록 · 1분마다) → 못 받으면 아침 묶음의 목록."""
+    live = swr(("etf_list", "v1"), 60, lambda: data.fetch_etf_list()[0], first_wait=False, empty=None)
+    if live:
+        return live, "live"
+    box = _etf_arrays()
+    return [dict(x) for x in box["uni"]], "pack"
+
+
+def load_etf_quotes(codes: tuple[str, ...]) -> dict:
+    return swr(("etf_quotes", codes), 30, lambda: data.fetch_quotes(codes)[0], "ETF 시세를 받는 중이에요.", empty={}) or {}
+
+
+ETF_CALM = {"채권·금리", "통화"}
+ETF_SORTS = {"거래대금 많은 순": ("value", False), "오늘 많이 오른 순": ("chg", False), "오늘 많이 내린 순": ("chg", True),
+             "신고가 가까운 순": ("to_high", True), "1개월 수익률": ("r1m", False), "3개월 수익률": ("r3m", False),
+             "6개월 수익률": ("r6m", False), "1년 수익률": ("r1y", False), "순자산 큰 순": ("aum", False), "거래량 평소 대비": ("vol_x", False)}
+
+
+def _etf_frame() -> tuple[pd.DataFrame, dict]:
+    items, src = load_etf_items()
+    box = _etf_arrays()
+    if not items:
+        return pd.DataFrame(), {"src": src, "box": box}
+    codes = tuple(sorted({x["code"] for x in items}))
+    quotes = load_etf_quotes(codes)
+    f = data.etf_frame(items, box["arr"], quotes)
+    return f, {"src": src, "box": box, "quotes": quotes}
+
+
+def _etf_groups_html(f: pd.DataFrame) -> str:
+    rows = []
+    for (reg, kind), g in f.groupby(["region", "kind"], sort=False):
+        chg = pd.to_numeric(g["chg"], errors="coerce")
+        up, dn = int((chg > 0).sum()), int((chg < 0).sum())
+        a20 = g["above20"].dropna()
+        nh = int((g["new_high"] == True).sum())  # noqa: E712
+        val = pd.to_numeric(g["value"], errors="coerce").sum()
+        m = chg.mean()
+        rows.append((reg, kind, len(g), m, up, dn, (a20.mean() * 100) if len(a20) else None, nh, val))
+    order = {k: i for i, k in enumerate(data.ETF_KINDS)}
+    rows.sort(key=lambda r: (0 if r[0] == "국내" else 1, order.get(r[1], 99)))
+    col = lambda v: UP if (v or 0) > 0 else (DOWN if (v or 0) < 0 else "#51616C")  # noqa: E731
+    body = "".join(
+        f'<tr><td><b>{reg}</b> · {kind}</td><td>{n:,}</td>'
+        f'<td style="color:{col(m)};font-weight:700">{"-" if m != m else f"{m:+.2f}%"}</td>'
+        f'<td><span style="color:{UP}">{up}</span> / <span style="color:{DOWN}">{dn}</span></td>'
+        f'<td>{"-" if a is None else f"{a:.0f}%"}</td><td style="color:{UP if nh else "#51616C"};font-weight:{700 if nh else 400}">{nh}</td>'
+        f'<td>{val:,.0f}</td></tr>'
+        for reg, kind, n, m, up, dn, a, nh, val in rows)
+    return ('<div class="lb-w"><table class="lb-t etf-g"><tr><th>구분</th><th>개수</th><th>오늘 평균</th><th>오른 / 내린</th>'
+            '<th>20일선 위</th><th>오늘 52주 신고가</th><th>거래대금(억)</th></tr>' + body + '</table></div>')
+
+
+def _pct_style(v):
+    if v is None or pd.isna(v):
+        return ""
+    return f"color: {UP if v > 0 else (DOWN if v < 0 else '#51616C')}"
+
+
+def render_etf():
+    """📦 국내 상장 ETF 전부(한국·미국): 오늘 흐름 · 52주 신고가 · 기간 수익률 · 추세. 줄을 누르면 아래에 차트."""
+    _render_etf()
+
+
+@st.fragment
+def _render_etf():
+    f, info = _etf_frame()
+    box = info.get("box") or {}
+    if f.empty:
+        st.info("ETF 목록을 받는 중이에요. 잠시 뒤 다시 열어 주세요." + (f" ({box.get('error')})" if box.get("error") else ""))
+        return
+    kr, us = f[f["region"] == "국내"], f[f["region"] == "미국"]
+    eq = f[~f["kind"].isin(ETF_CALM)]        # 주식형만(채권·금리·통화는 매일 조금씩 올라 신고가가 흔해요)
+    ekr, eus = eq[eq["region"] == "국내"], eq[eq["region"] == "미국"]
+    nh_today = int((eq["new_high"] == True).sum())  # noqa: E712
+    near = int((pd.to_numeric(eq["to_high"], errors="coerce") <= 5).sum())
+    a20 = eq["above20"].dropna()
+    al = eq["aligned"].dropna()
+    st.markdown("<style>@media (max-width: 640px){"
+                ".stApp .st-key-etf_kpis [data-testid='stHorizontalBlock']{display:grid!important;grid-template-columns:1fr 1fr;gap:.45rem!important}"
+                ".stApp .st-key-etf_kpis [data-testid='stColumn']{width:100%!important;min-width:0!important}"
+                ".stApp .st-key-etf_kpis [data-testid='stColumn']:first-child{grid-column:1/-1}"
+                ".stApp .st-key-etf_kpis [data-testid='stMetric']{padding:.55rem .7rem!important}"
+                ".stApp .st-key-etf_kpis [data-testid='stMetricValue']{font-size:1.25rem!important}"
+                ".stApp .st-key-etf_kpis [data-testid='stMetricLabel'] p{font-size:.74rem!important}"
+                ".stApp .st-key-etf_kpis [data-testid='stMetricDelta']{font-size:.72rem!important}}</style>", unsafe_allow_html=True)
+    with st.container(key="etf_kpis"):
+        c1, c2, c3, c4, c5 = st.columns(5)
+        c1.metric("국내 상장 ETF", f"{len(f):,}", f"한국 {len(kr):,} · 미국 {len(us):,}", delta_color="off")
+        c2.metric("오늘 52주 신고가(주식형)", f"{nh_today:,}",
+                  " · ".join(f"{r} {int((g['new_high'] == True).sum())}" for r, g in (("한국", ekr), ("미국", eus))), delta_color="off")  # noqa: E712
+        c3.metric("신고가 5% 안(주식형)", f"{near:,}")
+        c4.metric("20일선 위(주식형)", f"{a20.mean() * 100:.0f}%" if len(a20) else "-",
+                  " · ".join(f"{r} {g['above20'].dropna().mean() * 100:.0f}%" for r, g in (("한국", ekr), ("미국", eus)) if g["above20"].notna().any()),
+                  delta_color="off")
+        c5.metric("정배열(주식형)", f"{int(al.sum()):,}" if len(al) else "-", "20>60>120일선", delta_color="off")
+    with st.expander("구분별 오늘 흐름", expanded=not _phone()):
+        st.markdown("<style>.etf-g{width:100%;border-collapse:collapse;font-size:.88rem;font-variant-numeric:tabular-nums}"
+                    ".etf-g th{color:var(--sub,#6B7280);font-weight:700;text-align:right;padding:.4rem .6rem;border-bottom:1px solid #E5E7EB;white-space:nowrap}"
+                    ".etf-g td{text-align:right;padding:.38rem .6rem;border-bottom:1px solid #F1F2F6;white-space:nowrap}"
+                    ".etf-g th:first-child,.etf-g td:first-child{text-align:left}.lb-w{overflow-x:auto}</style>"
+                    + _etf_groups_html(f), unsafe_allow_html=True)
+
+    with st.container(key="etf_ctl"):
+        c1, c2, c3 = st.columns([1.1, 1.3, 1.2])
+        reg = c1.segmented_control("지역", ["전체", "국내", "미국"], default="전체", key="etf_reg", width="stretch") or "전체"
+        quick = c2.segmented_control("빠른 보기", ["전체", "오늘 신고가", "신고가 5% 안", "정배열", "20일선 아래"], default="전체",
+                                     key="etf_quick", width="stretch") or "전체"
+        sort_by = c3.selectbox("정렬", list(ETF_SORTS), key="etf_sort")
+        c4, c5, c6 = st.columns([2.4, 1.2, 1.1])
+        kinds = c4.pills("종류(여러 개 고를 수 있어요 · 안 고르면 전부)", data.ETF_KINDS, selection_mode="multi", key="etf_kinds")
+        aum = c5.selectbox("순자산", ["전체", "100억↑", "500억↑", "1,000억↑", "1조↑"], key="etf_aum")
+        qtext = c6.text_input("검색", placeholder="반도체, 나스닥, 069500", key="etf_q")
+    g = f
+    if reg != "전체":
+        g = g[g["region"] == reg]
+    if kinds:
+        g = g[g["kind"].isin(kinds)]
+    lim = {"100억↑": 100, "500억↑": 500, "1,000억↑": 1000, "1조↑": 10000}.get(aum)
+    if lim:
+        g = g[pd.to_numeric(g["aum"], errors="coerce") >= lim]
+    if quick != "전체" and not (set(kinds or []) & ETF_CALM):
+        g = g[~g["kind"].isin(ETF_CALM)]        # 신고가·추세로 거를 때는 주식형만(채권·금리·통화는 종류에서 직접 고르면 나와요)
+    if quick == "오늘 신고가":
+        g = g[g["new_high"] == True]  # noqa: E712
+    elif quick == "신고가 5% 안":
+        g = g[pd.to_numeric(g["to_high"], errors="coerce") <= 5]
+    elif quick == "정배열":
+        g = g[g["aligned"] == True]  # noqa: E712
+    elif quick == "20일선 아래":
+        g = g[g["above20"] == False]  # noqa: E712
+    if qtext:
+        ql = qtext.strip().lower()
+        g = g[g["name"].str.lower().str.contains(re.escape(ql), na=False) | g["code"].str.lower().str.startswith(ql)]
+    col, asc = ETF_SORTS[sort_by]
+    g = g.assign(_k=pd.to_numeric(g[col], errors="coerce")).sort_values("_k", ascending=asc, na_position="last").drop(columns="_k")
+    if g.empty:
+        st.info("조건에 맞는 ETF가 없어요. 조건을 넓혀 보세요.")
+        return
+    size = 100
+    pages = max(1, -(-len(g) // size))
+    if pages > 1:
+        page = st.number_input(f"쪽 (조건에 맞는 {len(g):,}개 · {pages}쪽)", 1, pages, 1, key="etf_page")
+        g = g.iloc[(page - 1) * size: page * size]
+
+    def hi_text(r):
+        if r["new_high"] == True:  # noqa: E712
+            return "🔥 오늘"
+        d = r["days_since_high"]
+        return None if d is None or pd.isna(d) else (f"{int(d)}일 전" if d <= 20 else None)
+    view = pd.DataFrame({
+        "이름": g["name"], "코드": g["code"], "구분": g["region"] + " · " + g["kind"], "현재가": g["price"], "등락률": g["chg"],
+        "거래대금(억)": g["value"], "순자산(억)": g["aum"], "신고가까지": g["to_high"], "52주 신고가": g.apply(hi_text, axis=1),
+        "1주": g["r1w"], "1개월": g["r1m"], "3개월": g["r3m"], "6개월": g["r6m"], "1년": g["r1y"],
+        "20일선": g["above20"].map({True: "위", False: "아래"}), "정배열": g["aligned"].map({True: "✓", False: ""}),
+        "거래량 배수": g["vol_x"], "괴리율": g["gap"],
+    })
+    pct = ["등락률", "1주", "1개월", "3개월", "6개월", "1년"]
+    styled = (view.style
+              .format({"현재가": "{:,.0f}", "등락률": "{:+.2f}%", "거래대금(억)": "{:,.0f}", "순자산(억)": "{:,.0f}", "신고가까지": "{:.1f}%",
+                       **{k: "{:+.1f}%" for k in pct[1:]}, "거래량 배수": "{:.1f}배", "괴리율": "{:+.2f}%"}, na_rep="-")
+              .format(na_rep="", subset=["52주 신고가", "20일선", "정배열"])
+              .map(_pct_style, subset=pct)
+              .map(_to_high_color, subset=["신고가까지"])
+              .map(lambda v: f"color: {UP}; font-weight: 800" if isinstance(v, str) and v.startswith("🔥") else "", subset=["52주 신고가"])
+              .map(lambda v: f"color: {DOWN}" if v == "아래" else "", subset=["20일선"]))
+    codes_in_view = list(g["code"])
+
+    def _pick():
+        sel = st.session_state.get("etf_table")
+        rows = getattr(getattr(sel, "selection", None), "rows", None) or (sel or {}).get("selection", {}).get("rows", [])
+        if rows and rows[0] < len(codes_in_view):
+            st.session_state["etf_pick"] = codes_in_view[rows[0]]
+    st.caption("👆 줄을 누르면 아래에 그 ETF 차트가 떠요. 신고가까지 = 52주 최고가까지 남은 % (빨강 3% 안 · 주황 10% 안) · 수익률은 오늘 값 기준."
+               + (" 신고가·추세로 거를 때는 주식형만 보여요(채권·금리·통화는 종류에서 고르면 나와요)." if quick != "전체" else ""))
+    st.dataframe(styled, hide_index=True, key="etf_table", on_select=_pick, selection_mode="single-row",
+                 height=min(720, 36 * (len(view) + 1) + 4))
+
+    pick = st.session_state.get("etf_pick")
+    row = f[f["code"] == pick]
+    if pick and len(row):
+        r = row.iloc[0]
+        bits = [f"{r['region']} · {r['kind']}"]
+        if pd.notna(r["to_high"]):
+            bits.append("🔥 오늘 52주 신고가" if r["new_high"] == True else f"52주 최고까지 {r['to_high']:.1f}%")  # noqa: E712
+        for k, lab in (("r1m", "1개월"), ("r3m", "3개월"), ("r1y", "1년")):
+            if pd.notna(r[k]):
+                bits.append(f"{lab} {r[k]:+.1f}%")
+        if pd.notna(r["aum"]):
+            bits.append(f"순자산 {r['aum']:,.0f}억")
+        chg = r["chg"]
+        colr = UP if (chg or 0) > 0 else (DOWN if (chg or 0) < 0 else "#51616C")
+        st.markdown(f'<div class="ch-head"><b>{html.escape(str(r["name"]))}</b><span class="ch-code">{html.escape(pick)}</span>'
+                    f'<span class="ch-px" style="color:{colr}">{r["price"]:,.0f}원' + (f" <small>{chg:+.2f}%</small>" if pd.notna(chg) else "")
+                    + f'</span><span class="ch-sub">{html.escape(" · ".join(bits))}</span></div>', unsafe_allow_html=True)
+        candle_chart(pick, "KRW", (info.get("quotes") or {}).get(pick), r["high52"] if pd.notna(r["high52"]) else None, key="etfchart")
+        if st.button("🕯️ 종목 차트 탭에서 크게 보기", key="etf_to_chart"):
+            st.session_state["chart_code"] = pick
+            st.session_state["main_tab_sel"] = "🕯️ 차트"
+            st.rerun()
+    meta = box.get("meta") or {}
+    drop = (meta.get("diag") or {}).get("dropped") or {}
+    st.caption(f"자료: 목록·분류 {'네이버 금융 ETF 목록(실시간)' if info.get('src') == 'live' else '아침 ETF 묶음'} · 시세 네이버 실시간 · 일봉 아침 묶음"
+               f"{' ' + meta.get('built_kst', '') if meta.get('built_kst') else ''}. "
+               "한국·미국 구분과 종류는 ETF 이름과 네이버 분류로 앱이 나눈 거예요(중국·일본·인도·유럽·글로벌·원자재 ETF는 뺐어요"
+               + (f": {sum(drop.values()):,}개" if drop else "") + "). 상장 1년이 안 된 ETF는 상장 뒤 최고가가 52주 고가예요.")
 
 
 def render_list(df, histories, quote_error, shares_store, fins_all=None):
