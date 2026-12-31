@@ -25,12 +25,13 @@ from datetime import datetime, timedelta, timezone
 import requests
 from cryptography.fernet import Fernet, InvalidToken
 
-PORTS_VERSION = "2026-12-31-p5"
+PORTS_VERSION = "2026-12-31-p6"
 KST = timezone(timedelta(hours=9))
 REPO, BRANCH, PATH = "kimgun124-boop/very", "ports", "user_ports.json"
 BASE_STOP, TARGET_R, BE_R = 8.0, 3.0, 2.0
 PRICE_GAP = 0.31                    # 지금 가격과 이만큼 넘게 다르면 오타로 보고 되물어요(하루 가격제한폭 30%)
 MAX_TRADES = 5000
+MAX_AUTO = 10                       # 처음 보는 프로필 이름으로 저절로 만드는 장부 수(오픈채팅에 모르는 사람이 들어와도 끝없이 늘지 않게)
 BOT = "🤖"                          # 봇이 쓴 글의 첫 글자 — 봇은 이 글자로 시작하는 글을 다시 읽지 않아요
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0",
       "Referer": "https://m.stock.naver.com/"}
@@ -465,6 +466,47 @@ def _price(tok: str) -> tuple[float, bool] | None:
     return _f(m["n"]), bool(m["won"])
 
 
+def whose(sender: str, people: dict) -> str | None:
+    """카톡 프로필 이름 → 장부 이름. 똑같은 이름·연결한 이름이 먼저, 아니면 이름이 통째로 들어 있을 때(예: '김효석(순천)')만."""
+    s = norm(sender)
+    lookup = {norm(a): n for n, v in people.items() for a in [n, *(v.get("aliases") or [])]}
+    if s in lookup:
+        return lookup[s]
+    hit = {n for n in people if re.fullmatch(r"[가-힣]{3,4}", n) and n in s}
+    short = re.sub(r"(님|쌤|샘|선생님)$", "", s)
+    hit |= {n for n in people if re.fullmatch(r"[가-힣]{3}", n) and short in (n[1:], n[1:] + "이")}
+    return hit.pop() if len(hit) == 1 else None
+
+
+def new_name(sender: str, people: dict) -> str:
+    """처음 보는 프로필 이름으로 만들 장부 이름(띄어쓰기·그림 글자 빼고 12자까지)."""
+    n = re.sub(r"[^0-9A-Za-z가-힣ㄱ-ㅎ_]", "", sender or "")[:12] or "이름없음"
+    base, i = n, 2
+    while n in people:
+        n, i = f"{base}{i}", i + 1
+    return n
+
+
+def link(store: dict, sender: str, to: str) -> str:
+    """'나는 김효석' → 이 프로필 이름을 그 장부에 연결하고, 자동으로 만든 장부가 있으면 기록까지 옮겨요."""
+    cur = whose(sender, store["people"])
+    if cur == to:
+        if norm(sender) not in map(norm, [to, *(store["people"][to].get("aliases") or [])]):
+            store["people"][to].setdefault("aliases", []).append(sender)
+        return f"{BOT} '{sender}' 님은 {to} 장부로 연결돼 있어요"
+    if cur and not store["people"][cur].get("auto"):
+        return f"{BOT} '{sender}' 님은 이미 {cur} 장부로 연결돼 있어요"
+    store["people"][to].setdefault("aliases", []).append(sender)
+    moved = 0
+    if cur:
+        for t in store["trades"]:
+            if t["who"] == cur:
+                t["who"], moved = to, moved + 1
+        store["people"].pop(cur)
+        (store.get("undo_edit") or {}).pop(cur, None)
+    return f"{BOT} 이제 '{sender}' 님이 적는 글은 {to} 장부로 들어가요" + (f" (기록 {moved}건도 옮겼어요)" if moved else "")
+
+
 def parse(text: str, people: dict) -> dict | None:
     """카톡 글 한 개 → 명령. 매매 글·명령이 아니면 None(그냥 대화라서 대답하지 않아요).
     {'cmd': 'trade', who, side, stock, price, qty, reg, sure} / {'cmd': 'port'|'all'|'undo'|'help', who}"""
@@ -485,6 +527,9 @@ def parse(text: str, people: dict) -> dict | None:
         return {"cmd": "undo", "who": who}
     if rest in ("봇도움말", "포트도움말") and not who:
         return {"cmd": "help", "who": None}
+    me = re.fullmatch(r"(?:나는|저는|난|전)(.+?)(?:이야|야|입니다|이에요|예요)?", rest)
+    if me and not who and me[1] in people:
+        return {"cmd": "link", "who": me[1]}
 
     side, reg, sure, qty, prices, stock = None, False, False, None, [], []
     for tk in toks:
@@ -524,7 +569,8 @@ HELP = (f"{BOT} 이렇게 적으면 장부에 기록해요\n"
         "· 삼성전자 70000원 10주 매수\n"
         "· 삼성전자 7만5천원 5주 매도\n"
         "· 삼성전자 평단 65000원 30주 등록 (이미 갖고 있던 종목)\n"
-        "· 앞에 이름을 붙이면 그 사람 장부로 들어가요\n"
+        "· 카톡 프로필 이름으로 장부를 나눠요. 이름은 안 적어도 돼요\n"
+        "· 프로필 이름이 다르면 한 번만: 나는 (장부 이름)\n"
         "· 포트 / 전체 포트 / 기록 취소")
 
 
@@ -601,16 +647,32 @@ def handle(remote, people: dict, sender: str, text: str, date: str, clock: str,
     cmd = parse(text, people)
     if not cmd:
         return None
-    lookup = {norm(a): n for n, v in people.items() for a in [n, *(v.get("aliases") or [])]}
-    me = lookup.get(norm(sender))
-    who = cmd["who"] or me
+    who = cmd["who"] or whose(sender, people)
+    if not who and cmd["cmd"] in ("port", "undo", "trade"):       # 다른 PC나 방금 다른 글에서 연결됐을 수 있어요
+        people.update(remote.load()[0]["people"])
+        who = whose(sender, people)
+    if cmd["cmd"] == "link":
+        def relink(store):
+            for n, v in people.items():
+                store["people"].setdefault(n, v)
+            out = link(store, sender, cmd["who"]) if cmd["who"] in store["people"] else None
+            return out, store["people"]
+        ans, now_people = remote.update(relink)
+        people.clear()
+        people.update(now_people)
+        return ans
     if cmd["cmd"] == "help":
         return HELP
     if cmd["cmd"] == "all":
         store, _ = remote.load()
-        return "\n\n".join(port_text(store, n, bars_of) for n in people)
-    if not who:
-        return f"{BOT} 누구 장부인지 몰라요. 앞에 이름을 붙여 주세요 ({' · '.join(people)})"
+        return "\n\n".join(port_text(store, n, bars_of) for n in (store["people"] or people)) or f"{BOT} 아직 장부가 없어요"
+    fresh = not who
+    if fresh:
+        who = new_name(sender, people)
+        if cmd["cmd"] != "trade":
+            return f"{BOT} '{sender}' 님 장부는 아직 없어요. 매매를 적으면 만들어져요"
+        if sum(bool(v.get("auto")) for v in people.values()) >= MAX_AUTO:
+            return f"{BOT} 자동으로 만들 수 있는 장부가 가득 찼어요({MAX_AUTO}개)"
     if cmd["cmd"] == "port":
         return port_text(remote.load()[0], who, bars_of)
     mid = msg_id(date, sender, clock, text)
@@ -653,6 +715,8 @@ def handle(remote, people: dict, sender: str, text: str, date: str, clock: str,
         got = add_trade(store, trade)
         if isinstance(got, tuple):
             _done(store, [mid])
+            if fresh:
+                store["people"].setdefault(who, {"aliases": [sender], "auto": True})
         return got
     r = remote.update(put)
     if r is None:
@@ -660,7 +724,12 @@ def handle(remote, people: dict, sender: str, text: str, date: str, clock: str,
     if isinstance(r, str):
         return f"{BOT} {r}"
     before, after = r
-    return trade_text(trade, position(after, bars), position(before, bars))
+    ans = trade_text(trade, position(after, bars), position(before, bars))
+    if fresh:
+        others = [n for n, v in people.items() if not v.get("auto")]
+        people[who] = {"aliases": [sender], "auto": True}
+        ans += f"\n📒 '{who}' 장부를 새로 만들었어요" + (f". 원래 장부({' · '.join(others)})가 있으면 '나는 {others[0]}'처럼 적어 주세요" if others else "")
+    return ans
 
 
 def _done(store: dict, ids) -> None:

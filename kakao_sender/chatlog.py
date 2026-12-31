@@ -7,6 +7,10 @@ from datetime import datetime
 _HEAD = re.compile(r"^\[(?P<who>.+?)\] \[(?P<clock>(?:오전|오후|AM|PM)?\s*\d{1,2}:\d{2}(?:\s*(?:AM|PM))?)\] ?(?P<text>.*)$")
 _DATE = re.compile(r"^-*\s*(\d{4})년 (\d{1,2})월 (\d{1,2})일(?: [월화수목금토일]요일)?\s*-*$")
 
+# "○○님이 들어왔습니다." 같은 안내 줄: 앞 글에 붙이면 매매 글을 놓쳐서 버려요
+_NOTICE = re.compile(r"^.{1,60}님(?:이|을|를|에게|의).{0,60}(?:들어왔습니다|나갔습니다|초대했습니다|내보냈습니다|되었습니다|했습니다)\.?$"
+                     r"|^(?:채팅방 관리자가 )?메시지(?:를|가) (?:가렸|삭제).*$|^삭제된 메시지입니다\.?$|^운영정책.*$")
+
 
 def parse_chat(raw: str, today: str) -> list[dict]:
     """[{who, clock, text, date}] 오래된 것부터. 날짜 줄이 하나도 안 보이면 오늘로 봐요."""
@@ -23,7 +27,7 @@ def parse_chat(raw: str, today: str) -> list[dict]:
         if h:
             cur = {"who": h["who"].strip(), "clock": h["clock"].strip(), "text": h["text"], "date": date}
             out.append(cur)
-        elif cur is not None and line.strip():
+        elif cur is not None and line.strip() and not _NOTICE.match(line.strip()):
             cur["text"] += "\n" + line            # 여러 줄 글의 다음 줄
     for m in out:
         m["date"] = m["date"] or (None if first_date else today)      # 첫 날짜 줄보다 위 = 날짜를 모르는 옛 글

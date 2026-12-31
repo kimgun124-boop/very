@@ -16,12 +16,12 @@ echo [준비] 필요한 부품 설치
 schtasks /End /TN ValueChainBoard_KakaoBot >nul 2>&1
 "%PY%" kakao_bot.py --setup || goto bad
 echo.
-echo 이제 카톡에서 "시황 및 정보 전달 카톡방" 대화창을 열어 두세요.
+echo 이제 카톡에서 "일당백very" 대화창을 열어 두세요.
 echo 아무 키나 누른 뒤에는 끝날 때까지 마우스를 건드리지 마세요.
 pause
 "%PY%" kakao_bot.py --check || goto bad
 echo.
-echo 10시, 3시 사진 자동 전송도 이 PC에서 할까요?
+echo 10시, 3시 사진을 "시황 및 정보 전달 카톡방"에 보내는 일도 이 PC에서 할까요?
 echo 다른 PC에서 이미 보내고 있으면 두 번 올라가니 N 을 누르세요.
 choice /C YN /M "Y=이 PC에서 보내기, N=안 함"
 if errorlevel 2 goto bot

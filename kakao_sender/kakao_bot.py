@@ -1,11 +1,11 @@
 """🤖 카톡방 포트폴리오 봇 (윈도우 PC 전용).
 
-'시황 및 정보 전달 카톡방'에 "삼성전자 70000원 10주 매수"처럼 적으면 이름별 장부에 기록하고 평단·손절가·익절가를 답장해요.
+'일당백very' 카톡방에 "삼성전자 70000원 10주 매수"처럼 적으면 카톡 프로필 이름별 장부에 기록하고 평단·손절가·익절가를 답장해요.
   1. 카톡방 화면이 바뀌었을 때만 대화 글을 복사해 읽어요(복사하기 전 클립보드 글은 되돌려 놓아요).
   2. 새로 올라온 글 중 매매 글·명령만 골라 ports.py로 기록(GitHub ports 브랜치, 암호화) → 보드 앱 '포트폴리오' 탭에 같이 보여요.
   3. 답장은 이 PC에 로그인된 카카오톡 계정 이름으로 올라가요.
 
-쓰는 법: python kakao_bot.py --setup   → 이름·GitHub 토큰 넣기(처음 한 번)
+쓰는 법: python kakao_bot.py --setup   → GitHub 토큰 넣기(처음 한 번)
          python kakao_bot.py --check   → 방 읽기·장부 열기가 되는지 점검(방에 글을 올리지 않아요)
          python kakao_bot.py --pin     → 앱 비밀번호 바꾸기
          python kakao_bot.py --install → 윈도우에 로그인하면 저절로 켜지게 등록 + 지금 켜기
@@ -47,7 +47,8 @@ import ports
 
 ports.USE_PACK = True                                  # 네이버가 막힌 PC에서는 아침 묶음으로 종목·일봉을 찾아요
 
-VERSION = "2026-12-31a"
+VERSION = "2026-12-31b"
+ROOM = os.environ.get("KAKAO_BOT_ROOM", "일당백very")      # 봇이 읽고 답하는 방(사진 전송 방 ks.ROOM과 따로예요)
 CONF, STATE = os.path.join(HERE, "bot_config.json"), os.path.join(HERE, "bot_state.json")
 ks.LOG = os.path.join(HERE, "kakao_bot.log")
 log = ks.log
@@ -110,51 +111,33 @@ def wait_token(limit: int = 600) -> str:
 
 def setup() -> int:
     c = _json(CONF)
-    names = ", ".join(c.get("people") or {})
-    print("\n[1/2] 장부를 나눌 이름 (쉼표로 구분)")
-    got = input(f"  이름{f' [그대로 두려면 Enter: {names}]' if names else ''}: ").strip()
-    if got:
-        old = c.get("people") or {}
-        c["people"] = {n: old.get(n, {"aliases": []}) for n in (x.strip().replace(" ", "") for x in got.split(",")) if n}
-    if not c.get("people"):
-        print("이름이 필요해요.")
-        return 1
-    print("  카톡 프로필 이름이 위 이름과 다르면 적어 주세요. 같으면 그냥 Enter")
-    for n, v in c["people"].items():
-        a = input(f"  {n}의 카톡 이름 [{', '.join(v.get('aliases') or []) or '같음'}]: ").strip()
-        if a:
-            v["aliases"] = [x.strip() for x in a.split(",") if x.strip()]
-    tok = ""
-    if not c.get("token") or input("\n[2/2] 저장된 토큰을 그대로 쓰려면 Enter, 바꾸려면 1: ").strip() == "1":
-        print("\n[2/2] GitHub 토큰 — 복사만 하면 여기서 저절로 읽어요")
-        print("  1. 지금 열리는 페이지에서 hyoseok 앱 오른쪽 점 세 개(⋮) → Settings → Secrets")
-        print("  2. GITHUB_TOKEN 이 있는 줄을 마우스로 긁어 Ctrl+C (줄 전체를 복사해도 돼요)")
-        print("  복사를 기다리는 중이에요... (최대 10분, 그만두려면 이 창을 닫으세요)")
-        webbrowser.open("https://share.streamlit.io/")
-        tok = wait_token()
-        if not tok:
-            print("  복사된 토큰을 못 찾았어요. 봇_설치.bat을 다시 실행해 주세요.")
-            return 1
-        print("  토큰을 받았어요. 확인하는 중...")
-    if tok:
-        olds = [ports.key_from_token(_unlock(c["token"]))] if c.get("token") else []
+    if c.get("token"):                                  # 전에 넣은 토큰이 아직 되면 다시 묻지 않아요
         try:
-            r = ports.Remote(tok, olds)
-
-            def put(store):
-                for n, v in c["people"].items():            # 다른 PC에서 정한 카톡 이름은 그대로 물려받아요
-                    if not v.get("aliases"):
-                        v["aliases"] = (store["people"].get(n) or {}).get("aliases") or []
-                store["people"] = {**store["people"], **c["people"]}
-                store["saved"] = ports.now_kst().isoformat()       # 쓰기 권한까지 확인
-            r.update(put)
-        except ports.StoreError as e:
-            print(f"  안 됐어요: {e}")
-            return 1
-        c["token"] = _lock(tok)
-    if not c.get("token"):
-        print("토큰이 필요해요.")
+            ports.Remote(_unlock(c["token"])).load()
+            print("\n저장돼 있던 GitHub 토큰을 그대로 써요.")
+            return 0
+        except Exception as e:  # noqa: BLE001
+            print(f"\n저장된 토큰으로 장부를 못 열었어요({e}). 다시 받을게요.")
+    print("\nGitHub 토큰 — 복사만 하면 여기서 저절로 읽어요")
+    print("  1. 지금 열리는 페이지에서 hyoseok 앱(very) 오른쪽 점 세 개(⋮) → Settings → Secrets")
+    print("  2. GITHUB_TOKEN 이 있는 줄을 마우스로 긁어 Ctrl+C (줄 전체를 복사해도 돼요)")
+    print("  복사를 기다리는 중이에요... (최대 10분, 그만두려면 이 창을 닫으세요)")
+    webbrowser.open("https://share.streamlit.io/")
+    tok = wait_token()
+    if not tok:
+        print("  복사된 토큰을 못 찾았어요. 봇_설치.bat을 다시 실행해 주세요.")
         return 1
+    print("  토큰을 받았어요. 확인하는 중...")
+    try:
+        olds = [ports.key_from_token(_unlock(c["token"]))] if c.get("token") else []
+    except Exception:  # noqa: BLE001 — 다른 PC에서 복사해 온 설정이면 못 풀어요
+        olds = []
+    try:
+        ports.Remote(tok, olds).update(lambda s: s.update(saved=ports.now_kst().isoformat()))       # 쓰기 권한까지 확인
+    except ports.StoreError as e:
+        print(f"  안 됐어요: {e}")
+        return 1
+    c["token"] = _lock(tok)
     _save(CONF, c)
     print("\n설정을 저장했어요.")
     return 0
@@ -366,7 +349,7 @@ def read_room(room: int) -> str:
                 return raw
             got.append(f"{win32gui.GetClassName(h)}{'(앞)' if front else ''}: {len(raw)}자"
                        + (f" 모양 {_shape(raw)}" if raw else ""))
-    raise RuntimeError(f"대화 글이 복사되지 않았어요 — 해 본 것: {' / '.join(got)} — 창 구조: {tree(room)}")
+    raise RuntimeError(f"대화 글이 복사되지 않았어요(방에 글이 하나도 없으면 아무 글이나 한 줄 적고 다시 해 주세요) — 해 본 것: {' / '.join(got)} — 창 구조: {tree(room)}")
 
 
 def _shape(raw: str) -> str:
@@ -377,7 +360,10 @@ def _shape(raw: str) -> str:
 
 def get_room() -> int:
     """방 창 찾기(없으면 열기). 작게 내려 두었으면 앞으로 가져오지 않고 펴기만 해요."""
-    room = ks.open_room(ks.ROOM)
+    try:
+        room = ks.open_room(ROOM)
+    except RuntimeError as e:
+        raise RuntimeError(f"{e} — 오픈채팅방은 저절로 못 열 수 있어요. '{ROOM}' 대화창을 열어 두세요") from e
     if win32gui.IsIconic(room):
         win32gui.ShowWindow(room, win32con.SW_SHOWNOACTIVATE)
         time.sleep(0.5)
@@ -387,8 +373,9 @@ def get_room() -> int:
 # ───────────── 돌리기 ─────────────
 def load_conf() -> tuple[dict, ports.Remote]:
     c = _json(CONF)
-    if not c.get("token") or not c.get("people"):
+    if not c.get("token"):
         raise SystemExit("설정이 아직 없어요. 봇_설치.bat을 먼저 실행하세요.")
+    c.setdefault("people", {})
     return c, ports.Remote(_unlock(c["token"]))
 
 
@@ -408,11 +395,11 @@ def set_pin(remote) -> None:
 
 
 def check() -> int:
-    ok = True
+    ok, store = True, ports.empty()
     try:
         c, remote = load_conf()
         store, _ = remote.load()
-        log(f"장부 열기 OK: 이름 {', '.join(c['people'])} · 기록 {len(store['trades'])}건")
+        log(f"장부 열기 OK: 이름 {', '.join(store['people']) or '없음'} · 기록 {len(store['trades'])}건")
         if not store.get("pin") and sys.stdin and sys.stdin.isatty():
             set_pin(remote)
     except (Exception, SystemExit) as e:  # noqa: BLE001
@@ -426,7 +413,9 @@ def check() -> int:
         if not msgs:
             raise RuntimeError("글을 한 개도 못 나눴어요(복사된 모양이 달라요)")
         log(f"방 읽기 OK: 글 {len(msgs)}개 · 화면 바뀜 감지 {'OK' if shot else '안 됨(1분마다 읽어요)'}")
-        log(f"방에서 보이는 이름: {', '.join(sorted({m['who'] for m in msgs}))}")
+        for w in sorted({m["who"] for m in msgs}):
+            n = ports.whose(w, store["people"])
+            log(f"  프로필 '{w}' → {n + ' 장부' if n else '아는 장부 없음(매매를 적으면 새로 만들어요)'}")
     except Exception as e:  # noqa: BLE001
         log(f"방 읽기 실패: {type(e).__name__}: {e}")
         ok = False
@@ -449,12 +438,15 @@ def run() -> int:
     c, remote = load_conf()
     log(f"봇 시작 (판 {VERSION} · 계산 {ports.PORTS_VERSION})")
     st = _json(STATE)
+    if st.get("room") != ROOM:                          # 읽는 방이 바뀌었으면 예전 방의 밀린 글·답장은 버려요
+        st = {"room": ROOM}
+    ppl_at = 0.0
     todo, out = st.get("todo") or [], st.get("out") or []      # 아직 처리 못 한 글 / 아직 못 보낸 답장
     seen, last_err, err_at = None, "", 0.0
     read_at = 0.0
 
     def keep():
-        _save(STATE, {"tail": st.get("tail") or [], "todo": todo, "out": out})
+        _save(STATE, {"room": ROOM, "tail": st.get("tail") or [], "todo": todo, "out": out})
 
     while True:
         try:
@@ -472,6 +464,9 @@ def run() -> int:
                 read_at = time.time()
                 msgs = chatlog.parse_chat(raw, ports.now_kst().strftime("%Y-%m-%d"))
                 if msgs:
+                    if time.time() - ppl_at > RECHECK:         # 다른 PC·앱에서 바뀐 이름 연결을 받아요
+                        c["people"] = {**c["people"], **remote.load()[0]["people"]}
+                        ppl_at = time.time()
                     new = chatlog.new_messages(st.get("tail"), msgs)
                     if new is None:
                         log(f"기준을 새로 잡았어요(글 {len(msgs)}개) — 지금부터 올라오는 글만 봐요")
