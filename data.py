@@ -2286,6 +2286,21 @@ def fetch_etf_list() -> tuple[list[dict], dict]:
     return out, diag
 
 
+def fetch_etf_names() -> list[dict]:
+    """국내 상장 ETF 전부 [{code, name}] — 관심종목 검색용. fetch_etf_list와 달리 한국·미국으로 거르지 않아요
+    (중국·일본·인도·원자재 ETF도 관심종목에 넣고 싶을 수 있어서). 네이버 → 안 되면 KRX. 둘 다 안 되면 빈 목록."""
+    if MOCK:
+        return [{"code": x["code"], "name": x["name"]} for x in fetch_etf_list()[0]]
+    for fn in (_etf_naver, _etf_krx):
+        try:
+            items = fn()
+        except Exception:  # noqa: BLE001
+            items = []
+        if len(items) > 300:                      # 한두 개만 온 건 반쪽 응답이라 믿지 않아요
+            return [{"code": x["code"], "name": x["name"]} for x in items]
+    return []
+
+
 def etf_frame(items: list[dict], arrs: dict, quotes: dict, today: date | None = None) -> pd.DataFrame:
     """ETF 한 줄씩: 현재가·등락·거래대금·순자산·NAV 괴리 + 일봉(아침 묶음)으로 52주 고가 거리·오늘 신고가·기간 수익률·이평선 추세.
     오늘 값은 실시간 시세(없으면 ETF 목록 값)로 붙여요."""

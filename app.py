@@ -235,7 +235,7 @@ if _qp_chart:
     st.session_state["main_tab_sel"] = "🕯️ 차트"       # 카드·신고가 후보에서 누르면 차트 탭으로 바로
     del st.query_params["chart"]
 
-REQUIRED = ("is_kr", "fetch_etf_list", "etf_frame", "classify_etf", "rs_leader_scan", "kt_rs", "ipo_scan", "market_of", "quote_url", "INDEXES", "fetch_index_histories", "index_summary",
+REQUIRED = ("is_kr", "fetch_etf_list", "fetch_etf_names", "etf_frame", "classify_etf", "rs_leader_scan", "kt_rs", "ipo_scan", "market_of", "quote_url", "INDEXES", "fetch_index_histories", "index_summary",
             "fetch_kr_shares", "fetch_fx", "format_krw", "fetch_investor_flows", "fetch_market_overview",
             "market_mood", "fetch_stock_trends", "trend_summary", "resolve_codes", "INST_DETAIL",
             "breakout_hold", "add_rs_ranks", "atr_pct", "BO_MODES",
@@ -14897,6 +14897,32 @@ def _wl_unlock() -> bool:
     return False
 
 
+_ETF_NAMES_FAIL = {"t": 0.0}                 # ETF 목록을 못 받았을 때 매 키 입력마다 다시 두드리지 않게
+ETF_BRAND = {"코덱스": "kodex", "타이거": "tiger", "라이즈": "rise", "에이스": "ace", "키움": "kiwoom",
+             "플러스": "plus", "하나로": "hanaro", "히어로즈": "heroes"}      # 운용사 브랜드를 한글로 쳐도 찾게
+
+
+def load_etf_names() -> dict[str, str]:
+    """관심종목 검색용 ETF {코드: 이름}: 국내 상장 ETF 전부(6시간 기억). 못 받으면 📦 ETF 탭의 목록으로, 그것도 없으면 빈 칸이에요(주식 검색은 그대로 돼요)."""
+    def load():
+        got = data.fetch_etf_names()
+        if not got:
+            raise RuntimeError("ETF 목록을 받지 못했어요")      # 빈 목록을 6시간 기억하지 않게 → swr가 1분 뒤 다시
+        return {x["code"]: x["name"] for x in got}
+    got = None
+    if time.time() - _ETF_NAMES_FAIL["t"] > 60:
+        try:
+            got = swr(("etf_names", "v1"), 21600, load, "ETF 목록을 불러오는 중이에요.")
+        except Exception:  # noqa: BLE001
+            _ETF_NAMES_FAIL["t"] = time.time()
+    if got:
+        return got
+    try:
+        return {x["code"]: x["name"] for x in load_etf_items()[0]}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def _wl_editor(df: pd.DataFrame) -> None:
     if not _wl_unlock():
         return
@@ -14906,19 +14932,26 @@ def _wl_editor(df: pd.DataFrame) -> None:
     what = st.segmented_control("고칠 것", ["종목 넣기", "빼기 · 분야 바꾸기", "텔레그램 채널"], default="종목 넣기", key="wl_what", label_visibility="collapsed") or "종목 넣기"
     secs = homeboard.sectors(D)
     if what == "종목 넣기":
-        q = st.text_input("종목 검색", placeholder="종목 이름이나 코드 — 예: 삼현, 468530", key="wl_q").strip().lower()
+        q = st.text_input("종목 검색", placeholder="종목 이름이나 코드 — 예: 삼현, 468530, KODEX 200", key="wl_q").strip().lower()
         if not q:
             return
-        hit = sorted((c for c, n in names.items() if q in str(n).lower() or c.lower().startswith(q)), key=lambda c: (str(names[c]).lower() != q, len(str(names[c])), names[c]))[:30]
+        etf = {c: n for c, n in load_etf_names().items() if c not in names}      # 주식과 코드가 겹치는 건 없지만 혹시 겹치면 주식 이름을 써요
+        qs = {q, *(q.replace(k, v) for k, v in ETF_BRAND.items() if k in q)}
+        rank = lambda pool: sorted((c for c, n in pool.items() if any(x in str(n).lower() or c.lower().startswith(x) for x in qs)),     # noqa: E731
+                                   key=lambda c: (str(pool[c]).lower() not in qs, len(str(pool[c])), pool[c]))
+        hit = [*rank(names)[:25], *rank(etf)[:25]]                  # 주식 25 + ETF 25 — 한쪽이 많아도 다른 쪽이 밀려나지 않게
+        names = {**etf, **names}
+        hit.sort(key=lambda c: str(names[c]).lower() not in qs)      # 이름이 똑같은 것은 맨 앞(나머지 순서는 그대로)
         if not hit:
-            st.caption("찾는 종목이 없어요. 코스피·코스닥 종목만 넣을 수 있어요.")
+            st.caption("찾는 종목이 없어요. 코스피·코스닥 종목과 국내 상장 ETF를 넣을 수 있어요." + ("" if etf else " (ETF 목록은 지금 받지 못했어요. 잠시 뒤 다시 해 보세요.)"))
             return
         a, b, c = st.columns([1.4, 1.2, .7], vertical_alignment="bottom")
-        code = a.selectbox("종목", hit, format_func=lambda x: f"{names[x]} · {x}", key=f"wl_pick_{q}")
+        code = a.selectbox("종목", hit, format_func=lambda x: f"{names[x]} · {x}" + (" · ETF" if x in etf else ""), key=f"wl_pick_{q}")
         r = info.get(code) or {}
         g_, s_ = (re.sub(r"\([^)]*\)", "", str(r.get(k) or "")).strip() for k in ("group", "sector"))
         bad = ("", "기타", "기타 업종", "신규상장", "nan", "None")
-        want = ([x for x in (g_, s_) if x in secs]                       # 이미 쓰는 분야가 있으면 그 칸으로
+        want = (["ETF"] if code in etf                                    # ETF는 'ETF' 칸으로(분야는 아래에서 바꿀 수 있어요)
+                else [x for x in (g_, s_) if x in secs]                  # 이미 쓰는 분야가 있으면 그 칸으로
                 or ([g_] if code in set(ALL_CODES) and g_ not in bad else []) or [x for x in (s_, g_) if x not in bad] or ["기타"])
         auto = want[0]
         opts = list(dict.fromkeys([auto, *secs, *(x for x in SECTOR_ORDER if "해외" not in x)]))
