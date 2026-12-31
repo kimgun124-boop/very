@@ -5768,7 +5768,18 @@ PT_CSS = """<style>
 .ph-t{font-weight:800;font-size:1.08rem;margin:.7rem 0 .1rem;color:var(--ink)}.ph-t small{color:var(--sub);font-weight:500;font-size:.86rem;margin-left:.45rem}
 .ph-n{padding:.1rem 0}.ph-n b{font-size:1.08rem;font-weight:800;line-height:1.2;margin-right:.4rem}.ph-n small{color:var(--sub);font-size:.8rem}
 .ph-s{color:var(--sub);font-size:.9rem;margin-top:.15rem;font-variant-numeric:tabular-nums}.ph-s em{font-style:normal;font-weight:800}.ph-s em.up{color:#D6333B}.ph-s em.dn{color:#1F66C9}
-[class*="st-key-phr_"]{border:1px solid var(--line);border-radius:14px;padding:.6rem .8rem;background:var(--card)}
+[class*="st-key-phr_"]{border:1px solid var(--line);border-radius:14px;padding:.8rem .95rem;background:var(--card)}
+.phc{border-left:5px solid #D6333B;padding:.05rem 0 .05rem .8rem}.phc.dn{border-left-color:#1F66C9}
+.phc-h{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.phc-h b{font-size:1.32rem;font-weight:800;color:var(--ink);line-height:1.2}.phc-h small{color:var(--sub);font-size:.85rem}
+.phc-r{margin-left:auto;font-size:1.45rem;font-weight:900;padding:.08rem .7rem;border-radius:10px;font-variant-numeric:tabular-nums}.phc-r.up{background:#FDECEC;color:#D6333B}.phc-r.dn{background:#EAF1FB;color:#1F66C9}
+.phc-g{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.5rem;margin:.65rem 0 .6rem}
+.phc-g>div{background:rgba(110,122,145,.08);border-radius:11px;padding:.5rem .75rem;min-width:0}
+.phc-g span{display:block;color:var(--sub);font-size:.8rem;font-weight:700}
+.phc-g b{display:block;font-size:1.32rem;font-weight:800;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.phc-g b.up{color:#D6333B}.phc-g b.dn{color:#1F66C9}.phc-g em{display:block;font-style:normal;font-size:.78rem;color:var(--sub);font-variant-numeric:tabular-nums}
+.phc-t{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;margin-bottom:.35rem}.phc-t .lbl{font-size:.82rem;font-weight:800;color:var(--sub);margin-right:.1rem}
+.phc-t .ev{font-size:.92rem;border-radius:8px;padding:.22rem .6rem;font-variant-numeric:tabular-nums;white-space:nowrap}.phc-t .ev.b{background:#FDECEC;color:#9F1D1D}.phc-t .ev.s{background:#EAF1FB;color:#1F4F99}
+.phc-t .ev i{font-style:normal;font-weight:800;margin-right:.35rem}.phc-t .ev b{font-weight:800;margin-left:.15rem}
 [class*="st-key-ph_add_"]{border:1px dashed var(--line);border-radius:14px;padding:.6rem .8rem}
 [class*="st-key-phlog_"]{border-bottom:1px solid var(--line);padding:.25rem 0}
 [class*="st-key-phr_"] [data-testid="stMarkdownContainer"],[class*="st-key-phlog_"] [data-testid="stMarkdownContainer"],[class*="st-key-ph_msg_"] [data-testid="stMarkdownContainer"]{margin-bottom:0!important}
@@ -5780,7 +5791,8 @@ PT_CSS = """<style>
 [class*="st-key-phr_"]{padding:.6rem .6rem}
 [class*="st-key-phr_"] [data-testid="stHorizontalBlock"]{display:grid!important;grid-template-columns:1fr 1fr;gap:.4rem!important}
 [class*="st-key-phr_"] [data-testid="stColumn"],[class*="st-key-phlog_"] [data-testid="stColumn"],[class*="st-key-ph_add_"] [data-testid="stColumn"],[class*="st-key-ph_msg_"] [data-testid="stColumn"]{width:100%!important;min-width:0!important}
-[class*="st-key-phr_"] [data-testid="stColumn"]:first-child{grid-column:1/-1}
+.phc-g{grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem}.phc-g>div:last-child{grid-column:1/-1}.phc-g b{font-size:1.15rem}
+.phc-h b{font-size:1.18rem}.phc-r{font-size:1.25rem}.phc{padding-left:.6rem}
 [class*="st-key-phr_"] button p{font-size:.92rem!important;white-space:nowrap}
 [class*="st-key-phlog_"] [data-testid="stHorizontalBlock"]{display:grid!important;grid-template-columns:1fr 2.6rem 2.6rem;gap:.3rem!important;align-items:center}
 [class*="st-key-ph_add_"] [data-testid="stHorizontalBlock"]{display:grid!important;grid-template-columns:1fr 1fr;gap:.4rem!important;align-items:end}
@@ -6112,6 +6124,38 @@ def _ports_names(store: dict) -> dict[str, str]:
     return {c: n for c, n in out.items() if c and n}
 
 
+def _ports_card_html(code: str, x: dict, px: float | None, today) -> str:
+    """보유 종목 한 장: 수익률을 크게, 수량·평단·지금 값·평가손익·첫 매수를 큰 숫자 칸으로, 아래에 이번 보유의 매매(언제·얼마에·몇 주)를 차례로."""
+    kr = data.is_kr(code)
+    w = (lambda v: f"{v:,.0f}원") if kr else (lambda v: f"{v:,.2f}")
+    pnl = (px / x["avg"] - 1) * 100 if px and x["avg"] else None
+    up = pnl is None or pnl >= 0
+    gain = (px - x["avg"]) * x["qty"] if px else None
+    d0 = pd.Timestamp(x["open_first"]).date()
+    days = (today - d0).days
+    md = lambda s: s[5:].replace("-", "/") if s[:4] == str(today.year) else s[2:].replace("-", "/")  # noqa: E731
+    ev = x["events"]
+    i0 = max((j for j, e in enumerate(ev) if e["tag"] in ("첫 진입", "재진입")), default=0)
+    lot = ev[i0:]
+    more = max(0, len(lot) - 10)
+    chips = "".join(
+        f'<span class="ev {"b" if e["side"] == "buy" else "s"}"><i>{md(e["date"])}</i>{e["tag"]} <b>{w(e["price"])} × {int(e["qty"]):,}주</b></span>'
+        for e in lot[-10:])
+    cost = x["avg"] * x["qty"]
+    return (f'<div class="phc {"up" if up else "dn"}">'
+            f'<div class="phc-h"><b>{html.escape(x["name"])}</b><small>{code}</small>'
+            + (f'<span class="phc-r {"up" if up else "dn"}">{pnl:+.1f}%</span>' if pnl is not None else "") + '</div>'
+            '<div class="phc-g">'
+            f'<div><span>수량</span><b>{int(x["qty"]):,}주</b></div>'
+            f'<div><span>평단가</span><b>{w(x["avg"])}</b><em>산 돈 {w(cost)}</em></div>'
+            f'<div><span>지금 값</span><b>{w(px) if px else "-"}</b></div>'
+            f'<div><span>평가손익</span><b class="{"up" if up else "dn"}">{(f"{gain:+,.0f}원" if kr else f"{gain:+,.2f}") if gain is not None else "-"}</b></div>'
+            f'<div><span>첫 매수</span><b>{md(x["open_first"])}</b><em>{"오늘 샀어요" if days <= 0 else f"{days}일째 보유"}</em></div>'
+            '</div>'
+            f'<div class="phc-t"><span class="lbl">{"언제 얼마에 사고 팔았나" if any(e["side"] == "sell" for e in lot) else "언제 얼마에 샀나"}</span>{chips}'
+            + (f'<span class="lbl">(앞의 {more}건은 아래 매매 기록에)</span>' if more else "") + '</div></div>')
+
+
 def _ports_holds_edit(store: dict, who: str, quotes: dict) -> None:
     """보유 종목 고치기: 버튼 한 번이면 바로 저장돼요.
     종목마다 '더 샀어요'·'팔았어요'·'고치기'·🗑️, 아래에 종목 추가(이름 치면 바로 찾고 지금 값이 미리 들어가요),
@@ -6170,14 +6214,10 @@ def _ports_holds_edit(store: dict, who: str, quotes: dict) -> None:
     for code, x in sorted(E.items(), key=lambda kv: kv[1]["open_first"] or ""):
         k = f"{who}_{code}_{n}"
         px = _ports_px(code, quotes)
-        pnl = (px / x["avg"] - 1) * 100 if px and x["avg"] else None
-        now = (f' · 지금 {won(code, px)} <em class="{"up" if pnl >= 0 else "dn"}">{pnl:+.1f}%</em>' if pnl is not None else "")
         with st.container(key=f"phr_{k}"):
-            c = st.columns([3.2, 1.15, 1.15, 1.0, .55], vertical_alignment="center")
-            c[0].markdown(f'<div class="ph-n"><b>{html.escape(x["name"])}</b><small>{code}</small>'
-                          f'<div class="ph-s">{int(x["qty"]):,}주 · 평단 {won(code, x["avg"])}{now} · {x["open_first"][5:].replace("-", "/")}부터</div></div>',
-                          unsafe_allow_html=True)
-            with c[1].popover("더 샀어요", icon=":material/add:", width="stretch", key=f"php_b_{k}"):
+            st.markdown(_ports_card_html(code, x, px, today), unsafe_allow_html=True)
+            c = st.columns([1.15, 1.15, 1.0, .5], vertical_alignment="center")
+            with c[0].popover("더 샀어요", icon=":material/add:", width="stretch", key=f"php_b_{k}"):
                 with st.form(f"phf_b_{k}", border=False):
                     st.markdown(f"**{html.escape(x['name'])} 더 산 것 적기**")
                     bp = st.number_input("산 가격", min_value=0.0, step=stp(code), value=float(px or x["avg"]), format=fmt(code), key=f"phb_p_{k}")
@@ -6190,7 +6230,7 @@ def _ports_holds_edit(store: dict, who: str, quotes: dict) -> None:
                             t = trade(code, x["name"], "buy", bp, bq, str(bd))
                             act(lambda s_, t=t: ports.apply_edits(s_, who, {}, [t], set()),
                                 f"{x['name']} {int(bq):,}주 {won(code, bp)} 매수를 적었어요. 이제 {int(x['qty']) + int(bq):,}주예요.")
-            with c[2].popover("팔았어요", icon=":material/remove:", width="stretch", key=f"php_s_{k}"):
+            with c[1].popover("팔았어요", icon=":material/remove:", width="stretch", key=f"php_s_{k}"):
                 with st.form(f"phf_s_{k}", border=False):
                     st.markdown(f"**{html.escape(x['name'])} 판 것 적기**")
                     sp = st.number_input("판 가격", min_value=0.0, step=stp(code), value=float(px or x["avg"]), format=fmt(code), key=f"phs_p_{k}")
@@ -6207,7 +6247,7 @@ def _ports_holds_edit(store: dict, who: str, quotes: dict) -> None:
                             act(lambda s_, t=t: ports.apply_edits(s_, who, {}, [t], set()),
                                 f"{x['name']} {int(sq):,}주 {won(code, sp)} 매도를 적었어요({gain:+.1f}%). "
                                 + (f"{left:,}주 남았어요." if left else "전부 정리했어요."))
-            with c[3].popover("고치기", icon=":material/edit:", width="stretch", key=f"php_e_{k}"):
+            with c[2].popover("고치기", icon=":material/edit:", width="stretch", key=f"php_e_{k}"):
                 with st.form(f"phf_e_{k}", border=False):
                     st.markdown(f"**{html.escape(x['name'])} 수량·평단 고치기**")
                     qv = st.number_input("수량", min_value=0, step=1, value=int(x["qty"]), key=f"phe_q_{k}")
@@ -6219,7 +6259,7 @@ def _ports_holds_edit(store: dict, who: str, quotes: dict) -> None:
                         atr = ports.atr20(_ports_bars(code, quotes), d) if d != x["open_first"] else None
                         act(lambda s_, code=code, x=x, qv=qv, av=av, d=d, atr=atr: ports.set_holding(s_, who, code, x["name"], int(qv), float(av), d, atr),
                             f"{x['name']} {int(qv):,}주 · 평단 {won(code, av)}으로 고쳤어요." if qv else f"{ports._josa(x['name'], '을', '를')} 지웠어요.")
-            if c[4].button("", key=f"ph_x_{k}", icon=":material/delete:", help=f"{x['name']} 지우기 (위 '되돌리기'로 살릴 수 있어요)", width="stretch"):
+            if c[3].button("", key=f"ph_x_{k}", icon=":material/delete:", help=f"{x['name']} 지우기 (위 '되돌리기'로 살릴 수 있어요)", width="stretch"):
                 act(lambda s_, code=code, x=x: ports.set_holding(s_, who, code, x["name"], 0, 0), f"{ports._josa(x['name'], '을', '를')} 지웠어요.")
 
     # ── 종목 추가: 이름을 치면 바로 찾고, 지금 값이 미리 들어가요 ──
