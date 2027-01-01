@@ -307,8 +307,8 @@ def build_scan(out_path: str):
     now = data.now_kst()
     exp = data.last_session_day()
     from datetime import time as dtime
-    done_today = now.weekday() >= 5 or now.time() >= dtime(15, 40) or now.time() < dtime(9, 0)
-    thru = exp if done_today else np.busday_offset(exp, -1, roll="forward")
+    done_today = not data.is_trading_day(now.date()) or now.time() >= dtime(15, 40) or now.time() < dtime(9, 0)
+    thru = exp if done_today else np.busday_offset(exp, -1, roll="forward", holidays=data.KRX_HOL)
     with ThreadPoolExecutor(max_workers=8) as pool:
         for c, a in pool.map(one, codes):
             if a is not None:
@@ -381,8 +381,8 @@ def build_etf(out_path: str):
     codes = sorted({x["code"] for x in items})
     now = data.now_kst()
     exp = data.last_session_day()
-    done_today = now.weekday() >= 5 or now.time() >= dtime(15, 40) or now.time() < dtime(9, 0)
-    thru = exp if done_today else np.busday_offset(exp, -1, roll="forward")
+    done_today = not data.is_trading_day(now.date()) or now.time() >= dtime(15, 40) or now.time() < dtime(9, 0)
+    thru = exp if done_today else np.busday_offset(exp, -1, roll="forward", holidays=data.KRX_HOL)
 
     def one(c):
         for k in range(3):

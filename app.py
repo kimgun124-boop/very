@@ -263,11 +263,11 @@ REQUIRED = ("is_kr", "fetch_etf_list", "fetch_etf_names", "etf_frame", "classify
             "live_volume", "sector_money", "session_frac", "fetch_chart", "chart_with_live", "CHART_TF",
             "market_turnover", "fetch_market_turnover_hist", "fetch_krx_universe", "classify_industry", "fetch_theme_map", "fix_bars", "fetch_industry_map", "is_halted",
             "pullback_screen", "pullback_setup", "PB_DEFAULTS",
-            "scan_frame", "bars_to_arr", "merge_arr", "arr_df", "last_session_day", "SCAN_BARS",
+            "scan_frame", "bars_to_arr", "merge_arr", "arr_df", "last_session_day", "SCAN_BARS", "is_trading_day", "KRX_HOL", "NH_MIN_BARS",
             "ia_buy_signals", "market_health", "fetch_deposits", "exposure_for", "IBD_LADDER",
             "vol52_scan", "V52_DEFAULTS", "v52_reasons", "v52_kind", "leading_report", "LEAD_RULES", "fetch_ktb10",
             "_rolling_prior_max", "_rolling_prior_max_cal")
-DATA_VERSION = "2026-11-18-rs4"   # data.py의 DATA_VERSION과 같아야 해요
+DATA_VERSION = "2027-01-01-hol1"   # data.py의 DATA_VERSION과 같아야 해요
 
 
 def _data_stale() -> bool:
@@ -2591,7 +2591,7 @@ _IDX_TRY = _memo_store().setdefault("idx_try", {"t": 0.0})
 def index_stale(v: dict | None) -> str:
     """코스피·코스닥 일봉이 바로 전 세션보다 오래됐으면 그 날짜('12/21'), 괜찮으면 ''. (오늘이 공휴일이어도 하루는 봐줘요)"""
     try:
-        need = np.busday_offset(data.last_session_day(), -1, roll="backward")
+        need = np.busday_offset(data.last_session_day(), -1, roll="backward", holidays=data.KRX_HOL)
         old = [np.datetime64(pd.Timestamp((v or {})[s_][0]["date"].iloc[-1]).date(), "D") for s_ in data.MARKETS.values()]
         return f"{pd.Timestamp(min(old)):%m/%d}" if min(old) < need else ""
     except Exception:  # noqa: BLE001
@@ -10109,11 +10109,11 @@ def render_zongbae(df: pd.DataFrame):
     st.markdown(ZB_CSS, unsafe_allow_html=True)
     now = data.now_kst()
     hm = now.hour * 60 + now.minute
-    before_cut = now.weekday() < 5 and hm < 14 * 60 + 40
+    before_cut = data.is_trading_day(now.date()) and hm < 14 * 60 + 40
     kind, why, fit = zongbae.market_type(load_overview(), df)
-    if hm < 14 * 60 + 30 and now.weekday() < 5:
+    if hm < 14 * 60 + 30 and data.is_trading_day(now.date()):
         clock = f"지금 {now:%H:%M} — 아직 진입 시각 전(C 14:30 · M·K 14:40 · D 15:00). 지금은 후보를 고르는 시간"
-    elif hm < 15 * 60 + 30 and now.weekday() < 5:
+    elif hm < 15 * 60 + 30 and data.is_trading_day(now.date()):
         clock = f"지금 {now:%H:%M} — 진입 시간대(C 14:30↑ · M·K 14:40↑ · D 15:00↑). 고가 근처에서 버티는지 확인"
     else:
         clock = f"지금 {now:%H:%M} — 장 마감 뒤. D는 애프터장 19:00~19:30, 나머지는 내일 아침 정리 계획 점검"
@@ -10947,8 +10947,8 @@ def _scan_bg(codes: tuple[str, ...]):
     _scan_seed(S)
     exp = data.last_session_day()
     now = data.now_kst()
-    done_today = now.weekday() >= 5 or now.time() >= dtime(15, 40) or now.time() < dtime(9, 0)
-    complete = exp if done_today else np.busday_offset(exp, -1, roll="forward")
+    done_today = not data.is_trading_day(now.date()) or now.time() >= dtime(15, 40) or now.time() < dtime(9, 0)
+    complete = exp if done_today else np.busday_offset(exp, -1, roll="forward", holidays=data.KRX_HOL)
     with S["lock"]:
         if S["running"]:
             return
@@ -13293,7 +13293,7 @@ def render_buy_alert(df: pd.DataFrame, histories: dict, quotes: dict):
     if not sig["signals"]:
         return
     now = data.now_kst()
-    close = now.weekday() < 5 and (now.hour, now.minute) >= (15, 0)
+    close = data.is_trading_day(now.date()) and (now.hour, now.minute) >= (15, 0)
     title = "종가 매수하세요 — 2차" if close else "매수하세요 — 1차(장중)"
     items = []
     for x in sig["signals"][:8]:
@@ -13759,7 +13759,7 @@ def _nxt_hours(now=None) -> bool:
     """넥스트레이드 프리(08:00~08:50)·애프터(15:30~20:00) 시간 — KRX 시세가 멈춰 있는 동안."""
     now = now or data.now_kst()
     t = now.time()
-    return now.weekday() < 5 and (dtime(8, 0) <= t < dtime(8, 50) or dtime(15, 30) < t <= dtime(20, 0))
+    return data.is_trading_day(now.date()) and (dtime(8, 0) <= t < dtime(8, 50) or dtime(15, 30) < t <= dtime(20, 0))
 
 
 def _nxt_live_highs(df: pd.DataFrame, quotes: dict) -> pd.DataFrame:
@@ -15883,7 +15883,8 @@ def _hb_newhigh(df: pd.DataFrame, histories: dict, quotes: dict) -> None:
         N = 20
         st.markdown('<table class="nhl"><tr><th class="l">종목</th><th>현재가</th><th class="m">등락률</th><th class="m">직전 52주 고점</th><th>고점 대비<small class="mo">거래대금</small></th><th class="m">거래대금</th><th class="m">RS</th></tr>' + "".join(
             f'<tr><td class="l"><a href="?chart={html.escape(str(r["code"]))}" target="_self">{html.escape(str(r["name"]))}</a>'
-            f'{"<span class=hb-new>역사적</span>" if r.get("nh_kind") == "역사적" else ""}<small>{html.escape(str(r["group"] or ""))}</small></td>'
+            + (f'<span class=hb-new>상장 {int(r["n_bars"])}일</span>' if pd.notna(r.get("n_bars")) and r["n_bars"] < 120 else
+               ("<span class=hb-new>역사적</span>" if r.get("nh_kind") == "역사적" else "")) + f'<small>{html.escape(str(r["group"] or ""))}</small></td>'
             f'<td>{r["nh_price"]:,.0f}<small class="mo">{_pv(r["change"])}</small></td><td class="m"><b>{_pv(r["change"])}</b></td><td class="m">{r["ref_high"]:,.0f}</td>'
             f'<td>{_pv((r["nh_price"] / r["ref_high"] - 1) * 100 if r["ref_high"] else None)}<small class="mo">{_tv_eok(r["tv_today"])}</small></td>'
             f'<td class="m">{_tv_eok(r["tv_today"])}<small>평소의 {f1(r["tv_ratio"], "배")}</small></td><td class="m">{_n(r["rs"])}</td></tr>'
@@ -17060,7 +17061,7 @@ def board_product() -> dict:
 def _live_hours() -> bool:
     """평일 08:00~20:00(넥장 프리·정규장·애프터) — 시세가 움직이는 시간."""
     now = data.now_kst()
-    return now.weekday() < 5 and dtime(8, 0) <= now.time() <= dtime(20, 0)
+    return data.is_trading_day(now.date()) and dtime(8, 0) <= now.time() <= dtime(20, 0)
 
 
 def _prod_kick(key: tuple) -> None:

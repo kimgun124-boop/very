@@ -43,7 +43,7 @@ HEADERS = {
     "Referer": "https://finance.naver.com/",
 }
 # app.py가 이 값으로 서버에 남아 있는 예전 data.py를 알아채고 새로 읽어요. data.py를 고칠 때마다 올려요.
-DATA_VERSION = "2026-11-18-rs4"
+DATA_VERSION = "2027-01-01-hol1"
 COLUMNS = ["date", "open", "high", "low", "close", "volume"]
 
 class _GuardedSession(requests.Session):
@@ -81,6 +81,29 @@ session.headers.update(HEADERS)
 
 
 # ─────────────────────────── 공통 도우미 ───────────────────────────
+# 한국거래소 휴장일(평일만, 주말은 따로 빠져요) — 해마다 거래소 공지를 보고 더해 주세요.
+# (2027.01.01) 휴장일을 몰라서 신정·연말처럼 평일에 쉬는 날을 '장이 열린 날'로 봤어요 → 마지막 세션(12/30) 봉을 '오늘 전'으로 보거나,
+# 전 종목 일봉을 계속 다시 받거나, 오늘 봉을 지어 붙이는 일이 생길 수 있었어요.
+KRX_HOLIDAYS = frozenset({
+    # 2026
+    "2026-01-01", "2026-02-16", "2026-02-17", "2026-02-18", "2026-03-02", "2026-05-01", "2026-05-05", "2026-05-25", "2026-06-03",
+    "2026-07-17", "2026-08-17", "2026-09-24", "2026-09-25", "2026-10-05", "2026-10-09", "2026-12-25", "2026-12-31",
+    # 2027
+    "2027-01-01", "2027-02-08", "2027-02-09", "2027-03-01", "2027-05-03", "2027-05-05", "2027-05-13", "2027-07-19", "2027-08-16",
+    "2027-09-14", "2027-09-15", "2027-09-16", "2027-10-04", "2027-10-11", "2027-12-27", "2027-12-31",
+})
+KRX_HOL = np.array(sorted(KRX_HOLIDAYS), dtype="datetime64[D]")
+
+
+def is_trading_day(d) -> bool:
+    """한국 증시가 열리는 날인지(주말·거래소 휴장일이면 False)."""
+    try:
+        d = pd.Timestamp(d).date()
+    except Exception:  # noqa: BLE001
+        return True
+    return d.weekday() < 5 and d.isoformat() not in KRX_HOLIDAYS
+
+
 def now_kst() -> datetime:
     return datetime.now(KST)
 
@@ -1756,7 +1779,7 @@ def market_turnover(hist: pd.DataFrame, live: dict | None, today: date | None = 
     if len(past) < 5:
         return None
     frac = session_frac()
-    out = {"frac": frac, "open": frac < 1 and now_kst().weekday() < 5, "date": today}
+    out = {"frac": frac, "open": frac < 1 and is_trading_day(now_kst().date()), "date": today}
     for key in ("val", "vol"):
         s_ = past[key]
         a5, a20, a60 = s_.tail(5).mean(), s_.tail(20).mean(), s_.mean()
@@ -2225,7 +2248,7 @@ def _etf_krx() -> list[dict]:
     """(대신) KRX 정보데이터시스템 'ETF 전종목 시세'. 네이버 분류(탭)는 없어서 이름으로만 나눠요."""
     day = last_session_day()
     for back in range(6):
-        d = np.busday_offset(np.datetime64(day, "D"), -back, roll="backward")
+        d = np.busday_offset(np.datetime64(day, "D"), -back, roll="backward", holidays=KRX_HOL)
         r = session.post(KRX_JSON_URL, timeout=15, headers={"Referer": "http://data.krx.co.kr/contents/MDC/MDI/mdiLoader/index.cmd"},
                          data={"bld": "dbms/MDC/STAT/standard/MDCSTAT04301", "locale": "ko_KR", "trdDd": str(d).replace("-", ""),
                                "share": "1", "money": "1", "csvxls_isNo": "false"})
@@ -2771,7 +2794,7 @@ SESSION_MIN = 390   # 09:00~15:30
 def session_frac(now: datetime | None = None) -> float:
     """정규장 중 지금까지 지난 비율(0.05~1). 장 전·장 뒤·주말은 1(하루치 전체)."""
     now = now or now_kst()
-    if now.weekday() >= 5:
+    if not is_trading_day(now.date()):
         return 1.0
     t = now.hour * 60 + now.minute - 9 * 60
     if t <= 0 or t >= SESSION_MIN:
@@ -3022,7 +3045,7 @@ def market_status(quotes: dict) -> str:
         top = max(set(statuses), key=statuses.count)
         return {"OPEN": "장중", "CLOSE": "장 마감"}.get(top, top)
     now = now_kst()
-    if now.weekday() < 5 and time(9, 0) <= now.time() <= time(15, 30):
+    if is_trading_day(now.date()) and time(9, 0) <= now.time() <= time(15, 30):
         return "장중(추정)"
     return "장 마감(추정)"
 
@@ -4079,7 +4102,7 @@ def _closes_frame_slow(df: pd.DataFrame, histories: dict, codes) -> pd.DataFrame
         if p is not None and p == p and live:
             if sr.index[-1] == today:
                 sr.iloc[-1] = float(p)            # 일봉에 오늘이 있으면 현재가로
-            elif today.weekday() < 5:
+            elif is_trading_day(today):
                 sr.loc[today] = float(p)          # 평일 장중인데 일봉에 오늘이 아직 없으면 붙여요(주말엔 안 붙임)
         cols[c] = sr
     if not cols:
@@ -4121,7 +4144,7 @@ def _closes_frame(df: pd.DataFrame, histories: dict, codes) -> pd.DataFrame:
     idx = idx[~idx.index.duplicated(keep="first")]
     pr = pd.to_numeric(idx["price"], errors="coerce") if "price" in idx else pd.Series(dtype=float)
     live = idx["source"].eq("실시간") if "source" in idx else pd.Series(dtype=bool)
-    weekday = today.weekday() < 5
+    weekday = is_trading_day(today)
     upd = {}
     for c in frame.columns:
         p = pr.get(c)
@@ -4422,7 +4445,7 @@ NXT_POLL_URL = "https://polling.finance.naver.com/api/realtime/domestic/stock/"
 def _is_session_now(today: date) -> bool:
     """오늘이 평일이고 9시가 지났으면 '오늘 봉이 생겼어야 하는' 시간이에요(주말·장 전엔 일봉 마지막 봉이 지금 세션)."""
     now = now_kst()
-    return now.date() == today and now.weekday() < 5 and now.time() >= time(9, 0)
+    return now.date() == today and is_trading_day(today) and now.time() >= time(9, 0)
 
 
 def _near(a, b, tol: float = 0.006) -> bool:
@@ -4430,12 +4453,13 @@ def _near(a, b, tol: float = 0.006) -> bool:
 
 
 def last_session_day(today: date | None = None) -> np.datetime64:
-    """지금 기준 가장 최근 거래 세션 날짜(평일 기준, 공휴일은 모름): 평일 9시 이후면 오늘, 아니면 그 전 평일."""
+    """지금 기준 가장 최근 거래 세션 날짜: 장이 열리는 날 9시 이후면 오늘, 아니면 그 전 거래일(주말·거래소 휴장일은 건너뜀)."""
     today = today or now_kst().date()
     t64 = np.datetime64(today, "D")
     if _is_session_now(today):
         return t64
-    return np.busday_offset(t64, -1, roll="forward") if np.is_busday(t64) else np.busday_offset(t64, 0, roll="backward")
+    return (np.busday_offset(t64, -1, roll="forward", holidays=KRX_HOL) if np.is_busday(t64, holidays=KRX_HOL)
+            else np.busday_offset(t64, 0, roll="backward", holidays=KRX_HOL))
 
 
 def _quote_same_session(q: dict, c: np.ndarray) -> bool:
@@ -4648,12 +4672,14 @@ def nh_candidate(hist: pd.DataFrame, quote: dict | None, today: date | None = No
     """
     p = {**NHC_DEFAULTS, **(p or {})}
     out = {k: None for k in NH_OUT_KEYS}
-    if hist is None or hist.empty or len(hist) < 60:
+    # (2027.01.01) 예전엔 일봉 60개 미만(상장 3달 안)이면 아예 안 봐서, 상장 뒤 신고가를 쓴 종목(엠비디 등)이 목록에서 빠졌어요.
+    # 이제 20거래일(약 한 달)부터 '상장 뒤 최고가'를 기준가로 봐요(상장 첫 며칠의 널뛰기는 빼려고 20일).
+    if hist is None or hist.empty or len(hist) < NH_MIN_BARS:
         return out
     today = today or now_kst().date()
     d, o, h, l, c, v = _session_bars(hist, quote, today)
     n = len(c)
-    if n < 61:
+    if n < NH_MIN_BARS + 1:
         return out
     q = quote or {}
     # ── 데이터 점검: 일봉이 하루 넘게 늦으면(시세의 전일 종가가 일봉의 마지막·그 앞 종가 어디와도 안 맞음) 판정을 믿지 않아요
@@ -4711,7 +4737,7 @@ def nh_candidate(hist: pd.DataFrame, quote: dict | None, today: date | None = No
     else:
         state = None
     _now = now_kst()
-    in_session = _now.date() == today and _now.weekday() < 5 and time(9, 0) <= _now.time() < time(15, 30)
+    in_session = _now.date() == today and is_trading_day(today) and time(9, 0) <= _now.time() < time(15, 30)
     closed = q.get("status") not in (None, "OPEN") and not in_session     # 장 마감 뒤·주말·장 전 = 마지막 세션 종가로 확정
     confirm = None
     if state == "돌파":
@@ -4754,6 +4780,7 @@ def nh_candidate(hist: pd.DataFrame, quote: dict | None, today: date | None = No
     seg_h, seg_pm = h[max(0, n - 1 - fd):n - 1], pm[max(0, n - 1 - fd):n - 1]
     ok = np.isfinite(seg_pm)
     out.update(
+        n_bars=n,
         ref_high=ref, ref_date=pd.Timestamp(ref_date).date() if ref_src == "일봉" else None, ref_src=ref_src,
         nh_state=state, nh_dist=dist, nh_brk=(price / ref - 1) * 100,
         nh_price=price, price_src=live_src, krx_close=krx_close, day_high=hi_now, fade=fade,
@@ -4769,7 +4796,8 @@ def nh_candidate(hist: pd.DataFrame, quote: dict | None, today: date | None = No
 
 NH_OUT_KEYS = ("ref_high", "ref_date", "ref_src", "nh_state", "nh_dist", "nh_brk", "nh_price", "price_src", "krx_close",
                "day_high", "fade", "peak", "peak_ago", "peak_date", "peak_gap", "confirm", "nh_kind", "ath_prior",
-               "ath_gap", "data_lag", "tv_today", "tv_ratio", "nh_recent", "spark")
+               "ath_gap", "data_lag", "tv_today", "tv_ratio", "nh_recent", "spark", "n_bars")
+NH_MIN_BARS = 20        # 신고가 판정에 필요한 일봉 수(상장 약 한 달)
 
 
 def nh_prefilter(df: pd.DataFrame, p: dict | None = None) -> list[str]:
