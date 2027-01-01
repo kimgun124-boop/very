@@ -73,6 +73,14 @@ button.chip.ok{cursor:pointer}button.chip.ok:hover{border-color:#9ED9BB}
 .sh .m{font-size:.84rem;color:var(--sb);white-space:nowrap}
 .sh .sp{flex:1}
 .sh input{font:inherit;font-weight:800;font-size:1.04rem;border:1.5px solid var(--p);border-radius:8px;padding:.1rem .45rem;width:9em;outline:none}
+/* 🌊 산업 단계(wave_view.py): 칸 이름 옆 배지 + 산업 지표 한 줄. 누르면 산업 자세히 */
+.sh .wvb{display:inline-flex;align-items:center;cursor:pointer;flex:none;border-radius:8px}
+.wb button.sw{display:flex;align-items:center;gap:.25rem .5rem;flex-wrap:wrap;width:100%;text-align:left;padding:.4rem .35rem;border-bottom:1px solid var(--c5,var(--ln2));font-size:.84rem;color:var(--sb);line-height:1.45;border-radius:0}
+.wb button.sw:hover{background:#F8F9FC}.wb button.sw.on{background:var(--c3,var(--soft))}
+.sw .go{margin-left:auto;color:#6B7280;font-weight:700}.sw .go i{font-style:normal}
+.wb .sw:focus-visible,.wb .wvb:focus-visible{outline:2px solid #5389CB;outline-offset:-2px}
+.wdet{background:#fff;border:1.5px solid var(--c1,var(--ln));border-radius:14px;padding:1rem 1.1rem;min-width:0;position:sticky;top:.6rem;max-height:calc(100vh - 1.2rem);overflow:auto;container-type:inline-size}
+.ph1 .wdet{position:static;max-height:none;margin:.3rem 0 .5rem;padding:.8rem .75rem}
 .ib{width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:#8A93A1;flex:none}
 .ib:hover{background:var(--soft);color:var(--pi)}
 .ib svg{width:18px;height:18px}
@@ -198,6 +206,8 @@ button.chip.ok{cursor:pointer}button.chip.ok:hover{border-color:#9ED9BB}
   .wb .r .badge .td{display:none}
 }
 @container (max-width: 440px){
+  .wb .sh{flex-wrap:wrap;row-gap:.15rem}.wb .sh .t{flex:0 0 auto;max-width:calc(100% - 1.4rem)}.wb .sh .sp{display:none}.wb .sh .ib:last-child{margin-left:auto}
+  .wb .sw .go i{display:none}
   .wb .r{grid-template-columns:minmax(0,1fr) 46px 76px;gap:.4rem}
   .wb .r svg.sp{width:46px}
   .wb .r .nm .nt{font-size:.98rem}
@@ -331,6 +341,7 @@ function make(root, c0) {
   let renaming = null;               // 이름 바꾸는 분야
   let view = lsGet('wb_view') === 'al' ? 'al' : 'sec';              // 분야별 · 배열별
   let filt = ['A', 'N', 'U'].includes(lsGet('wb_filter')) ? lsGet('wb_filter') : 'all';   // 전체 · 정배열 · 정배열 아님 · 판정 불가
+  let W = null, wsel = null, wsec = null, wdet = null, wkey = null;       // 🌊 산업 단계 묶음 · 지금 펼친 산업(과 그 칸)
   let trust = false, trustTry = false, trySeq = 0;              // 이 기기 기억(비밀번호 한 번만)
   const visible = s => filt === 'all' || alignKey(s) === filt;
   const byCode = () => new Map(stocks.map(s => [s.code, s]));
@@ -400,10 +411,14 @@ function make(root, c0) {
       for (const g of layoutOf()) {
         const all = g.c.map(code => bc.get(code)), rs = all.filter(visible); if (!rs.length) continue;
         const avg = avgOf(rs);
+        const wi = W && renaming !== g.s ? W.secs[g.s] : null, wh = wi ? W.head[wi] : null;
         const head = renaming === g.s
           ? `<span class="hd"></span><input id="rn" value="${esc(g.s)}" maxlength="20">`
-          : `<span class="hd"></span><span class="t">${esc(g.s)}</span><button class="ib ro" data-ren="${esc(g.s)}" title="분야 이름 바꾸기">${ICON.pen}</button>`;
-        list += `<div class="sec" data-sec="${esc(g.s)}" style="${tone(g.s).v}"><div class="sh">${head}<span class="m">${rs.length === all.length ? rs.length : rs.length + '/' + all.length}종목 · 평균 <b class="${sgn(avg)}">${pct(avg, 2)}</b></span><span class="sp"></span><button class="ib ro" data-add="${esc(g.s)}" title="이 분야에 종목 넣기">${ICON.plus}</button></div>`
+          : `<span class="hd"></span><span class="t">${esc(g.s)}</span>${wh ? `<button class="wvb wv" data-wv="${esc(wi)}" title="산업 단계 자세히">${wh.b.slice(0, wh.b.indexOf('</span>') + 7)}</button>` : ''}<button class="ib ro" data-ren="${esc(g.s)}" title="분야 이름 바꾸기">${ICON.pen}</button>`;
+        const cnt = `${rs.length === all.length ? rs.length : rs.length + '/' + all.length}종목`;
+        const avgH = `<b class="${sgn(avg)}">${pct(avg, 2)}</b>`;
+        list += `<div class="sec" data-sec="${esc(g.s)}" style="${tone(g.s).v}"><div class="sh">${head}<span class="m">${wh ? `관심 ${cnt} ` : `${cnt} · 평균 `}${avgH}</span><span class="sp"></span><button class="ib ro" data-add="${esc(g.s)}" title="이 분야에 종목 넣기">${ICON.plus}</button></div>`
+          + (wh ? `<button class="sw wv${wsel === wi && wsec === g.s ? ' on' : ''}" data-wv="${esc(wi)}">${wh.b.slice(wh.b.indexOf('</span>') + 7)}<span>${esc(wh.l)}${wh.t ? ' · ' + esc(wh.t) : ''}</span><span class="go"><i>단계 근거 </i>›</span></button>` : '')
           + `<div class="rows">${rs.map(r => rowHtml(r, false)).join('')}</div></div>`;
       }
     } else {
@@ -447,8 +462,37 @@ function make(root, c0) {
     det.querySelectorAll('[data-tf]').forEach(b => b.classList.toggle('on', b.dataset.tf === tf));
     det.querySelectorAll('[data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === per));
   }
+  // ───────── 🌊 산업 단계 자세히(서버 없이 바로) ─────────
+  G.wch = G.wch || {};
+  function paintWave() {
+    if (!wdet) { wdet = document.createElement('div'); wdet.className = 'wdet wv'; }
+    if (wkey !== wsel || !wdet.firstChild) { wdet.innerHTML = '<button class="wv-x" data-wx="1">닫기</button><div class="a"></div><div class="c"></div>'; wkey = wsel; wdet._h = null; wdet.dataset.ck = ''; wdet.scrollTop = 0; }
+    const a = wdet.querySelector('.a'), c = wdet.querySelector('.c'), h = W.top[wsel] || '';
+    if (wdet._h !== h) { const op = [...a.querySelectorAll('details')].map(x => x.open); a.innerHTML = h; wdet._h = h; a.querySelectorAll('details').forEach((x, i) => { if (op[i]) x.open = true; }); }
+    const ck = W.ck[wsel]; if (wdet.dataset.ck !== ck) { const x = G.wch[wsel]; c.innerHTML = x ? x.h : ''; wdet.dataset.ck = ck; }
+  }
+  function mountWave() {                                     // 산업을 펼쳐 둔 상태면 종목 자세히 대신 산업 자세히를 보여 줘요
+    if (!wsel) return false;
+    if (!W || !W.top[wsel] || view !== 'sec') { wsel = null; if (wdet) wdet.remove(); return false; }
+    const sec = [...wb.querySelectorAll('.sec[data-sec]')].find(x => x.dataset.sec === wsec); if (!sec) { wsel = null; return false; }
+    if (det && det.parentNode) det.remove();
+    wb.querySelectorAll('.r.on').forEach(e => e.classList.remove('on'));
+    paintWave(); wdet.style.cssText = tone(wsec).v;
+    const slot = wb.querySelector('#detslot');
+    if (phone) { const h = sec.querySelector('.sw'); if (h) h.insertAdjacentElement('afterend', wdet); } else if (wdet.parentNode !== slot) { slot.innerHTML = ''; slot.appendChild(wdet); }
+    return true;
+  }
+  function closeWave() { wsel = wsec = null; if (wdet) wdet.remove(); wb.querySelectorAll('.sw.on').forEach(e => e.classList.remove('on')); }
+  function openWave(ind, sec) {
+    if (wsel === ind && wsec === sec) { closeWave(); if (!phone) { showDet = true; const r = wb.querySelector(`.r[data-code="${sel}"]`); if (r) r.classList.add('on'); mountDetail(); } return; }
+    wsel = ind; wsec = sec; if (phone) showDet = false;
+    wb.querySelectorAll('.sw.on').forEach(e => e.classList.remove('on'));
+    const box = [...wb.querySelectorAll('.sec[data-sec]')].find(x => x.dataset.sec === sec), h = box && box.querySelector('.sw'); if (h) h.classList.add('on');
+    mountWave();
+  }
   function mountDetail() {
     ensureDet();
+    if (mountWave()) return;
     const s = byCode().get(sel);
     const slot = wb.querySelector('#detslot');
     if (!s || !showDet) { slot.innerHTML = ''; if (det.parentNode) det.remove(); return; }
@@ -620,6 +664,7 @@ function make(root, c0) {
 
   // ───────── 고르기(서버 없이 바로) ─────────
   function select(code) {
+    if (wsel) { closeWave(); showDet = false; }
     if (phone && code === sel && showDet) { showDet = false; det.remove(); const r0 = wb.querySelector('.r.on'); if (r0) r0.classList.remove('on'); return; }
     if (code === sel && showDet && det.isConnected) return;
     sel = code; showDet = true;
@@ -740,6 +785,10 @@ function make(root, c0) {
       toast('이 기기 기억을 끌까요? 다음부터 비밀번호를 물어봐요.', '끄기', () => { lsDel('wb_trust'); trust = false; send('forget'); render(); toast('이 기기 기억을 껐어요.'); });
       return;
     }
+    if (e.target.closest('[data-wx]')) { openWave(wsel, wsec); return; }
+    const wvb = e.target.closest('[data-wv]');
+    if (wvb) { openWave(wvb.dataset.wv, wvb.closest('.sec').dataset.sec); return; }
+    if (e.target.closest('.wdet')) return;
     const x = e.target.closest('[data-x]');
     if (x) {
       e.stopPropagation(); if (!editable) return;
@@ -878,6 +927,8 @@ function make(root, c0) {
       G.idx = {ver: d.index.ver, c, n, k: d.index.k, h: d.index.h, nl: n.map(x => x.toLowerCase()), ch: n.map(cho)};
     }
     for (const code in (d.hist || {})) G.hist[code] = Object.assign({key: d.hist[code].key}, d.hist[code].d);       // 지난 봉
+    W = d.wave || null;                                      // 🌊 산업 단계(없으면 예전 화면 그대로)
+    if (W) for (const k in W.ch) G.wch[k] = {ck: W.ck[k], h: W.ch[k]};
     const pend = sent && (d.ack || 0) < sent && Date.now() - sent < 20000;                 // 내가 방금 고친 게 아직 서버에 안 닿았으면 내 모양을 우선
     const fresh = d.stocks;
     for (const s of fresh) { G.known.set(s.code, s); }
@@ -899,15 +950,16 @@ function make(root, c0) {
     if (typing && wb.contains(active)) { patchRows(); } else render();
     // 브라우저가 갖고 있는 것을 알려서 다음부터는 안 받게
     const have = {}; for (const code in G.hist) have[code] = G.hist[code].key;
-    const rep = JSON.stringify({idx: G.idx ? G.idx.ver : '', have});
-    if (rep !== reported) { reported = rep; A.c.setStateValue('cache', {idx: G.idx ? G.idx.ver : '', have}); }
+    const wv = {}; for (const k in G.wch) wv[k] = G.wch[k].ck;
+    const rep = JSON.stringify({idx: G.idx ? G.idx.ver : '', have, wave: wv});
+    if (rep !== reported) { reported = rep; A.c.setStateValue('cache', {idx: G.idx ? G.idx.ver : '', have, wave: wv}); }
     if (!d.locked) trustTry = false;                          // 잠겨 있으면 기억해 둔 도장으로 한 번만 열어 봐요
     else if (!trustTry && lsGet('wb_trust')) { trustTry = true; setTimeout(() => { send('trust', {token: lsGet('wb_trust')}); trySeq = sent; }, 0); }
   };
   function patchRows() {                                      // 입력 중에는 목록 숫자만 갱신
     const bc = byCode();
     wb.querySelectorAll('.r').forEach(el => { const s = bc.get(el.dataset.code); if (s) { const t = document.createElement('div'); t.innerHTML = rowHtml(s, view === 'al'); const n = t.firstElementChild; el.replaceWith(n); } });
-    const s = bc.get(sel); if (s) { paintText(s); paintChart(false); }
+    const s = bc.get(sel); if (s && !wsel) { paintText(s); paintChart(false); }
   }
   A.dispose = () => { document.removeEventListener('keydown', A.k); window.removeEventListener('pointermove', A.pm); window.removeEventListener('pointerup', A.pu); window.removeEventListener('pointercancel', A.pc); };
   return A;
@@ -920,5 +972,10 @@ def component():
     if "_comp" not in globals():
         js = (_JS.replace("__LWV__", lwchart.LW_VER).replace("__MAS__", __import__("json").dumps(lwchart.MA, ensure_ascii=False))
               .replace("__MACOL__", __import__("json").dumps(lwchart.MA_COLORS)))
-        globals()["_comp"] = st.components.v2.component(NAME, html=_HTML, css=_CSS, js=js, isolate_styles=True)
+        try:                                   # 🌊 산업 단계 그림의 모양(없어도 보드는 그대로)
+            import wave_view
+            wcss = wave_view.CSS
+        except Exception:  # noqa: BLE001
+            wcss = ""
+        globals()["_comp"] = st.components.v2.component(NAME, html=_HTML, css=_CSS + wcss, js=js, isolate_styles=True)
     return globals()["_comp"]

@@ -170,6 +170,13 @@ import data
 import holdings
 import ports
 import tradecal
+try:                                        # 🌊 SECTOR WAVE: 이 파일들에 문제가 생겨도 나머지 화면은 그대로 떠요
+    import sectorwave
+    import wave_view
+    import wave_live
+except Exception as _wave_e:  # noqa: BLE001
+    sectorwave = wave_view = wave_live = None
+    print("[WAVE] 불러오기 실패", repr(_wave_e)[:200])
 import security
 import friends
 import reports
@@ -288,7 +295,7 @@ def _src_sig(mod):
 # data를 먼저 읽어야 kangto 등 data를 쓰는 모듈이 새 함수를 봐요.
 for _alias in ("data", "stock_list", "kangto", "msig", "scout", "bigpicture", "views", "zongbae", "gq",
                "reports", "holdings", "chart_draw", "recovery", "tracker", "cashflow", "bear_check", "ipo_mod", "warm_mod",
-               "nav", "gauge", "thememap", "newsfeed", "homeboard", "guard", "theme"):
+               "nav", "gauge", "thememap", "newsfeed", "homeboard", "guard", "theme", "sectorwave", "wave_view", "wave_live"):
     _mod = globals().get(_alias)
     if _mod is None:
         continue
@@ -322,7 +329,7 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "ports": ("PORTS_VERSION", "Remote", "position", "atr20", "add_trade", "summary", "curve", "findings", "apply_edits"), "bt": ("FORMAT", "load", "situation", "sit_feats"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
             "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "homeboard": ("HOMEBOARD_VERSION", "index_pos", "day_posts", "ai_stories"), "tradecal": ("TRADECAL_VERSION", "walk", "build_ctx", "review", "habits", "calendar_html", "pack_ctx"), "guard": ("GUARD_VERSION", "kind", "hit", "JS"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
-            "nav": ("NAV_VERSION", "2027-01-01-nav14"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-31-h3"), "tradecal": ("TRADECAL_VERSION", "2027-01-01-tc1"), "ports": ("PORTS_VERSION", "2026-12-31-p9"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
+            "nav": ("NAV_VERSION", "2027-01-01-nav15"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-31-h3"), "tradecal": ("TRADECAL_VERSION", "2027-01-01-tc1"), "ports": ("PORTS_VERSION", "2026-12-31-p9"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
             "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9p2m")}
 
 
@@ -15736,6 +15743,236 @@ def _wl_cells(r: dict) -> str:
     return ('<div class="wl-m">' + "".join(f'<div><span>{k}</span><b{"" if not s or pd.isna(s) else f" style=color:{UP if s > 0 else DOWN}"}>{v}</b></div>' for k, v, s in r) + "</div>")
 
 
+# ─────────────────────────── 🌊 SECTOR WAVE(섹터 파도) ───────────────────────────
+# 계산 sectorwave.py · 이어 가기/저장 wave_live.py · 그림 wave_view.py · 기준 숫자 wave_rules.json · 산업별 종목 wave_map.json
+# 여기(app.py)는 이미 받아 둔 일봉·시세를 건네고 화면에 놓기만 해요. 실패하면 단계 표시만 빠지고 나머지는 그대로예요.
+def _wave_arrs() -> dict:
+    if data.MOCK:
+        return _wave_mock()["arr"]
+    if booting():                                 # 막 켜졌을 때는 첫 화면이 먼저 → 저장된 마지막 기록으로 보여 줘요
+        return {}
+    S = _scan_store()
+    _scan_seed(S)
+    with S["lock"]:
+        return dict(S["arr"])
+
+
+@st.cache_resource(show_spinner=False)
+def _wave_mock() -> dict:
+    """(시험용) WAVE_NPZ에 전 종목 묶음 파일을 주면 모의 화면에서도 실제 일봉으로 그려요."""
+    f = os.environ.get("WAVE_NPZ")
+    if not f:
+        return {"arr": {}, "q": {}}
+    with open(f, "rb") as fh:
+        arr, d = warm_mod.unpack_scan(fh.read())["arr"], os.environ.get("WAVE_LIVE")      # WAVE_LIVE = 장중인 셈 칠 날짜
+    if not d:
+        return {"arr": arr, "q": {}}
+    q, t = {}, np.datetime64(d)
+    for c, a in arr.items():
+        i = int(np.searchsorted(a[0], t))
+        if 0 < i < len(a[0]) and a[0][i] == t:
+            q[c] = {"price": float(a[4][i]), "base": float(a[4][i - 1]), "high": float(a[2][i]), "volume": float(a[5][i]) * .6}
+    return {"arr": {c: tuple(v[a[0] < t] for v in a) for c, a in arr.items()}, "q": q}
+
+
+def _wave_quotes(codes: tuple) -> dict:
+    """전 종목 실시간 시세(다른 화면과 같은 창고라 따로 더 받지 않아요)."""
+    return _wave_mock()["q"] if data.MOCK else load_scan_quotes(tuple(sorted({u["code"] for u in (load_universe() or [])})) or codes)
+
+
+def _wave_now():
+    d = os.environ.get("WAVE_LIVE") if data.MOCK else None
+    return data.now_kst() if not d else pd.Timestamp(f"{d} 11:20", tz="Asia/Seoul").to_pydatetime()
+
+
+@st.cache_resource(show_spinner=False, max_entries=1)
+def _wave_box(ver: str):
+    tok = _secret("GITHUB_TOKEN")
+    rem = wave_live.Remote(tok, _secret("GITHUB_REPO", "kimgun124-boop/very")) if tok and not data.MOCK else None
+    L = wave_live.Live(_wave_arrs, _wave_quotes, lambda: {u["code"]: u["name"] for u in (load_universe() or [])}, rem, _wave_now)
+
+    def first():                                  # 켜지자마자: 저장된 기록으로 먼저 그려 둬요(1초 안)
+        try:
+            _wave_load(L)
+        except Exception as e:  # noqa: BLE001
+            _log_tab_err("섹터 파도 첫 기록", e)
+    threading.Thread(target=first, daemon=True).start()
+    return L
+
+
+def _wave_load(L) -> dict:
+    o = L.refresh()
+    o["html"] = wave_view.render(o)
+    return o
+
+
+def _wave_ver() -> str:
+    return f"{sectorwave.WAVE_VERSION}|{wave_live.LIVE_VERSION}|{wave_view.VIEW_VERSION}"
+
+
+def _wave(wait: bool = False) -> dict | None:
+    """지금 단계(1분마다 뒤에서 새로). 아직 없거나 꺼졌거나 오류면 None."""
+    if wave_live is None or os.environ.get("WAVE_OFF"):
+        return None
+    try:
+        L = _wave_box(_wave_ver())
+        o = swr(("wave", _wave_ver()), 60, lambda: _wave_load(L), "산업별 단계를 계산하는 중이에요.", first_wait=wait, empty=None) or L.out
+        return o if o and o.get("html") and not o.get("off") else None
+    except Exception as e:  # noqa: BLE001
+        _log_tab_err("섹터 파도", e)
+        return None
+
+
+def _wave_daily() -> None:
+    """(앱 깨워 두기 접속에서) 뒤에서 한 번: 막 켜진 서버면 전 종목 일봉이 올 때까지 기다렸다가 그날 단계를 확정해요."""
+    if wave_live is None or os.environ.get("WAVE_OFF") or data.MOCK:
+        return
+    L = _wave_box(_wave_ver())
+
+    def work():
+        try:
+            while booting():
+                time.sleep(3)
+            _wave_load(L)
+        except Exception as e:  # noqa: BLE001
+            _log_tab_err("섹터 파도 매일 확정", e)
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _wave_link(section: str, codes, o: dict) -> str | None:
+    """관심종목 칸 → 산업(직접 고른 연결이 먼저)."""
+    ln = (o.get("edit") or {}).get("link") or {}
+    if section in ln:
+        return ln[section] if ln[section] in o["items"] else None
+    return sectorwave.match(section, codes, o["map"])
+
+
+def _wave_payload(rows: list[dict], have: dict) -> dict | None:
+    """관심종목 보드에 보낼 단계 묶음. 지난 기록·차트는 브라우저가 이미 갖고 있으면 빼고 보내요."""
+    o = _wave()
+    if not o:
+        return None
+    try:
+        by: dict = {}
+        for r in rows:
+            by.setdefault(r["sector"], []).append(r["code"])
+        secs = {s: k for s, cs in by.items() if (k := _wave_link(s, cs, o))}
+        H, use = o["html"], sorted(set(secs.values()))
+        return {"secs": secs, "head": {k: H["head"][k] for k in use}, "top": {k: H["top"][k] for k in use}, "ck": {k: H["ck"][k] for k in use},
+                "ch": {k: H["ch"][k] for k in use if have.get(k) != H["ck"][k]}}
+    except Exception as e:  # noqa: BLE001
+        _log_tab_err("홈·섹터 단계", e)
+        return None
+
+
+def render_wave_tab():
+    """🌊 섹터 파도: 생애주기 지도 + 산업별 단계·근거·차트 + 검증 + 분류 고치기."""
+    _sec_h("섹터 파도", "산업이 주도 섹터로 태어나고 퍼지고 약해지는 과정 — 관심종목이 아니라 산업 전체 종목으로 판정해요")
+    if wave_live is None or os.environ.get("WAVE_OFF"):
+        st.info("섹터 파도 기능이 꺼져 있어요.")
+        return
+    L = _wave_box(_wave_ver())
+    if ((L.S or {}).get("edit") or {}).get("off"):
+        st.info("섹터 파도를 꺼 두었어요. 홈의 단계 표시도 안 나와요.")
+        if _wl_unlock() and st.button("다시 켜기", type="primary", key="wv_on"):
+            L.edit(lambda e: e.update(off=False))
+            swr_clear("wave")
+            _rerun_frag()
+        return
+    o = _wave(wait=True)
+    if not o:
+        st.warning("산업별 단계를 아직 계산하지 못했어요. 1분 뒤 자동으로 다시 해요. 다른 화면은 그대로 쓸 수 있어요.")
+        return
+    bad = [x for x in (o["note"], o["err"]) if x]
+    asof = (f"기준 {o['asof'][:4]}년 {int(o['asof'][5:7])}월 {int(o['asof'][8:])}일 {o['status']}" + (f"({o['at']} 시세)" if o.get("live") else "") + f" · {len(o['items'])}개 산업 · 판정 기준 {o['rules']['v']}"
+            + (" · 장중 숫자는 예비예요. 단계는 15:40 뒤 종가로 확정돼요" if o.get("live") else ""))
+    if bad:
+        st.warning(" · ".join(bad))
+    H, comp = o["html"], wave_view.component()
+    if comp is not None:
+        try:
+            have = st.session_state["wave_tab"].have              # 브라우저가 이미 가진 차트 묶음이면 다시 안 보내요
+        except Exception:  # noqa: BLE001
+            have = None
+        comp(key="wave_tab", on_have_change=lambda: None, data={"key": H["key"], "board": f'<p class="wv-asof">{html.escape(asof)}</p>' + H["board"], "top": H["top"], "ch": {} if have == H["key"] else H["ch"], "ck": H["ck"]})
+    else:
+        st.markdown(f"<style>{wave_view.CSS}</style><div class='wv'><p class='wv-asof'>{html.escape(asof)}</p>{H['board']}</div>", unsafe_allow_html=True)
+        k = st.selectbox("산업", list(o["items"]), key="wv_pick")
+        st.markdown(f"<div class='wv wv-slot'>{H['top'][k]}{H['ch'][k]}</div>", unsafe_allow_html=True)
+    with st.expander("이 판정을 얼마나 믿을 수 있나 (과거 검증)"):
+        try:
+            with open(os.path.join(sectorwave.DIR, "wave_check.json"), encoding="utf-8") as f:
+                st.markdown(f"<style>{wave_view.CSS}</style><div class='wv'>{wave_view.check_html(json.load(f))}</div>", unsafe_allow_html=True)
+        except (OSError, ValueError, KeyError) as e:
+            st.caption(f"검증 자료를 열지 못했어요({type(e).__name__}).")
+    with st.expander("단계를 나누는 기준 숫자"):
+        _wave_rules_table(o["rules"])
+    ss = st.session_state                             # 비밀번호를 넣거나 저장한 뒤에도 이 칸이 접히지 않게
+    if not _wl_can_edit():
+        ss["wv_was_locked"] = True
+    elif ss.pop("wv_was_locked", False):
+        ss["wv_edit_open"] = True
+    with st.expander("관심종목 칸 연결 · 산업별 종목 고치기 · 끄기", expanded=bool(ss.get("wv_edit_open"))):
+        _wave_edit(o, L)
+
+
+def _wave_rules_table(R: dict):
+    try:
+        with open(os.path.join(sectorwave.DIR, "wave_rules.json"), encoding="utf-8") as f:
+            js = json.load(f)["rules"]
+    except (OSError, ValueError, KeyError):
+        js = {}
+    st.dataframe(pd.DataFrame([{"기준": v[1], "값": f"{R[k]:g}", "처음 값": f"{sectorwave.DEFAULTS[k]:g}"} for k, v in js.items() if k in sectorwave.DEFAULTS]), hide_index=True, height=420, width="stretch")
+    st.caption("바꾸려면 GitHub 저장소의 wave_rules.json에서 숫자만 고치면 돼요. 바꾼 날부터 새 기준으로 판정하고, 지난 기록에는 그때 쓴 기준판 이름이 남아요. 거래대금은 종가×거래량으로 구한 추정치예요.")
+
+
+def _wave_edit(o: dict, L):
+    if not _wl_unlock():
+        return
+    names, D = list(o["items"]), _watch_db()["d"]["stocks"]
+    by: dict = {}
+    for x in D:
+        by.setdefault(x["sector"], []).append(x["code"])
+
+    def done(msg: str, err: str):
+        swr_clear("wave")
+        st.session_state["wv_edit_open"] = True
+        st.toast(err or msg, icon="⚠️" if err else "✅")
+        _rerun_frag()
+    st.markdown("**관심종목 칸을 어느 산업으로 볼까요**")
+    NONE, cols = "단계 표시 안 함", st.columns(2 if _phone() else 3)
+    pick = {}
+    for i, (s_, cs) in enumerate(by.items()):
+        cur = _wave_link(s_, cs, o)
+        pick[s_] = (cur, cols[i % len(cols)].selectbox(s_, [NONE, *names], index=names.index(cur) + 1 if cur in names else 0, key=f"wv_ln_{s_}"))
+    ch = {s_: ("" if v == NONE else v) for s_, (cur, v) in pick.items() if (cur or NONE) != v}
+    if st.button(f"연결 저장 ({len(ch)}개 바뀜)" if ch else "연결 저장", disabled=not ch, key="wv_ln_save"):
+        done("연결을 바꿨어요.", L.edit(lambda e: e.setdefault("link", {}).update(ch)))
+    st.markdown("**산업별 분석 종목**")
+    k = st.selectbox("산업", names, key="wv_ed_ind")
+    it = o["items"][k]
+    st.caption(f"{len(it['codes'])}종목 · {it['src']}. 종목을 넣거나 빼면 다음 거래일부터 반영되고, 지난 기록은 바뀌지 않아요.")
+    nx = str(np.busday_offset(np.datetime64(o["thru"]), 1, roll="forward", holidays=data.KRX_HOL))
+    soon = [x for x in (o.get("edit") or {}).get("chg") or [] if x[4] > o["thru"]]
+    if soon:
+        st.info(f"{int(nx[5:7])}월 {int(nx[8:])}일부터 반영돼요: " + " · ".join(f"{x[1]} {html.escape(x[3])} {'넣기' if x[0] == 'add' else '빼기'}" for x in soon))
+        if st.button("예정된 변경 모두 취소", key="wv_soon_x"):
+            done("예정된 변경을 취소했어요.", L.edit(lambda e: e.update(chg=[x for x in e.get("chg") or [] if x[4] <= o["thru"]])))
+    gone = {x[2] for x in soon if x[0] == "drop" and x[1] == k}
+    a, b = st.columns(2)
+    drop = a.multiselect("뺄 종목", [c for c in it["codes"] if c not in gone], format_func=lambda c: f"{it['nm'].get(c, c)} ({c})", key=f"wv_drop_{k}", placeholder="종목 이름")
+    if a.button("빼기", disabled=not drop, key="wv_drop_go"):
+        done(f"{k}에서 {len(drop)}종목을 뺐어요.", L.edit(lambda e: e.setdefault("chg", []).extend(["drop", k, c, it["nm"].get(c, c), nx] for c in drop)))
+    uni = {u["code"]: u["name"] for u in (load_universe() or [])}
+    add = b.multiselect("넣을 종목", [c for c in uni if c not in it["codes"]], format_func=lambda c: f"{uni.get(c, c)} ({c})", key=f"wv_add_{k}", placeholder="종목 이름")
+    if b.button("넣기", disabled=not add, key="wv_add_go"):
+        done(f"{k}에 {len(add)}종목을 넣었어요.", L.edit(lambda e: e.setdefault("chg", []).extend(["add", k, c, uni[c], nx] for c in add)))
+    st.markdown("**섹터 파도 끄기**")
+    st.caption("끄면 홈의 단계 표시와 계산이 모두 멈추고 예전 화면 그대로 돼요. 기록은 지워지지 않고, 이 탭에서 다시 켤 수 있어요.")
+    if st.button("끄기", key="wv_off"):
+        done("섹터 파도를 껐어요.", L.edit(lambda e: e.update(off=True)))
+
+
 # ── ② 관심종목 보드(브라우저 안에서 도는 화면: watchboard.py) ──
 WB_KEY = "wl_board"
 WB_TAIL = 3                                  # 최근 봉 3개는 1분마다 새로, 그 앞(지난 봉)은 한 번만 보내요
@@ -15884,7 +16121,7 @@ def _wb_payload(df: pd.DataFrame, rows: list[dict], news: dict, locked: bool) ->
         _WL_SAVE["res"] = None
         if not res[0]:                                         # 뒤에서 저장하다 실패했으면 알려 줘요
             msg = (False, f"저장에 실패했어요. {res[1]}")
-    return {"v": 1, "ack": ss.get("wl_ack", 0), "locked": locked, "phone": _phone(), "sel": ss.get("wl_sel"), "stocks": stocks, "hist": hist,
+    return {"v": 1, "wave": _wave_payload(rows, cache.get("wave") if isinstance(cache.get("wave"), dict) else {}), "ack": ss.get("wl_ack", 0), "locked": locked, "phone": _phone(), "sel": ss.get("wl_sel"), "stocks": stocks, "hist": hist,
             "trust": ss.get("wl_trust_tok") if not locked else None, "trustRes": ss.get("wl_trust_res"),
             "index": None if cache.get("idx") == idx["ver"] else {k: idx[k] for k in ("ver", "c", "n", "k", "h")},
             "msg": {"id": time.time_ns(), "ok": msg[0], "text": msg[1]} if msg else None}
@@ -17118,6 +17355,7 @@ NAV_DESC = {
     "🕯️ 차트": "종목 검색 → 일·주·월봉 차트", "📥 리포트": "리포트를 넣으면 종목이 보드에 반영",
     "👥 포트폴리오": "두 사람 수익 비교 · 매매 분석 · 기록 고치기",
     "📅 매매 캘린더": "감시주문 체결 기록 달력 · 지수·거래량·수급과 견준 복기",
+    "🌊 섹터 파도": "산업마다 지금 어느 단계인지 — 선행 강세 → 집단 강세 → 조정 → 확산 → 정착 → 약화",
     "💼 내 보유": "보유 종목을 내 원칙으로 점검", "👀 보유 살피기": "보유 종목 실시간 수급·뉴스 + AI 판단",
     "🏁 신고가 후보": "넥장까지 반영한 진짜 돌파·찍고 밀림", "🏔️ 신고가": "역사적·52주 신고가를 섹터별로",
     "🆕 신규상장": "최근 1년 신규상장(KIND 공식) — 공모가·상장 후 고점 돌파",
@@ -17499,6 +17737,7 @@ def _make_jobs(p: dict) -> dict:
         "⭐ 내 종목": lambda: render_watch_tab(df, quotes, histories),
         "👥 포트폴리오": lambda: render_ports_tab(quotes),
         "📅 매매 캘린더": lambda: render_tradecal_tab(quotes),
+        "🌊 섹터 파도": render_wave_tab,
         "💼 내 보유": lambda: render_holdings_tab(df, quotes),
         "👀 보유 살피기": lambda: render_monitor_tab(df, quotes),
         "🕯️ 차트": lambda: render_chart_tab(df, quotes),
@@ -18077,6 +18316,7 @@ def render_list(df, histories, quote_error, shares_store, fins_all=None):
 theme.header("밸류체인 신고가 보드", "추세추종 원칙으로 보는 오늘의 시장")
 if st.session_state.get("_keep_only"):
     board_product()                        # 앱 깨워 두기 접속: 자료만 미리 받아 두고 끝
+    _wave_daily()                          # 🌊 아무도 안 들어온 날에도 그날 산업 단계를 확정해 저장해요
     st.stop()
 with st.container(key="vg_slot"):
     try:
