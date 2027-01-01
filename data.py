@@ -747,7 +747,15 @@ def compute_metrics(hist: pd.DataFrame, quote: dict | None, today: date | None =
     if prev is not None:
         prev = float(prev)
 
-    wmask = dts >= today64 - np.timedelta64(364, "D")
+    # 52주 창은 '지금 세션' 기준(주말·휴장일엔 마지막 거래일 기준) — 🏁 신고가 후보(win52_start)·네이버 공식값과 같게.
+    # 예전엔 달력 오늘 기준이라 토·일에 1년 전 그 주 봉이 빠져 공식 52주 최고가와 어긋났어요(원익홀딩스 1/2: 48,150 vs 50,200).
+    anchor64 = today64
+    if not last_is_today:
+        try:
+            anchor64 = min(today64, np.datetime64(last_session_day(today), "D"))
+        except Exception:  # noqa: BLE001
+            anchor64 = today64
+    wmask = dts >= anchor64 - np.timedelta64(364, "D")
     if not wmask.any():
         wmask = np.zeros(len(dts), dtype=bool)
         wmask[-250:] = True

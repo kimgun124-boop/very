@@ -253,6 +253,12 @@ def judge(h: dict, m: dict, bars: pd.DataFrame | None, ctx: dict) -> dict:
     breakeven = lock_r is not None
     stop_price = avg * (1 + lock_r * stop_pct / 100) if breakeven else avg * (1 - stop_pct / 100)
     stop_label = ("본전" if lock_r == 0 else f"+{lock_r}R") if breakeven else f"-{stop_pct:.0f}%"
+    if vol_mode and not tight and not h.get("stop_pct") and base_stop > 6.0:
+        # 손절선은 내려가지 않아요: 변동성 장세에서 -6%로 좁혀 두었다가 수익 쿠션(+1R)이 생기면 8%/ATR 폭으로 돌아가면서
+        # 값이 오를수록 손절가가 오히려 내려가던 문제(평단 10,000: 10,700일 때 9,400 → 10,900일 때 9,200)를 막아요.
+        floor = avg * (1 - 6.0 / 100)
+        if stop_price < floor:
+            stop_price, stop_label = floor, "-6%"
     target3r = avg * (1 + 3 * stop_pct / 100)
     out.update(pnl=pnl, r=r_now, stop_pct=stop_pct, stop_price=stop_price, stop_dist=(price / stop_price - 1) * 100,
                target3r=target3r, max_r=max_r, cushion=cushion, tight=tight, ladder=ladder, lock_r=lock_r)

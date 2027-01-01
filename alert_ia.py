@@ -75,7 +75,8 @@ def main():
     now = data.now_kst()
     force = "--force" in sys.argv
     t = now.time()
-    if not force and (now.weekday() >= 5 or not (dtime(9, 30) <= t <= dtime(15, 25))):
+    closed = now.weekday() >= 5 or not getattr(data, "is_trading_day", lambda d: True)(now.date())   # 주말 + 거래소 휴장일(성탄절·연말·신정 등)
+    if not force and (closed or not (dtime(9, 30) <= t <= dtime(15, 25))):
         print("장 시간이 아니에요:", now)
         return
     phase = "close" if dtime(15, 5) <= t <= dtime(15, 25) else "morning"

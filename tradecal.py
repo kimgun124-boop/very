@@ -14,6 +14,7 @@ import html
 import math
 from datetime import date, timedelta
 
+import numpy as np
 import pandas as pd
 
 TRADECAL_VERSION = "2027-01-01-tc1"
@@ -265,17 +266,33 @@ def _ma20(df: pd.DataFrame) -> pd.Series:
     return df["close"].astype(float).rolling(20).mean()
 
 
+def _atr_at(df: pd.DataFrame | None, j: int | None) -> float | None:
+    """j번째 봉까지의 ATR20(%) — 보드(holdings._atr_at)와 같은 식."""
+    if df is None or j is None or j < 20:
+        return None
+    try:
+        hi, lo, cl = (df[k].astype(float).values[j - 20:j + 1] for k in ("high", "low", "close"))
+        tr = np.maximum(hi[1:], cl[:-1]) - np.minimum(lo[1:], cl[:-1])
+        v = float(np.nanmean(tr) / cl[-1] * 100) if cl[-1] > 0 else None
+        return v if v is not None and np.isfinite(v) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def rule_exit(df: pd.DataFrame | None, first: str) -> tuple[str, float] | None:
-    """처음 산 날 이후, 종가가 20일선 위에서 아래로 내려온 첫날 (날짜, 종가)."""
-    if df is None or len(df) < 25:
+    """내 원칙의 나머지 정리: 처음 산 날 이후, 일봉 5일선이 50일선에 닿은(위에서 내려와 같거나 아래가 된) 첫날 (날짜, 종가).
+    (예전엔 '20일선 종가 이탈'로 복기해서 원칙과 다른 기준으로 '더 좋았을 때'를 말했어요.)"""
+    if df is None or len(df) < 55:
         return None
     j = _pos(df, first)
     if j is None:
         return None
-    c, m = df["close"].astype(float).values, _ma20(df).values
-    for k in range(max(j + 1, 20), len(df)):
-        if c[k] < m[k] and c[k - 1] >= m[k - 1]:
-            return str(df["date"].iloc[k].date()), float(c[k])
+    c = df["close"].astype(float)
+    m5, m50 = c.rolling(5).mean().values, c.rolling(50).mean().values
+    cv = c.values
+    for k in range(max(j + 1, 50), len(df)):
+        if m5[k] <= m50[k] and m5[k - 1] > m50[k - 1]:
+            return str(df["date"].iloc[k].date()), float(cv[k])
     return None
 
 
@@ -369,7 +386,7 @@ def _review_buy(t, info, trip, df, i, px, s, ix, sf, out, tip):
     if s.get("h20", -99) >= -1 and s.get("volx") is not None and s["volx"] < 1.0:
         tip(f"고점 돌파 자리인데 거래량이 50일 평균의 {s['volx']:.1f}배로 약했어요. 돌파는 거래량이 1.5배 안팎으로 붙을 때만 믿고, 약하면 다음 날 확인 뒤에 사는 쪽이 안전했어요.")
     if ix.get("up60") is False:
-        tip(f"지수가 60일선 아래({ix['g60']:+.1f}%)일 때 샀어요. 이런 날은 비중을 절반으로 줄이거나 감시주문을 쉬는 걸 규칙으로 두면 손실이 줄어요.")
+        tip(f"지수가 60일선 아래({ix['g60']:+.1f}%)일 때 샀어요. 내 원칙상 이런 날은 본매매를 쉬고 정찰병 크기로만 사요.")
     if sf and _flow_both(sf) < 0:
         tip(f"그날 외국인({_eok(sf.get('외'))})·기관({_eok(sf.get('기'))})이 같이 팔고 있었어요. 두 수급이 같이 받쳐 줄 때 사면 실패가 덜했을 자리예요.")
     if out.get("mae") is not None and out["mae"] <= -sp:
@@ -409,11 +426,12 @@ def _review_sell(t, info, trip, df, i, px, s, ix, sf, out, tip):
 
     if out["tone"] == "w" and up is not None:
         if ret is not None and ret >= 0:
-            tip(f"판 뒤 20거래일 안에 최고 {up:+.1f}%({px_text(code, out.get('hi_px', px))})까지 더 올랐어요. 전량을 한 번에 정리하기보다 절반만 팔고 나머지는 '20일선 종가 이탈' 같은 추세 감시주문으로 남기면 오르는 구간을 더 가져갈 수 있었어요.")
+            tip(f"판 뒤 20거래일 안에 최고 {up:+.1f}%({px_text(code, out.get('hi_px', px))})까지 더 올랐어요. 원칙대로 3R에서 절반만 팔고 나머지는 '5일선이 50일선에 닿을 때' 정리하면 오르는 구간을 더 가져갈 수 있었어요.")
         else:
             tip(f"손절 뒤 20거래일 안에 {up:+.1f}%까지 반등했어요. 손절선은 유지하되, 같은 종목이 20일선을 되찾고 거래량이 붙으면 다시 진입하는 감시주문(재진입)을 같이 세워 두세요.")
-    if ret is not None and ret < -BASE_STOP:
-        tip(f"평단 대비 {ret:+.1f}%에서 팔았어요. 손절 기준(-{BASE_STOP:.0f}% 또는 ATR)보다 깊어요. 손절 감시주문을 매수 직후 같이 걸어 두면 이 폭을 막을 수 있어요.")
+    sp = max(BASE_STOP, _atr_at(df, _pos(df, trip["first"]) if (df is not None and trip.get("first")) else None) or 0)   # ATR이 8%보다 크면 손절폭도 ATR
+    if ret is not None and ret < -sp:
+        tip(f"평단 대비 {ret:+.1f}%에서 팔았어요. 손절 기준(-{sp:.0f}%, 산 날 ATR 반영)보다 깊어요. 손절 감시주문을 매수 직후 같이 걸어 두면 이 폭을 막을 수 있어요.")
     if info.get("tag") == "정리" and trip.get("first"):
         rx = rule_exit(df, trip["first"])
         if rx:
@@ -421,14 +439,14 @@ def _review_sell(t, info, trip, df, i, px, s, ix, sf, out, tip):
             better = (rp / px - 1) * 100                      # 규칙 가격이 실제 매도가보다 얼마나 높았나(+면 규칙이 나았어요)
             word = "먼저" if str(t["date"]) < rd else "늦게" if str(t["date"]) > rd else "같은 날"
             md = rd[5:].replace("-", "/")
-            out["facts"].append(("20일선 이탈 규칙", f"{md} 종가 {px_text(code, rp)}에서 이탈 · 실제는 {word} 팔았고 규칙가 대비 {(px / rp - 1) * 100:+.1f}%"))
+            out["facts"].append(("5일선·50일선 규칙", f"{md} 5일선이 50일선에 닿음(종가 {px_text(code, rp)}) · 실제는 {word} 팔았고 규칙가 대비 {(px / rp - 1) * 100:+.1f}%"))
             if better >= 1 and out["tone"] != "g":
                 if str(t["date"]) < rd:
-                    tip(f"종가가 20일선을 내려간 건 {md}({px_text(code, rp)})이에요. 그날까지 들고 갔다면 실제 매도가보다 {better:.1f}% 더 받았어요. 이탈 종가에 자동으로 정리되는 감시주문을 써 볼 만해요.")
+                    tip(f"5일선이 50일선에 닿은 건 {md}(종가 {px_text(code, rp)})이에요. 원칙대로 그날까지 들고 갔다면 실제 매도가보다 {better:.1f}% 더 받았어요.")
                 elif str(t["date"]) > rd:
-                    tip(f"{md}에 20일선을 이탈했을 때 규칙대로 정리했다면 {better:.1f}% 더 지켰어요. '20일선 종가 이탈' 조건을 감시주문에 넣어 두세요.")
+                    tip(f"{md}에 5일선이 50일선에 닿았을 때 원칙대로 정리했다면 {better:.1f}% 더 지켰어요.")
         elif df is not None and i is not None and i > 20:
-            out["facts"].append(("20일선 이탈 규칙", "판 뒤에도 20일선 위를 지켰어요" if i == len(df) - 1 or up is not None else "아직 이탈 없음"))
+            out["facts"].append(("5일선·50일선 규칙", "판 뒤에도 5일선이 50일선 위예요" if i == len(df) - 1 or up is not None else "아직 닿지 않음"))
     if sf and _flow_both(sf) > 0 and ret is not None and ret >= 0:
         tip(f"외국인({_eok(sf.get('외'))})·기관({_eok(sf.get('기'))})이 같이 사던 날 팔았어요. 수급이 같이 들어오는 날은 한 템포 더 들고 가는 규칙도 볼 만해요.")
     if not out["tips"] and out["tone"] == "g":

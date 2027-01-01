@@ -11609,7 +11609,12 @@ def render_nh_candidates(df: pd.DataFrame, histories: dict, quotes: dict):
         scope_txt = (f"전 종목 일봉 받는 중 {prog['have']:,}/{prog['total']:,} — 받은 종목 + 보드 종목으로 먼저 보여줘요"
                      + (" (1분마다 늘어나요)" if prog["running"] else
                         f" (서버 메모리 {rss_mb():.0f}MB라 잠시 멈춤)" if rss_mb() > SCAN_MEM_MAX else ""))
-    st.markdown(f'<div class="nh-head"><b>🏁 신고가 후보</b><span>기준: {data.now_kst():%y.%m.%d %H:%M} · '
+    _now = data.now_kst()
+    if data._is_session_now(_now.date()):
+        _basis = f"{_now:%y.%m.%d %H:%M}"
+    else:        # 주말·휴장일·장 전: 판정은 마지막 거래일 세션 기준(지금 시각만 쓰면 휴일 날짜가 '기준'처럼 보였어요)
+        _basis = f"{pd.Timestamp(data.last_session_day(_now.date())):%y.%m.%d} 세션 (지금 {_now:%m/%d %H:%M})"
+    st.markdown(f'<div class="nh-head"><b>🏁 신고가 후보</b><span>기준: {_basis} · '
                 f'KRX {data.market_status(quotes)} · {_nxt_status(nxt)} · {scope_txt}</span></div>',
                 unsafe_allow_html=True)
     with st.expander("읽는 법 · 판정 기준"):
@@ -13231,8 +13236,9 @@ def render_trade_board(df: pd.DataFrame, histories: dict, quotes: dict):
           "rule": "내 원칙: 코스피·코스닥 둘 다 60일선 위여야 본매매(유닛). 하나라도 아래면 정찰병 크기만",
           "v": "본매매 가능" if market_ok else ("정찰병 크기만" if market_ok is False else "확인 중")}
     s3 = {"t": "주도 · 액션 섹터", "ok": bool(n_lead),          # 원칙: 주도섹터(52주 신고가 2종목↑)가 없으면 돌파 매매 안 함
-          "facts": [f"주도섹터(5일 안 신고가 2종목↑) {n_lead}개" + (f": {', '.join(lead_names)}" if lead_names else ""),
-                    f"오늘 인더스트리 액션 {len(ia_secs)}개" + (f": {', '.join(ia_secs[:3])}" if ia_secs else "")],
+          "facts": [f"주도섹터({recent_days}일 안 신고가 {min_count}종목↑) {n_lead}개" + (f": {', '.join(lead_names)}" if lead_names else ""),
+                    (f"{'오늘' if sig.get('day') in (None, data.now_kst().date()) else pd.Timestamp(sig['day']).strftime('%m/%d') + ' 세션'} "
+                     f"인더스트리 액션 {len(ia_secs)}개") + (f": {', '.join(ia_secs[:3])}" if ia_secs else "")],
           "rule": "내 원칙: 주도섹터가 없으면 돌파매매 안 함 · 스승님: 그날 액션 섹터의 선도주가 1순위",
           "v": "주도섹터 있음" if n_lead else ("주도섹터 없음 — 돌파매매 쉼 (액션 섹터는 지켜보기만)" if ia_secs
                                                else "섹터 없음 — 돌파매매 쉼")}
