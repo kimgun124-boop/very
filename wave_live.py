@@ -22,7 +22,7 @@ import requests
 import data
 import sectorwave as sw
 
-LIVE_VERSION = "2027-01-01-wl1"
+LIVE_VERSION = "2027-01-01-wl2"
 BRANCH, FILE = "wave", "wave_state.json.gz"
 KRX_DAYS = 25                                   # 정규장 종가를 남겨 두는 날 수(20일 수익률까지 필요)
 CLOSE_AT = dtime(15, 40)                        # 이 시각 뒤에 종가를 확정해요(정규장 마감 15:30)
@@ -43,10 +43,11 @@ class Remote:
             return None, None
         r.raise_for_status()
         j = r.json()
-        return json.loads(gzip.decompress(base64.b64decode(j["content"]))), j["sha"]
+        S = json.loads(gzip.decompress(base64.b64decode(j["content"])))
+        return {**S, "krx": sw.unpack_krx(S.get("krx"))}, j["sha"]
 
     def save(self, S: dict, sha: str | None, msg: str) -> None:
-        raw = gzip.compress(json.dumps(S, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)
+        raw = gzip.compress(json.dumps({**S, "krx": sw.pack_krx(S.get("krx"))}, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)
         body = {"message": msg, "branch": BRANCH, "content": base64.b64encode(raw).decode()}
         if sha:
             body["sha"] = sha
@@ -58,7 +59,8 @@ class Remote:
 
 def load_seed() -> dict:
     with open(os.path.join(sw.DIR, "wave_seed.json"), encoding="utf-8") as f:
-        return json.load(f)
+        S = json.load(f)
+    return {**S, "krx": sw.unpack_krx(S.get("krx"))}
 
 
 def apply_edit(mp: dict, ed: dict | None) -> dict:
@@ -236,7 +238,7 @@ class Live:
         start = int(np.searchsorted(L["d"], np.datetime64(S["thru"]), side="right"))
         krx = dict(S.get("krx") or {})
         if used:                                             # 정규장 종가 장부: 앞날(시세의 기준가) + 확정된 오늘
-            codes = sorted({s[0] for i in mp["industries"] for s in i["stocks"] if s[0] in L["pos"]})
+            codes = L["codes"]                               # 전 종목: 비교 기준인 시장 평균도 정규장 종가로 재야 단계가 맞아요
             for t in (len(L["d"]) - 2, len(L["d"]) - 1):
                 if t >= 0 and L["fixed"][t] and t < end:
                     krx[str(L["d"][t])] = {c: round(float(L["F"][t, L["pos"][c]]), 2) for c in codes if L["traded"][t, L["pos"][c]]}
