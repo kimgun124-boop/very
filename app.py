@@ -169,6 +169,7 @@ def trim_maybe(every: float = 60.0) -> None:
 import data
 import holdings
 import ports
+import tradecal
 import security
 import friends
 import reports
@@ -319,9 +320,9 @@ _MOD_REQ = {"msig": ("MARKET_VERSION", "analyze", "action_text"),
             "zongbae": ("ZB_VERSION", "VIEWS", "checks", "verdict", "candidates", "market_type", "summary_line"),
             "gq": ("QUOTES_VERSION", "today_quote", "load", "CAT_COLOR"),
             "nav": ("NAV_VERSION", "NAV", "WHERE", "path"), "ports": ("PORTS_VERSION", "Remote", "position", "atr20", "add_trade", "summary", "curve", "findings", "apply_edits"), "bt": ("FORMAT", "load", "situation", "sit_feats"), "gauge": ("GAUGE_VERSION", "fetch", "check", "macro_rows"),
-            "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "homeboard": ("HOMEBOARD_VERSION", "index_pos", "day_posts", "ai_stories"), "guard": ("GUARD_VERSION", "kind", "hit", "JS"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
+            "newsfeed": ("NEWS_VERSION", "fetch", "html_view"), "homeboard": ("HOMEBOARD_VERSION", "index_pos", "day_posts", "ai_stories"), "tradecal": ("TRADECAL_VERSION", "walk", "build_ctx", "review", "habits", "calendar_html", "pack_ctx"), "guard": ("GUARD_VERSION", "kind", "hit", "JS"), "thememap": ("THEME_VERSION", "build", "map_html"), "theme": ("UI_VERSION", "header", "CSS")}
 _MOD_VER = {"kangto": ("KT5_VERSION", "2026-12-09-kt6wk"), "gq": ("QUOTES_VERSION", "2026-11-03-guru"), "msig": ("MARKET_VERSION", MARKET_VERSION), "scout": ("SCOUT_VERSION", "2026-11-02-ftdbreak"),
-            "nav": ("NAV_VERSION", "2026-12-31-nav13"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-31-h3"), "ports": ("PORTS_VERSION", "2026-12-31-p9"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
+            "nav": ("NAV_VERSION", "2027-01-01-nav14"), "homeboard": ("HOMEBOARD_VERSION", "2026-12-31-h3"), "tradecal": ("TRADECAL_VERSION", "2027-01-01-tc1"), "ports": ("PORTS_VERSION", "2026-12-31-p9"), "gauge": ("GAUGE_VERSION", "2026-12-23-g1"),
             "newsfeed": ("NEWS_VERSION", "2026-12-23-n3"), "guard": ("GUARD_VERSION", "2026-12-23-g1"), "thememap": ("THEME_VERSION", "2026-12-23-t2"), "theme": ("UI_VERSION", "2026-12-23-ui9p2m")}
 
 
@@ -5756,6 +5757,18 @@ def _ports_mock() -> dict:
             ("성춘향", "005930", "삼성전자", "sell", 79000, 10, "2026-12-22"))):
         s["trades"].append({"id": str(i), "date": d, "time": "", "who": who, "side": side, "code": c, "name": nm,
                             "price": px, "qty": q, "atr": 5.0, "by": who, "src": "카톡"})
+
+    def _mp(code: str, d: str) -> float:        # 모의 일봉의 그날 종가(화면 확인용: 가격이 차트와 맞아야 복기 숫자가 제대로 나와요)
+        h = data.mock_history(code)
+        h = h[pd.to_datetime(h["date"]) <= pd.Timestamp(d)]
+        return float(h["close"].iloc[-1]) if len(h) else 10000.0
+    for j, (c, nm, side, q, d, clk, note) in enumerate((
+            ("005380", "현대차", "buy", 3, "2026-12-02", "09:41", "돌파 감시"), ("005380", "현대차", "sell", 3, "2026-12-11", "10:15", "20일선 이탈 감시"),
+            ("035420", "NAVER", "buy", 5, "2026-12-08", "09:12", "20일선 눌림 감시"), ("035420", "NAVER", "sell", 5, "2026-12-17", "14:03", ""),
+            ("005380", "현대차", "buy", 4, "2026-12-23", "09:20", "돌파 감시"), ("035420", "NAVER", "buy", 2, "2026-12-30", "09:05", "눌림 감시"),
+            ("005380", "현대차", "sell", 2, "2026-12-30", "11:22", "절반 익절"))):
+        s["trades"].append({"id": f"w{j}", "date": d, "time": clk, "who": "홍길동", "side": side, "code": c, "name": nm, "price": _mp(c, d), "qty": q,
+                            "atr": 5.0, "by": "앱", "src": "감시주문", **({"note": note} if note else {})})
     return s
 
 
@@ -6416,6 +6429,8 @@ def _ports_edit_save(who: str, base: list[dict], pend: dict, quotes: dict) -> st
         out = {"date": d, "side": side, "code": hit[0], "name": hit[1], "price": float(px), "qty": int(qt)}
         if not old or d != old["date"] or hit[0] != old["code"]:          # 날짜나 종목이 바뀌면 손절폭(ATR)도 그날 것으로
             out["atr"] = ports.atr20(_ports_bars(hit[0], quotes), d)
+            if old and old.get("ctx"):                                      # 매매 캘린더에 저장해 둔 그날 수급은 옛 날짜·종목 것이라 비워요
+                out["ctx"] = {}
         return out
 
     edits, adds = {}, []
@@ -6519,6 +6534,329 @@ def _ports_body(quotes: dict, home: bool):
         st.info(f"{who} 보유 종목이 없어요. 카톡방에 '삼성전자 70000원 10주 매수'처럼 적거나 아래에서 추가하세요.")
     st.markdown('<div class="pt"><h4>보유 종목 고치기</h4></div>', unsafe_allow_html=True)
     _ports_holds_edit(store, who, q)
+
+
+# ─────────────────────────── 📅 매매 캘린더 (감시주문 체결 기록 · 복기) ───────────────────────────
+# 장부는 👥 포트폴리오와 같은 암호화 장부를 그대로 써요(차트의 매수·매도 표시, 평단·손절도 같이 맞아요).
+# 계산은 tradecal.py. 여기는 불러오기·저장·화면.
+_TC_MEMO: dict = {}
+TC_CSS_EXTRA = """<style>
+.st-key-tc_box,.st-key-tc_box :not([data-testid="stIconMaterial"]):not(.material-symbols-rounded){font-family:'SUIT Variable','Pretendard Variable',Pretendard,'Apple SD Gothic Neo','Malgun Gothic',sans-serif}
+.st-key-tc_box .sec-h b{font-size:1.45rem!important}.st-key-tc_box .sec-h span{font-size:.95rem!important}
+.st-key-tc_box button p{font-size:1.02rem!important}
+.st-key-tc_add details{border:1.5px solid var(--pri)!important;background:var(--pri-soft);border-radius:16px!important}
+.st-key-tc_add summary{font-weight:800!important;color:var(--pri-ink)!important}.st-key-tc_add summary p{font-size:1.05rem!important;font-weight:800!important}
+.tc-ml{text-align:center;font-size:1.55rem;font-weight:800;letter-spacing:-.03em;line-height:2.4rem;color:var(--ink)}
+.tc-h4{font-size:1.32rem;font-weight:800;margin:1.7rem 0 .2rem;color:var(--ink)}.tc-sub{color:var(--sub);font-size:.92rem;font-weight:600;margin:0 0 .6rem}
+.tc-em{border:1.5px dashed var(--line);border-radius:16px;padding:1.2rem 1rem;text-align:center;color:var(--sub);font-weight:600;margin:.6rem 0}
+[class*="st-key-tcr_"]{border-bottom:1px solid var(--line);padding:.2rem 0}
+@media(max-width:640px){
+.st-key-tc_nav [data-testid="stHorizontalBlock"]{display:grid!important;grid-template-columns:3rem 1fr 3rem 5.6rem;gap:.35rem!important;align-items:center}
+.st-key-tc_nav [data-testid="stColumn"]{width:100%!important;min-width:0!important}
+.tc-ml{font-size:1.25rem}
+[class*="st-key-tcr_"] [data-testid="stHorizontalBlock"]{display:grid!important;grid-template-columns:1fr 2.6rem;gap:.3rem!important;align-items:center}
+[class*="st-key-tcr_"] [data-testid="stColumn"]{width:100%!important;min-width:0!important}}
+</style>"""
+
+
+def _tc_market() -> dict:
+    """계산용 시장 표: 코스피·코스닥 지수(6년), 시장 거래대금, 시장 수급, 나스닥·환율. 못 받은 건 None."""
+    prep = tradecal.prep
+    idx = {nm: prep(load_index_long(sym)) for nm, sym in data.MARKETS.items()}
+    inds = load_indexes() or {}
+    one = lambda sym: prep((inds.get(sym) or (None,))[0])          # noqa: E731
+    try:
+        turn = {nm: prep(df) for nm, df in (load_turnover_hist() or {}).items()}
+    except Exception:  # noqa: BLE001 — 거래대금을 못 받아도 복기는 돼요
+        turn = {}
+    try:
+        flow = {nm: prep(df) for nm, df in (load_flows() or {}).items()}
+    except Exception:  # noqa: BLE001
+        flow = {}
+    return {"idx": idx, "turn": turn, "flow": flow, "macro": {"nq": one("^IXIC"), "fx": one("USDKRW=X")}}
+
+
+def _tc_frames(codes: list[str], quotes: dict) -> dict[str, dict]:
+    """종목마다 {df: 일봉(오늘 실시간 포함), sf: 종목 수급표}. 여러 종목은 한꺼번에 받아요."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(c):
+        try:
+            raw = data.fetch_chart(c, "일봉")
+        except Exception:  # noqa: BLE001
+            raw = None
+        try:
+            sf = data.fetch_stock_trend(c, 60) if data.is_kr(c) else None
+        except Exception:  # noqa: BLE001
+            sf = None
+        return raw, sf
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        got = list(pool.map(one, codes))
+    out = {}
+    for c, (raw, sf) in zip(codes, got):
+        try:
+            df = tradecal.prep(data.chart_with_live(raw, quotes.get(c), "일봉")) if raw is not None else None
+        except Exception:  # noqa: BLE001
+            df = None
+        out[c] = {"df": df, "sf": tradecal.prep(sf)}
+    return out
+
+
+def _tc_stock(code: str, quotes: dict) -> dict:
+    return _tc_frames([code], quotes)[code]
+
+
+def _tc_ctx(t: dict, fr: dict, mk: dict, uni: dict) -> dict:
+    """한 매매의 그날 맥락(저장해 둔 수급이 있으면 그걸 우선)."""
+    c = t["code"]
+    mname = "코스닥" if uni.get(c) == "코스닥" else "코스피"
+    kr = data.is_kr(c)
+    now = data.now_kst()
+    live = tradecal.build_ctx(t["date"], fr["df"], mk["idx"].get(mname) if kr else mk["macro"].get("nq"), mk["turn"].get(mname) if kr else None,
+                              mk["flow"].get(mname) if kr else None, fr["sf"], mk["macro"],
+                              partial=str(t["date"]) == str(now.date()) and now.time() < dtime(15, 40))
+    return tradecal.merge_ctx(live, t.get("ctx"))
+
+
+def _tc_build(store: dict, who: str, quotes: dict) -> dict:
+    """한 사람의 모든 매매를 계산(5분 기억): 평단·손익·묶음 + 건별 맥락·복기 + 습관."""
+    trades = [t for t in store["trades"] if t["who"] == who]
+    now = data.now_kst()
+    sig = hashlib.md5("|".join(f"{t['id']}{t['date']}{t['price']}{t['qty']}{t['side']}{int(bool(t.get('ctx')))}" for t in trades).encode()).hexdigest()
+    key = (who, sig, now.date(), now.hour * 12 + now.minute // 5)
+    if key in _TC_MEMO:
+        return _TC_MEMO[key]
+    per, trips = tradecal.walk(trades)
+    mk = _tc_market()
+    uni = {str(u.get("code")): u.get("market") for u in load_universe()}
+    frames = _tc_frames(sorted({t["code"] for t in trades}), quotes)
+    ctxs, revs = {}, {}
+    for t in trades:
+        ctxs[t["id"]] = _tc_ctx(t, frames[t["code"]], mk, uni)
+        revs[t["id"]] = tradecal.review(t, per.get(t["id"], {}), frames[t["code"]]["df"], ctxs[t["id"]])
+        kr = data.is_kr(t["code"])
+        revs[t["id"]]["svg"] = tradecal.trade_svg(t, frames[t["code"]]["df"], (mk["idx"].get("코스닥" if uni.get(t["code"]) == "코스닥" else "코스피") if kr else mk["macro"].get("nq")),
+                                                  revs[t["id"]].get("best"))
+    lives = {}
+    for c, fr in frames.items():
+        if fr["df"] is not None and len(fr["df"]):
+            lives[c] = float(fr["df"]["close"].iloc[-1])
+    rows = []                                   # 진입(묶음 첫 매수) 하나당: 그때 맥락 · 산 뒤 10거래일 · 정리 수익
+    byid = {t["id"]: t for t in trades}
+    for tr in trips:
+        t0 = byid.get(tr["first_id"])
+        if not t0:
+            continue
+        rows.append({"ctx": ctxs[t0["id"]], "fwd10": revs[t0["id"]].get("fwd10"), "ret": tr.get("ret"), "id": t0["id"]})
+    out = {"trades": trades, "per": per, "trips": trips, "ctx": ctxs, "rv": revs, "lives": lives, "habits": tradecal.habits(rows)}
+    if len(_TC_MEMO) > 6:
+        _TC_MEMO.clear()
+    _TC_MEMO[key] = out
+    return out
+
+
+def _tc_save(who: str, side: str, pick, d, clock: str, price_txt: str, qty: int, note: str, quotes: dict) -> str:
+    """체결 기록 한 건을 장부에 저장. 되면 '' , 안 되면 이유 글."""
+    names = _ports_names(_ports_mock() if data.MOCK else _ports_load(hashlib.sha256(_secret("GITHUB_TOKEN").encode()).hexdigest()[:12]))
+    try:
+        px = float(re.sub(r"[^\d.]", "", str(price_txt)) or 0)
+    except ValueError:
+        px = 0.0
+    if not pick:
+        return "종목을 골라 주세요."
+    if px <= 0 or qty <= 0:
+        return "가격과 수량을 넣어 주세요."
+    hhmm = clock.strip()
+    if hhmm and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", hhmm):
+        return "시각은 09:32처럼 넣어 주세요(비워도 돼요)."
+    if pick in names:
+        hit = (pick, names[pick])
+    else:
+        q = ports.norm(str(pick))
+        code = next((c for c, nm in names.items() if q in (ports.norm(c), ports.norm(nm))), None)
+        hit = (code, names[code]) if code else None
+        if not hit:
+            try:
+                hit, cand = ports.resolve(str(pick).strip(), naver_search)
+            except ports.StoreError as e:
+                return str(e)
+            if not hit:
+                return f"'{pick}' 종목을 못 찾았어요." + (f" 혹시 {' · '.join(cand)}?" if cand else "")
+    code, name = hit
+    hhmm = f"{int(hhmm.split(':')[0]):02d}:{hhmm.split(':')[1]}" if hhmm else ""
+    ds = str(d)
+    t = {"id": uuid.uuid4().hex[:16], "date": ds, "time": hhmm, "who": who, "side": side, "code": code, "name": name, "price": px, "qty": int(qty),
+         "atr": ports.atr20(_ports_bars(code, quotes), ds) if side == "buy" else None, "by": "앱", "src": "감시주문"}
+    if note.strip():
+        t["note"] = note.strip()[:80]
+    try:                                        # 그날의 수급·시장 거래대금을 같이 저장(네이버는 수급을 최근 날짜만 줘요)
+        ctx = tradecal.pack_ctx(_tc_ctx(t, _tc_stock(code, quotes), _tc_market(), {str(u.get("code")): u.get("market") for u in load_universe()}))
+        if ctx:
+            t["ctx"] = ctx
+    except Exception:  # noqa: BLE001 — 맥락을 못 받아도 기록은 남겨요
+        pass
+    out, err = _ports_update(lambda s_: ports.apply_edits(s_, who, {}, [t], set()))
+    err = err or (out if isinstance(out, str) else "")
+    if not err:
+        _TC_MEMO.clear()
+        st.session_state["tc_ym"] = (int(ds[:4]), int(ds[5:7]))
+    return err
+
+
+def _tc_shift(k: int):
+    ss = st.session_state
+    y, m = ss.get("tc_ym") or (data.now_kst().year, data.now_kst().month)
+    m += k
+    y, m = y + (m - 1) // 12, (m - 1) % 12 + 1
+    ss["tc_ym"] = (y, m)
+
+
+def _tc_today():
+    n = data.now_kst()
+    st.session_state["tc_ym"] = (n.year, n.month)
+
+
+@st.fragment
+def render_tradecal_tab(quotes: dict):
+    """📅 매매 캘린더: 감시주문이 체결된 매수·매도를 날짜에 표시하고, 쌓인 기록을 지수·거래량·수급과 견줘 복기해요."""
+    st.markdown(tradecal.CSS + TC_CSS_EXTRA, unsafe_allow_html=True)
+    with st.container(key="tc_box"):
+        _tc_body(quotes)
+
+
+def _tc_body(quotes: dict):
+    ss = st.session_state
+    _sec_h("매매 캘린더", "감시주문 체결 기록 · 언제 무엇을 사고팔았나 한눈에 · 더 좋았을 타이밍 복기")
+    if not _secret("GITHUB_TOKEN") and not data.MOCK:
+        st.info("Streamlit Secrets에 GITHUB_TOKEN이 있어야 장부(👥 포트폴리오와 같은 장부)를 쓸 수 있어요.")
+        return
+    try:
+        store = _ports_mock() if data.MOCK else _ports_load(hashlib.sha256(_secret("GITHUB_TOKEN").encode()).hexdigest()[:12])
+    except ports.StoreError as e:
+        st.error(f"장부를 못 열었어요 — {e}")
+        return
+    if not _port_gate(store):
+        return
+    names = list(store["people"]) or sorted({t["who"] for t in store["trades"]})
+    if not names:
+        st.info("아직 등록된 이름이 없어요. PC에서 카톡봇 설치(봇_설치.bat)를 하면 거기서 넣은 이름이 여기에 나와요.")
+        return
+    who = names[0]
+    if len(names) > 1:
+        who = st.segmented_control("누구", names, default=names[0], required=True, key="tc_who", label_visibility="collapsed") or names[0]
+    today = data.now_kst().date()
+    y, m = ss.setdefault("tc_ym", (today.year, today.month))
+
+    # ── 위: 달 넘기기 · 체결 기록 ──
+    with st.container(key="tc_nav"):
+        c = st.columns([1, 3, 1, 1.5], vertical_alignment="center")
+        c[0].button("", icon=":material/chevron_left:", key="tc_prev", on_click=_tc_shift, args=(-1,), width="stretch", help="지난달")
+        c[1].markdown(f'<div class="tc-ml">{y}년 {m}월</div>', unsafe_allow_html=True)
+        c[2].button("", icon=":material/chevron_right:", key="tc_next", on_click=_tc_shift, args=(1,), width="stretch", help="다음달")
+        c[3].button("오늘", key="tc_now", on_click=_tc_today, width="stretch", icon=":material/today:")
+    _tc_form(store, who, quotes)
+
+    with st.spinner("지수·거래량·수급을 맞춰 보는 중이에요."):
+        B = _tc_build(store, who, quotes)
+    trades, per = B["trades"], B["per"]
+    days = tradecal.by_day(trades)
+    st.markdown(tradecal.kpi_html(tradecal.month_summary(trades, per, y, m)) + tradecal.calendar_html(y, m, days, per, today), unsafe_allow_html=True)
+
+    # ── 이 달의 기록(달력 칸을 누르면 이 아래 그날로 와요) ──
+    key = f"{y:04d}-{m:02d}"
+    ds = sorted((d for d in days if d.startswith(key)), reverse=True)
+    st.markdown('<div class="tc-h4">이 달의 기록</div><div class="tc-sub">달력의 날짜를 누르면 아래 그날 기록으로 와요 · 「복기」를 누르면 그날 시장과 더 좋았을 타이밍이 펼쳐져요</div>', unsafe_allow_html=True)
+    if ds:
+        st.markdown("".join(tradecal.day_html(d, days[d], per, B["rv"], B["lives"]) for d in ds), unsafe_allow_html=True)
+    else:
+        st.markdown('<div class="tc-em">이 달에는 기록이 없어요.<br>위의 「＋ 체결 기록」으로 감시주문이 체결된 매수·매도를 적어 보세요.</div>', unsafe_allow_html=True)
+    _tc_edit(store, who, [t for d in ds for t in days[d]], per)
+
+    # ── 복기 ──
+    st.markdown('<div class="tc-h4">🧠 복기 · 언제 사고팔았으면 더 좋았을까</div>'
+                '<div class="tc-sub">내 매매를 그날의 코스피·코스닥 위치, 시장 거래대금, 종목 거래량·거래대금, 외국인·기관 수급과 견줘요. '
+                '이미 지난 가격으로 보는 계산이라 저점·고점을 맞히라는 뜻이 아니에요. 같은 조건을 다음 감시주문에 옮겨 쓰는 용도예요.</div>', unsafe_allow_html=True)
+    rng = st.segmented_control("복기 범위", ["이번 달", "전체"], default="전체", required=True, key="tc_rng", label_visibility="collapsed")
+    pool = [t for t in trades if (rng == "전체" or str(t["date"]).startswith(key)) and B["rv"].get(t["id"], {}).get("gain", 0) > 0]
+    pool.sort(key=lambda t: -B["rv"][t["id"]]["gain"])
+    if pool:
+        st.markdown('<div class="tc-sub" style="margin-top:.4rem"><b>가장 아쉬웠던 자리</b> (사후 계산)</div>', unsafe_allow_html=True)
+        st.markdown("".join(tradecal.day_html(str(t["date"]), [t], per, B["rv"], B["lives"], anchor=False) for t in pool[:3]), unsafe_allow_html=True)
+    else:
+        st.caption("이 범위에는 더 좋은 자리를 짚을 만한 기록이 아직 없어요(기록이 없거나, 아직 며칠 지나지 않았어요).")
+    st.markdown(tradecal.habits_html(B["habits"]), unsafe_allow_html=True)
+    need = {t["id"]: tradecal.pack_ctx(B["ctx"][t["id"]]) for t in trades if not t.get("ctx") and tradecal.pack_ctx(B["ctx"][t["id"]])}
+    if need:
+        if st.button(f"📥 그날의 수급·시장 거래대금 장부에 저장 ({len(need)}건)", key="tc_backfill", help="네이버가 수급을 최근 날짜만 줘서, 지금 저장해 두면 나중에도 그날의 외국인·기관 수급과 비교할 수 있어요."):
+            def patch(s_):
+                for t in s_["trades"]:
+                    if t["id"] in need and not t.get("ctx"):
+                        t["ctx"] = need[t["id"]]
+            _, err = _ports_update(patch)
+            _TC_MEMO.clear()
+            st.toast(err or f"{len(need)}건의 수급·시장 맥락을 저장했어요.", icon="⚠️" if err else "✅")
+            _rerun_frag()
+        st.caption("네이버는 종목별 외국인·기관 수급을 최근 며칠만 줘요. 저장해 두면 몇 달 뒤에도 '그날 수급'과 비교할 수 있어요. 새로 적는 기록은 자동으로 저장돼요.")
+
+
+def _tc_form(store: dict, who: str, quotes: dict):
+    """체결 기록 입력칸. 저장이 되면 칸을 비우고(날짜·구분은 그대로), 안 되면 적은 걸 그대로 둬요."""
+    ss = st.session_state
+    names = _ports_names(store)
+    today = data.now_kst().date()
+    n = ss.setdefault("tc_fn", 0)
+    with st.container(key="tc_add"), st.expander("체결 기록 추가 — 감시주문이 체결됐어요", icon=":material/add_circle:"):
+        with st.form("tc_form", border=False):
+            side = st.segmented_control("구분", ["매수", "매도"], default=ss.get("tc_last_side", "매수"), required=True, key=f"tc_side_{n}")
+            pick = st.selectbox("종목", list(names), index=None, accept_new_options=True, key=f"tc_pick_{n}",
+                                placeholder="종목명이나 코드 (예: 삼성, 005930)", format_func=lambda v: f"{names[v]} · {v}" if v in names else str(v))
+            c = st.columns(2)
+            d = c[0].date_input("체결 날짜", value=min(ss.get("tc_last_d", today), today), max_value=today, key=f"tc_d_{n}", format="YYYY/MM/DD")
+            clock = c[1].text_input("체결 시각(선택)", key=f"tc_clock_{n}", placeholder="09:32")
+            c = st.columns(2)
+            price = c[0].text_input("체결가", key=f"tc_px_{n}", placeholder="70,000")
+            qty = c[1].number_input("수량(주)", min_value=1, step=1, value=1, key=f"tc_qty_{n}")
+            note = st.text_input("메모(선택)", key=f"tc_note_{n}", placeholder="예: 20일선 눌림 감시 / 돌파 감시 / 손절 감시")
+            go = st.form_submit_button("기록하기", type="primary", width="stretch", icon=":material/check:")
+        if go:
+            err = _tc_save(who, "buy" if side == "매수" else "sell", pick, d, clock, price, int(qty), note, quotes)
+            if err:
+                st.error(err)
+            else:
+                ss["tc_fn"], ss["tc_last_side"], ss["tc_last_d"] = n + 1, side, d
+                ss.pop("tc_undo", None)
+                st.toast("기록했어요. 그날의 시장·수급도 같이 저장했어요.", icon="✅")
+                _rerun_frag()
+        st.caption("날짜·종목·가격·수량만 있으면 돼요. 같은 장부라 👥 포트폴리오의 평단·손절과 차트의 매수·매도 표시에도 바로 반영돼요.")
+
+
+def _tc_edit(store: dict, who: str, rows: list[dict], per: dict):
+    """이 달 기록 지우기(잘못 적었을 때). 지운 직후에는 '되돌리기'가 떠서 다시 살릴 수 있어요."""
+    ss = st.session_state
+    if rows:
+        with st.expander(f"잘못 적은 기록 지우기 ({len(rows)}건)"):
+            for t in sorted(rows, key=lambda t: (str(t["date"]), str(t.get("time") or "")), reverse=True):
+                buy = t["side"] == "buy"
+                with st.container(key=f"tcr_{t['id']}"):
+                    c = st.columns([6, .8], vertical_alignment="center")
+                    c[0].markdown(f'<div class="ph-l"><span class="d">{t["date"]}</span><span class="sd {"b" if buy else "s"}">{"매수" if buy else "매도"}</span>'
+                                  f'<b>{html.escape(t["name"])}</b><span class="v">{tradecal.px_text(t["code"], float(t["price"]))} × {int(t["qty"]):,}주</span></div>', unsafe_allow_html=True)
+                    if c[1].button("", key=f"tc_del_{t['id']}", icon=":material/delete:", help="이 기록 지우기", width="stretch"):
+                        out, err = _ports_update(lambda s_, i=t["id"]: ports.apply_edits(s_, who, {}, [], {i}))
+                        err = err or (out if isinstance(out, str) else "")
+                        _TC_MEMO.clear()
+                        if not err:
+                            ss["tc_undo"] = who
+                        st.toast(err or f"{t['date']} {t['name']} {'매수' if buy else '매도'} 기록을 지웠어요.", icon="⚠️" if err else "✅")
+                        _rerun_frag()
+            st.caption("지우면 평단·손익이 다시 계산돼요. 판 기록이 남아 있는 매수는 먼저 지울 수 없어요.")
+    if ss.get("tc_undo") == who and (store.get("undo_edit") or {}).get(who):
+        if st.button("방금 지운 기록 되돌리기", key="tc_undo_btn", icon=":material/undo:"):
+            _ports_update(lambda s_: (ports.undo_edit(s_, who), None)[1])
+            ss.pop("tc_undo", None)
+            _TC_MEMO.clear()
+            st.toast("되돌렸어요.", icon="✅")
+            _rerun_frag()
 
 
 # ─────────────────────────── 👀 보유 살피기 ───────────────────────────
@@ -16773,6 +17111,7 @@ NAV_DESC = {
     "📋 리스트": "코스피·코스닥 전 종목(사이드바에서 내 보드만도 가능) — 현재가·신고가 거리·수급", "📦 ETF": "국내 상장 ETF 전부(한국·미국) — 오늘 흐름·52주 신고가·기간 수익률·추세", "⭐ 내 종목": "내(친구) 관심종목과 포트폴리오",
     "🕯️ 차트": "종목 검색 → 일·주·월봉 차트", "📥 리포트": "리포트를 넣으면 종목이 보드에 반영",
     "👥 포트폴리오": "두 사람 수익 비교 · 매매 분석 · 기록 고치기",
+    "📅 매매 캘린더": "감시주문 체결 기록 달력 · 지수·거래량·수급과 견준 복기",
     "💼 내 보유": "보유 종목을 내 원칙으로 점검", "👀 보유 살피기": "보유 종목 실시간 수급·뉴스 + AI 판단",
     "🏁 신고가 후보": "넥장까지 반영한 진짜 돌파·찍고 밀림", "🏔️ 신고가": "역사적·52주 신고가를 섹터별로",
     "🆕 신규상장": "최근 1년 신규상장(KIND 공식) — 공모가·상장 후 고점 돌파",
@@ -17153,6 +17492,7 @@ def _make_jobs(p: dict) -> dict:
         "📋 리스트": lambda: render_list(df, histories, quote_error, shares_store, fins_all),
         "⭐ 내 종목": lambda: render_watch_tab(df, quotes, histories),
         "👥 포트폴리오": lambda: render_ports_tab(quotes),
+        "📅 매매 캘린더": lambda: render_tradecal_tab(quotes),
         "💼 내 보유": lambda: render_holdings_tab(df, quotes),
         "👀 보유 살피기": lambda: render_monitor_tab(df, quotes),
         "🕯️ 차트": lambda: render_chart_tab(df, quotes),
