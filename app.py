@@ -196,6 +196,7 @@ import kangto
 import ipo as ipo_mod
 import warm as warm_mod
 import bt
+import bootcheck
 
 _TRIM_T = data.__dict__.setdefault("_TRIM_T", [0.0, {}, 0.0])   # [마지막 정리 시각, 정리 통계, 마지막 전체 훑기 시각]
 while len(_TRIM_T) < 3:                                            # 예전 코드가 만든 [시각]만 있는 경우
@@ -212,6 +213,15 @@ try:        # (보안) 오류가 나도 코드 내용·파일 위치를 접속�
 except Exception:  # noqa: BLE001
     pass
 st.set_page_config(page_title="밸류체인 신고가 보드", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
+
+
+@st.cache_resource(show_spinner=False)
+def _boot_check(ver: str) -> str:
+    """(Safari) 화면이 아예 안 뜨는 옛 브라우저에 이유·해결법을 보여주는 점검 글을 Streamlit 시작 HTML에 한 번 끼워요 — bootcheck.py."""
+    return bootcheck.install()
+
+
+_boot_check(bootcheck.BOOT_VERSION)
 
 # 크롬 자동 번역이 화면 글자를 바꿔 끼우면 'removeChild' 오류로 앱이 멈춰요. 한국어 페이지로 알리고 번역을 막아요.
 _NO_TRANSLATE_JS = """<script>
