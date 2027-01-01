@@ -1,0 +1,31 @@
+name: 🌊 섹터 파도 긴 일봉 검증(시험용 — 끝나면 지워요)
+on:
+  push:
+    branches: [wave-dev]
+concurrency:
+  group: wave-dev
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r requirements.txt
+      - run: mkdir -p /tmp/out && python -W ignore .wave/fetch.py /tmp/out 2>&1 | tee /tmp/out/log.txt
+      - name: 결과를 wave-dev-out 브랜치에
+        if: always()
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir /tmp/w && cd /tmp/w && git init -q && git checkout -q --orphan o
+          cp -r /tmp/out/. .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -qm "섹터 파도 긴 일봉(시험용)"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" o:wave-dev-out
