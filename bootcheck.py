@@ -2,17 +2,17 @@
 
 Streamlit 화면 코드는 Safari 16.4보다 낮은 버전에서 읽히지 않아서(정규식 뒤보기·클래스 static 블록 문법),
 그런 Safari로 열면 아무 안내 없이 '로딩만' 계속돼요. 앱 코드(app.py)는 화면이 떠야 돌기 때문에 거기서는 알려줄 수 없어요.
-그래서 Streamlit이 보내는 시작 HTML(index.html)에 아주 옛 문법(ES5)으로 된 작은 점검 글을 한 번 끼워 넣어요.
+그래서 Streamlit이 시작 HTML(index.html)을 보낼 때 아주 옛 문법(ES5)으로 된 작은 점검 글을 끼워 보내요(파일은 안 고침).
 - 문법을 못 읽는 브라우저: 바로 '버전이 낮아요 + 업데이트/크롬' 안내
 - 25초가 지나도 화면이 안 뜨면: 새로고침·추적 방지·확장 프로그램·크롬 안내(나중에 화면이 뜨면 안내는 저절로 사라져요)
 - 주소 끝에 ?bootcheck=old 또는 ?bootcheck=slow를 붙이면 안내를 미리 볼 수 있어요(점검용).
-서버(컨테이너)를 새로 켤 때마다 Streamlit이 새로 깔리므로, 앱이 처음 돌 때 한 번 다시 끼워요. 실패해도 앱은 그대로예요.
+서버가 켜진 뒤 앱이 처음 돌 때 한 번 걸어 둬요(그 전, 서버가 막 켜진 첫 화면에는 안 들어갈 수 있어요). 실패해도 앱은 그대로예요.
 """
 from __future__ import annotations
 
 import os
 
-BOOT_VERSION = "2027-01-01-b1"
+BOOT_VERSION = "2027-01-01-b2"
 MARK = 'id="vb-boot-check"'
 
 JS = """<script id="vb-boot-check" data-v="__V__">
@@ -67,26 +67,52 @@ JS = """<script id="vb-boot-check" data-v="__V__">
 </script>""".replace("__V__", BOOT_VERSION)
 
 
+def _patched(html: str) -> str:
+    return html if MARK in html or "<head>" not in html else html.replace("<head>", "<head>\n" + JS, 1)
+
+
 def install() -> str:
-    """Streamlit 시작 HTML에 점검 글을 끼워요. → 'ok' | 'same' | 이유 글(실패해도 앱은 그대로)."""
+    """Streamlit이 시작 HTML(index.html)을 보낼 때 점검 글을 끼워 보내게 해요. → 'ok:N' | 'same' | 이유 글.
+    Streamlit Cloud는 설치 폴더가 읽기 전용이라 파일은 못 고쳐요. 그래서 지금 돌고 있는 서버의 정적 파일 담당(StaticFiles)을 찾아
+    '응답을 보내기 직전'에만 끼워요(파일은 그대로). 실패해도 앱은 그대로예요."""
     try:
-        import streamlit as _st
-        p = os.path.join(os.path.dirname(_st.__file__), "static", "index.html")
-        with open(p, encoding="utf-8") as f:
-            t = f.read()
-        if MARK in t:
-            if f'data-v="{BOOT_VERSION}"' in t:
-                return "same"
-            a = t.index("<script " + MARK)
-            b = t.index("</script>", a) + len("</script>")
-            t = t[:a] + t[b:]
-        if "<head>" not in t:
-            return "no-head"
-        t = t.replace("<head>", "<head>\n" + JS, 1)
-        tmp = p + ".vb.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(t)
-        os.replace(tmp, p)
-        return "ok"
-    except Exception as e:  # noqa: BLE001 — 읽기 전용 설치 등: 점검 글만 못 넣고 앱은 그대로
+        import gc
+        from starlette.responses import Response
+        from starlette.staticfiles import StaticFiles
+    except Exception as e:  # noqa: BLE001 — 옛 Tornado 서버 등
         return f"{type(e).__name__}: {e}"[:160]
+    n = same = 0
+    for o in gc.get_objects():
+        try:
+            if not (isinstance(o, StaticFiles) and hasattr(o, "_index_path")):
+                continue
+            if getattr(o, "_vb_boot", None) == BOOT_VERSION:
+                same += 1
+                continue
+            orig = getattr(o, "_vb_orig", None) or o.get_response
+            idx = os.path.realpath(o._index_path)
+
+            async def get_response(path, scope, _orig=orig, _idx=idx):
+                if str(path).strip("/.") in ("", "index.html"):    # 예전 HTML을 '안 바뀜(304)'으로 다시 쓰지 않게 조건 머리말을 빼요
+                    scope = dict(scope, headers=[(k, v) for k, v in scope.get("headers", [])
+                                                 if k.lower() not in (b"if-none-match", b"if-modified-since")])
+                resp = await _orig(path, scope)
+                try:
+                    fp = getattr(resp, "path", None)
+                    if fp and resp.status_code == 200 and os.path.realpath(fp) == _idx:
+                        with open(_idx, encoding="utf-8") as f:
+                            body = _patched(f.read())
+                        out = Response(body, status_code=200, media_type="text/html")
+                        out.headers["Cache-Control"] = "no-cache"
+                        return out
+                except Exception:  # noqa: BLE001
+                    pass
+                return resp
+
+            o._vb_orig = orig
+            o.get_response = get_response
+            o._vb_boot = BOOT_VERSION
+            n += 1
+        except Exception:  # noqa: BLE001
+            continue
+    return f"ok:{n}" if n else ("same" if same else "none")
