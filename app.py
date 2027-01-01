@@ -234,7 +234,8 @@ try { const d = (window.parent && window.parent.document) || document;
 </script>"""
 try:        # 새 Streamlit: st.html로 바로 실행(components.html은 곧 없어져요)
     with st.container(key="no_translate", height=1, border=False):
-        st.html(_NO_TRANSLATE_JS, unsafe_allow_javascript=True)
+        st.html(_NO_TRANSLATE_JS + f'<span hidden id="vb-boot-res" data-r="{html.escape(str(_BOOT_RES).split(":")[0][:40])}"></span>',
+                unsafe_allow_javascript=True)
 except TypeError:
     import streamlit.components.v1 as _components
     _components.html(_NO_TRANSLATE_JS, height=0)
@@ -17631,7 +17632,7 @@ if st.session_state.get("_keep_only"):
     st.stop()
 with st.container(key="vg_slot"):
     try:
-        st.html(guard.JS + f'<span hidden id="vb-boot-res" data-r="{html.escape(str(_BOOT_RES).split(":")[0][:40])}"></span>', unsafe_allow_javascript=True)
+        st.html(guard.JS, unsafe_allow_javascript=True)
     except TypeError:
         pass
 _page = st.container(key="page_slot")      # 메뉴·화면은 위, 데이터 상태 줄은 아래에 보여요(계산은 데이터가 먼저)
