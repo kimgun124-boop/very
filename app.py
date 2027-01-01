@@ -221,6 +221,8 @@ def _boot_check(ver: str) -> str:
     return bootcheck.install()
 
 
+if getattr(bootcheck, "BOOT_VERSION", None) != "2027-01-01-b2":        # 서버가 예전 bootcheck.py를 기억하면 새로 읽어요
+    bootcheck = importlib.reload(bootcheck)
 _BOOT_RES = _boot_check(bootcheck.BOOT_VERSION)
 
 # 크롬 자동 번역이 화면 글자를 바꿔 끼우면 'removeChild' 오류로 앱이 멈춰요. 한국어 페이지로 알리고 번역을 막아요.
