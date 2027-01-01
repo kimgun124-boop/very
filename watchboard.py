@@ -185,7 +185,23 @@ button.chip.ok{cursor:pointer}button.chip.ok:hover{border-color:#9ED9BB}
 .ph1 .dh .n{font-size:1.2rem}.ph1 .dh .pr{font-size:1.2rem}
 .ph1 .r{grid-template-columns:minmax(0,1fr) 56px 84px;padding:.65rem .3rem}
 .ph1 .r svg.sp{width:56px;height:28px}
-.ph1.ed .r .x{display:flex;right:2px;top:2px;width:26px;height:26px}
+.ph1.ed .r .x{display:flex;right:-3px;top:-6px;width:22px;height:22px}
+.ph1.ed .r{padding-top:1rem}
+.sec{container-type:inline-size}
+.badge .td{font-style:normal}
+/* 목록 칸이 좁을 때(PC 왼쪽 목록·휴대폰): 작은 차트·가격 칸을 줄여 이름 옆 꼬리표(신고가·120 돌파·정배열)가 한 줄에 들어가게 */
+@container (max-width: 600px){
+  .wb .r{grid-template-columns:minmax(0,1fr) 60px 80px;gap:.45rem}
+  .wb .r svg.sp{width:60px}
+  .wb .r .nm{gap:.15rem .22rem}
+  .wb .r .badge,.wb .r .b120,.wb .r .al{font-size:.68rem;padding:.02rem .3rem;letter-spacing:-.01em}
+  .wb .r .badge .td{display:none}
+}
+@container (max-width: 440px){
+  .wb .r{grid-template-columns:minmax(0,1fr) 46px 76px;gap:.4rem}
+  .wb .r svg.sp{width:46px}
+  .wb .r .nm .nt{font-size:.98rem}
+}
 .ph1 .chip span{display:none}.ph1 .chip{padding:0 .75rem}
 .ph1 .rr{flex-wrap:wrap}.ph1 .rr .to{flex-basis:100%;justify-content:flex-start}
 @media(max-width:860px){.main{grid-template-columns:minmax(0,1fr)}.det{position:static}}
@@ -353,7 +369,7 @@ function make(root, c0) {
     const al = s.align === '정배열' ? '<span class="al">정배열</span>' : '';
     const b120 = s.b120 ? '<span class="b120" title="지금 값이 직전 120거래일 최고 종가를 넘었어요">120 돌파</span>' : '';
     return `<div class="r${s.code === sel && showDet ? ' on' : ''}${has ? '' : ' skel'}" data-code="${s.code}"${own ? ` style="${tone(s.sector).v}"` : ''}>
-      <div style="min-width:0"><div class="nm"><span class="nt">${esc(s.name)}</span>${s.new ? '<span class="badge">오늘 신고가</span>' : ''}${b120}${al}</div><div class="sub">${sub}</div></div>
+      <div style="min-width:0"><div class="nm"><span class="nt">${esc(s.name)}</span>${s.new ? '<span class="badge" title="오늘 52주 신고가"><i class="td">오늘 </i>신고가</span>' : ''}${b120}${al}</div><div class="sub">${sub}</div></div>
       <div>${spark(s.spark, 92, 30)}</div>
       <div class="p"><b>${has ? px(s.price) : '-'}</b><em class="${sgn(s.chg)}">${pct(s.chg, 2)}</em></div>
       <button class="x ro" data-x="${s.code}" aria-label="${esc(s.name)} 빼기">${ICON.x}</button></div>`;
