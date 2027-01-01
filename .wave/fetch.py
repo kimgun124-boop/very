@@ -1,44 +1,37 @@
-"""시험용: 전 종목 긴 일봉 받기 + 정규장(KRX) 종가 출처 비교. 결과는 wave-dev-out 브랜치로만 보내요."""
-import json, re, sys, time
+"""시험용: 2026-09-01부터 전 종목 정규장(KRX) 종가. 네이버 일별 시세의 '전일 대비'로 역산 + 마지막 날과 교차 확인은 야후."""
+import gzip, json, sys, time, datetime as dt
 from concurrent.futures import ThreadPoolExecutor
-import numpy as np, pandas as pd, requests
+import requests
 sys.path.insert(0, ".")
 import data
-out = sys.argv[1]
-# ── ① 종가 출처 비교(두 종목 · 12월 하순)
-S = requests.Session(); S.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"})
-P = {}
-def t(k, f):
-    try: P[k] = f()
-    except Exception as e: P[k] = f"ERR {e.__class__.__name__} {str(e)[:160]}"
-def raw(u, n=2200, **k):
-    r = S.get(u, timeout=12, **k); return [r.status_code, r.content.decode("utf-8", "replace")[:n]]
-for c, y in (("038290", "KQ"), ("005930", "KS")):
-    t(c + " m.price", lambda: raw(f"https://m.stock.naver.com/api/stock/{c}/price", params={"pageSize": 10, "page": 1}))
-    for tt in ("KRX", "NXT"):
-        t(f"{c} chart {tt}", lambda: raw(f"https://api.stock.naver.com/chart/domestic/item/{c}/day", params={"startDateTime": "202612160000", "endDateTime": "202701010000", "tradeType": tt}))
-    t(c + " sise_day", lambda: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", S.get("https://finance.naver.com/item/sise_day.naver", params={"code": c, "page": 1}, timeout=12).content.decode("euc-kr", "replace")))[:900])
-    t(c + " yahoo", lambda: raw(f"https://query1.finance.yahoo.com/v8/finance/chart/{c}.{y}", 3500, params={"range": "1mo", "interval": "1d"}))
-json.dump(P, open(f"{out}/probe.json", "w"), ensure_ascii=False, indent=1)
-print({k: (v[0] if isinstance(v, list) else str(v)[:80]) for k, v in P.items()}, flush=True)
-# ── ② 긴 일봉(앱과 같은 함수)
-t0 = time.time(); uni = data.fetch_krx_universe(); codes = sorted({u["code"] for u in uni}); print("종목", len(codes), flush=True)
-def one(c):
-    for k in range(3):
-        h = data.fetch_history(c, 2250)[1]
-        if h is not None and not h.empty: return c, h
-        time.sleep(1.5 * (k + 1))
+out = sys.argv[1]; t0 = time.time()
+uni = data.fetch_krx_universe(); mk = {u["code"]: u["market"] for u in uni}; codes = sorted(mk)
+num = lambda s: float(str(s).replace(",", ""))
+def naver(c):
+    rows = []
+    for page in (1, 2):
+        for k in range(3):
+            try:
+                r = data.session.get(f"https://m.stock.naver.com/api/stock/{c}/price", params={"pageSize": 60, "page": page}, timeout=10); r.raise_for_status(); js = r.json(); break
+            except Exception: js = None; time.sleep(1 + k)
+        if not js: break
+        rows += [(x["localTradedAt"][:10], num(x["closePrice"]), num(x["compareToPreviousClosePrice"])) for x in js if x.get("closePrice")]
+        if len(js) < 60: break
+    return c, {rows[i + 1][0]: rows[i][1] - rows[i][2] for i in range(len(rows) - 1) if rows[i + 1][0] >= "2026-09-01"}, (rows[0][:2] if rows else None)
+Y = requests.Session(); Y.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"}); KST = dt.timezone(dt.timedelta(hours=9))
+def yahoo(c):
+    u = f"https://query1.finance.yahoo.com/v8/finance/chart/{c}.{'KS' if mk[c] == '코스피' else 'KQ'}"
+    for k in range(4):
+        try:
+            r = Y.get(u, params={"range": "6mo", "interval": "1d"}, timeout=12)
+            if r.status_code == 404: return c, None
+            if r.status_code != 200: time.sleep(3 * (k + 1)); continue
+            x = r.json()["chart"]["result"][0]; cl = x["indicators"]["quote"][0]["close"]
+            return c, {dt.datetime.fromtimestamp(t, KST).strftime("%Y-%m-%d"): v for t, v in zip(x["timestamp"], cl) if v}
+        except Exception: time.sleep(1 + k)
     return c, None
-A, miss = {}, []
-with ThreadPoolExecutor(6) as ex:
-    for i, (c, h) in enumerate(ex.map(one, codes)):
-        if h is None: miss.append(c)
-        else: A[c] = h
-        if i % 500 == 0: print(i, round(time.time() - t0), flush=True)
-ks = sorted(A); offs = np.cumsum([0] + [len(A[c]) for c in ks])
-cat = lambda k: np.concatenate([pd.to_numeric(A[c][k], errors="coerce").fillna(0).to_numpy() for c in ks])
-np.savez_compressed(f"{out}/px.npz", codes=np.array(ks), offs=offs, dates=np.concatenate([A[c]["date"].values.astype("datetime64[D]").astype("int32") for c in ks]),
-                    **{k: cat(k).round().astype("int32") for k in ("open", "high", "close")})
-np.savez_compressed(f"{out}/vol.npz", volume=cat("volume").round().astype("int64"))
-json.dump({"n": len(ks), "miss": miss, "rows": int(offs[-1]), "secs": round(time.time() - t0), "names": {u["code"]: u["name"] for u in uni}}, open(f"{out}/meta.json", "w"), ensure_ascii=False)
-print("끝", len(ks), len(miss), int(offs[-1]), round(time.time() - t0))
+with ThreadPoolExecutor(8) as ex: N = {c: (a, b) for c, a, b in ex.map(naver, codes)}
+print("네이버", len(N), sum(bool(v[0]) for v in N.values()), round(time.time() - t0), flush=True)
+with ThreadPoolExecutor(6) as ex: YH = dict(ex.map(yahoo, codes))
+print("야후", sum(bool(v) for v in YH.values()), round(time.time() - t0), flush=True)
+json.dump({"naver": N, "yahoo": {c: {d: v for d, v in (x or {}).items() if d >= "2026-09-01"} for c, x in YH.items()}}, gzip.open(f"{out}/krx.json.gz", "wt"), separators=(",", ":"))
