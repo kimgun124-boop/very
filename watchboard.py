@@ -65,10 +65,10 @@ button.chip.ok{cursor:pointer}button.chip.ok:hover{border-color:#9ED9BB}
 /* 본문: 왼쪽 목록 · 오른쪽 자세히 */
 .main{display:grid;grid-template-columns:minmax(400px,42%) minmax(0,1fr);gap:1.1rem;align-items:start}
 .list{display:flex;flex-direction:column;gap:.75rem;min-width:0}
-.sec{background:var(--c0,#fff);border:1.5px solid var(--c1,var(--ln));border-radius:14px;padding:.2rem .45rem .35rem;box-shadow:inset 0 2.5px 0 var(--c2,transparent);transition:border-color .12s,background .12s,box-shadow .12s}
+.sec{background:#fff;border:1.5px solid var(--c1,var(--ln));border-radius:14px;padding:.2rem .45rem .35rem;transition:border-color .12s,background .12s,box-shadow .12s}
 .sec.over{border-color:var(--p);background:#FBFAFF;box-shadow:0 0 0 4px rgba(91,71,245,.10)}
 .sh{display:flex;align-items:center;gap:.45rem;padding:.6rem .35rem .4rem;border-bottom:1px solid var(--c5,var(--ln2));min-height:2.6rem}
-.sh .hd{width:11px;height:11px;border-radius:50%;background:var(--c2,#C5CBD6);box-shadow:0 0 0 3px var(--c3,#EEF0F4);flex:none}
+.sh .hd{width:9px;height:9px;border-radius:50%;background:var(--c2,#C5CBD6);flex:none}
 .sh .t{font-weight:800;font-size:1.04rem;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .sh .m{font-size:.84rem;color:var(--sb);white-space:nowrap}
 .sh .sp{flex:1}
@@ -121,7 +121,7 @@ button.chip.ok{cursor:pointer}button.chip.ok:hover{border-color:#9ED9BB}
 .addrow:hover{background:var(--soft)}
 .empty{padding:2rem 1rem;text-align:center;color:var(--sb);border:1.5px dashed var(--ln);border-radius:14px;background:#fff}
 /* 자세히 */
-.det{background:#fff;border:1.5px solid var(--c1,var(--ln));border-radius:14px;padding:1rem 1.1rem 1.1rem;min-width:0;position:sticky;top:.6rem;box-shadow:inset 0 3px 0 var(--c2,transparent)}
+.det{background:#fff;border:1.5px solid var(--c1,var(--ln));border-radius:14px;padding:1rem 1.1rem 1.1rem;min-width:0;position:sticky;top:.6rem}
 .dh{display:flex;align-items:baseline;gap:.7rem;flex-wrap:wrap}
 .dh .n{font-size:1.45rem;font-weight:800;letter-spacing:-.025em}
 .dh .c{font-size:.9rem;color:var(--sb)}
@@ -132,7 +132,7 @@ button.chip.ok{cursor:pointer}button.chip.ok:hover{border-color:#9ED9BB}
 .dh .al,.dh .b120{font-size:.8rem;padding:.1rem .5rem;align-self:center}
 .alm{margin:.35rem 0 0;font-size:.82rem;color:var(--sb);line-height:1.6}.alm b{color:var(--k);font-weight:700;font-variant-numeric:tabular-nums}.alm em{font-style:normal;font-weight:800;color:var(--k);margin-right:.4rem}
 .fx{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem;margin:.8rem 0 .7rem}
-.fx div{background:var(--c0,#F8F9FC);border-radius:10px;padding:.45rem .65rem;min-width:0}
+.fx div{background:#F7F8FA;border-radius:10px;padding:.45rem .65rem;min-width:0}
 .fx span{display:block;font-size:.76rem;color:var(--sb)}
 .fx b{display:block;font-size:1.02rem;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tb{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.4rem}
@@ -177,7 +177,7 @@ button.chip.ok{cursor:pointer}button.chip.ok:hover{border-color:#9ED9BB}
 .toast.err{background:#9B1C24}
 /* 휴대폰 */
 .ph1 .main{grid-template-columns:minmax(0,1fr)}
-.ph1 .det{position:static;margin:.3rem 0 .5rem;padding:.8rem .75rem .9rem;border-color:var(--c2,var(--p))}
+.ph1 .det{position:static;margin:.3rem 0 .5rem;padding:.8rem .75rem .9rem;border-color:var(--c1,var(--ln))}
 .ph1 .cwrap{height:300px}
 .ph1 .two{grid-template-columns:minmax(0,1fr)}
 .ph1 .fx{grid-template-columns:repeat(3,minmax(0,1fr));gap:.3rem}
@@ -227,21 +227,29 @@ const FAM = [
   [/AI|소프트웨어|SW|보안|양자|핀테크|결제|플랫폼|클라우드|네트워크|통신|인터넷|하이퍼스케일러|네오클라우드|데이터센터|IT|빅테크/, 270],
   [/미디어|엔터|게임|화장품|뷰티|소비|유통|인바운드|카지노|면세|여행|백화점|식품|음식|콘텐츠|더마/, 335],
 ];
-const FAMH = [52, 28, 335, 270, 220, 185, 150, 100];
-function mkTone(h, sat) {
-  const S = k => Math.round(sat * k);
-  return {h, v: `--c0:hsl(${h} ${S(.9)}% 97.5%);--c1:hsl(${h} ${S(.75)}% 88%);--c2:hsl(${h} ${S(.85)}% 65%);--c3:hsl(${h} ${S(.95)}% 93.5%);--c5:hsl(${h} ${S(.55)}% 92%)`};
-}
+// 분야 칸: 목록 순서대로 서로 잘 갈리는 차분한 색 7가지를 돌려 써요(이웃한 칸끼리 색이 확실히 다르게). [테두리, 점·선택 막대, 선택 줄 바탕]
+const PAL = [['#9DB2D6', '#4F6FA8', '#F4F7FC'], ['#A8C8B3', '#4C8864', '#F3F8F5'], ['#DDB0BE', '#AE5679', '#FCF4F7'], ['#D9C595', '#A1802C', '#FBF8EF'],
+             ['#BCB1DB', '#6C59AD', '#F6F4FB'], ['#9CCACA', '#3C8A8C', '#F1F8F8'], ['#DFB29F', '#B26449', '#FCF5F2']];
+const GRAY = ['#C3C8D1', '#7A8394', '#F5F6F8'];
+const palTone = c => ({v: `--c0:#FFFFFF;--c1:${c[0]};--c2:${c[1]};--c3:${c[2]};--c5:#EEF0F3`});
 const TONES = new Map();
+let SEC_ORDER = new Map();
+const isGray = sec => { for (const [re, h] of FAM) if (re.test(sec)) return h === -1; return false; };
+function setOrder(secs) {                                    // 그릴 때마다 목록 순서로 색을 다시 나눠요
+  SEC_ORDER = new Map(); TONES.clear(); let k = 0;
+  for (const s of secs) if (!isGray(s) && !SEC_ORDER.has(s)) SEC_ORDER.set(s, k++);
+}
 function tone(sec) {
   let t = TONES.get(sec); if (t) return t;
-  let hs = 0; for (const ch of String(sec)) hs = (hs * 31 + ch.charCodeAt(0)) >>> 0;
-  let fam = null; for (const [re, h] of FAM) if (re.test(sec)) { fam = h; break; }
-  if (fam === -1) t = mkTone(218, 14);
-  else { if (fam == null) fam = FAMH[hs % FAMH.length]; t = mkTone((fam + (hs % 25) - 12 + 360) % 360, 100); }
+  if (isGray(sec)) t = palTone(GRAY);
+  else {
+    let i = SEC_ORDER.get(sec);
+    if (i == null) { let hs = 0; for (const ch of String(sec)) hs = (hs * 31 + ch.charCodeAt(0)) >>> 0; i = hs; }
+    t = palTone(PAL[i % PAL.length]);
+  }
   TONES.set(sec, t); return t;
 }
-const AL_TONE = {A: mkTone(158, 100), N: mkTone(218, 14), U: mkTone(218, 14)};
+const AL_TONE = {A: palTone(PAL[1]), N: palTone(GRAY), U: palTone(GRAY)};
 const AL_NAME = {A: '정배열', N: '정배열 아님', U: '판정 불가'};
 const alignKey = s => s.align === '정배열' ? 'A' : s.align ? 'N' : 'U';
 const lsGet = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
@@ -387,6 +395,7 @@ function make(root, c0) {
     const fbar = `<div class="fbar"><div class="seg" id="vws"><button data-v="sec" class="${view === 'sec' ? 'on' : ''}">분야별</button><button data-v="al" class="${view === 'al' ? 'on' : ''}">배열별</button></div>`
       + `<div class="fcs">${chip('all', '전체', stocks.length)}${chip('A', '정배열', cn.A)}${chip('N', '정배열 아님', cn.N)}${cn.U ? chip('U', '판정 불가', cn.U) : ''}</div></div>`;
     let list = '';
+    setOrder(layoutOf().map(g => g.s));
     if (view === 'sec') {
       for (const g of layoutOf()) {
         const all = g.c.map(code => bc.get(code)), rs = all.filter(visible); if (!rs.length) continue;
