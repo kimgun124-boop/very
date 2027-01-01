@@ -35,7 +35,7 @@ import os
 
 import numpy as np
 
-WAVE_VERSION = "2027-01-01-sw1"
+WAVE_VERSION = "2027-01-01-sw2"
 FORMAT = 1
 DIR = os.path.dirname(os.path.abspath(__file__))
 H_WIN = 250                                    # 장기 신고가: 직전 250거래일 장중 고가
@@ -161,6 +161,20 @@ def matrix(arrs: dict, krx: dict | None = None, last=None, opens: bool = False) 
             if X is not None:
                 X[:t, j] *= k
     return {"d": d, "codes": codes, "pos": pos, "O": O, "F": F, "H": H, "V": V, "traded": traded, "brk": brk, "first": first, "fixed": fixed, "memo": {}}
+
+
+def pack_krx(k: dict) -> dict:
+    """정규장 종가 장부 {날짜: {코드: 값}} → 저장용 {"d": 날짜들, "c": {코드: [날짜 순 값]}}(값 없음은 0). 전 종목이라 이렇게 묶어야 작아요."""
+    ds = sorted(k or {})
+    num = lambda v: 0 if not v else int(v) if v == int(v) else round(float(v), 2)  # noqa: E731
+    return {"d": ds, "c": {c: [num(k[d].get(c)) for d in ds] for c in sorted({c for d in ds for c in k[d]})}}
+
+
+def unpack_krx(k: dict | None) -> dict:
+    """묶은 장부를 풀어요. 이미 풀린 장부(예전 형식)는 그대로 돌려줘요."""
+    if not k or "c" not in k or "d" not in k:
+        return dict(k or {})
+    return {d: {c: v[i] for c, v in k["c"].items() if v[i]} for i, d in enumerate(k["d"])}
 
 
 def with_quotes(M: dict, day, quotes: dict) -> dict:
@@ -686,23 +700,24 @@ def trust(m: dict, R: dict) -> tuple[str, str]:
 
 # ─────────────────────────── 여러 날 · 여러 산업 ───────────────────────────
 def run(M: dict, mp: dict, R: dict, states: dict | None = None, start: int | None = None, keep: bool = False):
-    """날짜 순서대로 판정. states가 있으면 그다음 날부터만 이어서 해요(증분). → (상태, {산업: [(지표, 단계, 표시), ...]})"""
+    """날짜 순서대로 판정. states가 있으면 그다음 날부터만 이어서 해요(증분). → (상태, {산업: [(지표, 단계, 표시, 경로), ...]})"""
     T = len(M["d"])
-    out, log = {}, {}
-    for ind in mp["industries"]:
-        st = (states or {}).get(ind["name"]) or new_state(ind["name"])
-        rows = []
-        t0 = 21 if start is None else start
-        if st["last"]:
-            t0 = int(np.searchsorted(M["d"], np.datetime64(st["last"]), side="right"))
-        for t in range(t0, T):
-            m = metrics(M, t, members(ind, str(M["d"][t])), R)
-            st = step(st, m, R)
+    st = {i["name"]: (states or {}).get(i["name"]) or new_state(i["name"]) for i in mp["industries"]}
+    log: dict = {k: [] for k in st}
+    t0 = {k: int(np.searchsorted(M["d"], np.datetime64(s["last"]), side="right")) if s["last"] else (21 if start is None else start) for k, s in st.items()}
+    for t in range(min(t0.values(), default=T), T):
+        d = str(M["d"][t])
+        for ind in mp["industries"]:
+            k = ind["name"]
+            if t < t0[k]:
+                continue
+            m = metrics(M, t, members(ind, d), R)
+            st[k] = step(st[k], m, R)
             if keep:
-                rows.append((m, st["stage"], flags(st, m, R), st["via"]))
-        out[ind["name"]] = st
-        log[ind["name"]] = rows
-    return out, log
+                log[k].append((m, st[k]["stage"], flags(st[k], m, R), st[k]["via"]))
+        for x in [x for x in M["memo"] if (x[1] if isinstance(x, tuple) else x) < t - 30]:      # (메모리) 지난 날의 중간값은 버려요
+            del M["memo"][x]
+    return st, log
 
 
 # ─────────────────────────── 화면용 설명 ───────────────────────────

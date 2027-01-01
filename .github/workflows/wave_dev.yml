@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q -r requirements.txt
-      - run: mkdir -p /tmp/out && python -W ignore .wave/fetch.py /tmp/out 2>&1 | tee /tmp/out/log.txt
+      - run: mkdir -p /tmp/out && (python -W ignore wave_check.py fetch /tmp/raw && python -W ignore wave_check.py build /tmp/raw && cp wave_seed.json wave_check.json /tmp/out/) 2>&1 | tee /tmp/out/log.txt
       - name: 결과를 wave-dev-out 브랜치에
         if: always()
         env:

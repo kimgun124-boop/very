@@ -5,7 +5,7 @@ import html
 
 import sectorwave as sw
 
-VIEW_VERSION = "2027-01-01-wv1"
+VIEW_VERSION = "2027-01-01-wv2"
 esc = lambda s: html.escape(str(s if s is not None else ""))  # noqa: E731
 WD = "월화수목금토일"
 
@@ -15,7 +15,7 @@ def _sg(v):
 
 
 def _p(v, u="%", d=1):
-    return "-" if v is None else f"{v:+.{d}f}{u}"
+    return "-" if v is None else f"{round(v, d) + 0.0:+.{d}f}{u}" if round(v, d) else f"{0:.{d}f}{u}"
 
 
 def _n(v, u="", d=0):
@@ -331,7 +331,7 @@ CSS = r"""
 .wv-slot{border:1.5px solid var(--ln);border-radius:14px;padding:1rem 1.1rem;background:#fff;margin:.2rem 0 .8rem}
 .wv .wv-x{float:right;border:0;background:#F1F3F7;border-radius:8px;padding:.25rem .7rem;font:inherit;font-size:.86rem;font-weight:700;color:var(--sb);cursor:pointer;margin-left:.6rem}
 .wv-q{font-size:.9rem;width:100%;border-collapse:collapse;margin:.2rem 0 .9rem}.wv-q th,.wv-q td{padding:.36rem .4rem;border:0;border-bottom:1px solid var(--ln);text-align:right}.wv-q th:first-child,.wv-q td:first-child{text-align:left;white-space:nowrap}.wv-q thead th{color:var(--sb);font-size:.8rem;font-weight:600}
-.wv-q .y{color:#1E8A4C;font-weight:800}.wv-q .n{color:var(--sb)}.wv-sc{overflow-x:auto}
+.wv-q .y{color:#1E8A4C;font-weight:800}.wv-q .n{color:var(--sb)}.wv-sc{overflow-x:auto;-webkit-overflow-scrolling:touch}.wv-sc th,.wv-sc td{white-space:nowrap}
 .wv-asof{font-size:.92rem;color:var(--sb);margin:0 0 .9rem}
 .wv-tx{font-size:.92rem;line-height:1.65;margin:0 0 .8rem;max-width:72ch}
 @media(max-width:860px){.wv-top{grid-template-columns:minmax(0,1fr)}.wv-mp{position:static;max-width:430px;margin:0 auto}}
@@ -344,35 +344,49 @@ CSS = r"""
 
 # ─────────────────────────── 검증 표 ───────────────────────────
 def check_html(c: dict) -> str:
-    """가이드 수치 대조 · 전환 비율 · 단계에 처음 들어간 뒤 성과(사실 그대로)."""
+    """가이드 수치 대조 · 과거 사례 · 전환 비율 · 단계에 처음 들어간 뒤 성과(사실 그대로)."""
     def cell(g, v, tol=None):
         if g is None:
-            return "<td>-</td>"
+            return f'<td>{"-" if v is None else f"{v:g}"}</td>'
         if v is None:
-            return f'<td class="n">가이드 {g:g} · 이력 부족</td>'
-        ok = abs(g - v) <= (tol or 0)
-        return f'<td class="{"y" if ok else ""}">{v:g}<small class="n"> / {g:g}</small></td>'
+            return f'<td class="n">가이드 {g:g} · 판정 불가</td>'
+        return f'<td class="{"y" if abs(g - v) <= (tol or 0) else ""}">{v:g}<small class="n"> / {g:g}</small></td>'
+
+    def tbl(title, sub, heads, body):
+        return f'<h5>{title}<small>{sub}</small></h5><div class="wv-sc"><table class="wv-q"><thead><tr>{"".join(f"<th>{h}</th>" for h in heads)}</tr></thead><tbody>{body}</tbody></table></div>'
     gd = "".join(f'<tr><td>{esc(g["ind"])} {_day(g["d"], True)}</td>{cell(g["g"][0], g["v"][0], .06)}<td class="{"y" if (g["g"][1], g["g"][2]) == (g["v"][1], g["v"][2]) else ""}">{g["v"][1]}/{g["v"][2]}<small class="n"> / {g["g"][1] if g["g"][1] is not None else "-"}/{g["g"][2]}</small></td>'
                  f'{cell(g["g"][3], g["v"][3])}{cell(g["g"][4], g["v"][4])}<td>{sw.label(g["stage"])}{" · 시세 분출" if g["blow"] else ""}</td></tr>' for g in c["guide"])
+    mark = lambda s: {"S": "개별 강세", "X": "소멸", 0: "⓪"}.get(s) or sw.label(s).split()[0]  # noqa: E731
+    cs = "".join(f'<tr><td>{esc(x["g"])}<br><small class="n">{_day(x["d"], True)} ~ {_day(x["to"], True)}</small></td>{cell(x["gv"], x["v"], .06)}<td>{_p(x["med"])}</td><td>{x["up"][0]}/{x["up"][1]}</td><td>{esc(x["mine"] or "-")}<small class="n"> / {esc(x["txt"])}</small></td><td>{" → ".join(mark(s) for s in x["path"])}</td></tr>' for x in c["cases"])
     r = c["rate"]
     names = [("1→2", "① → ② 집단 강세까지"), ("2→3(바로)", "② 다음이 ③ 조정"), ("2→4(바로)", "② 다음이 바로 ④ 확산"), ("3→4", "③ → ④ 확산까지"), ("4→5", "④ → ⑤ 정착까지"), ("4 실패", "④ 뒤 ⑤에 못 가고 끝남"), ("5→6", "⑤ → ⑥ 약화까지"), ("6→4(재확산)", "⑥ 뒤 재확산")]
-    rt = "".join(f"<tr><td>{t}</td><td>{r[k][0]} / {r[k][1]}</td><td>{r[k][0] / r[k][1] * 100:.0f}%</td></tr>" for k, t in names if r.get(k) and r[k][1])
-    st = ""
+    rt = "".join(f"<tr><td>{t}</td><td>{r[k][0]:,} / {r[k][1]:,}</td><td>{r[k][0] / r[k][1] * 100:.0f}%</td></tr>" for k, t in names if r.get(k) and r[k][1])
+    a = c["any"]
+    st = f'<tr><td>아무 날이나 샀을 때</td><td>-</td><td>기준</td><td>-</td><td>{_p(a["20"]["avg"])}</td><td>{_p(a["20"]["ex"], "%p")}</td><td>{_n(a["20"]["win"], "%")}</td><td>기준</td><td>기준</td><td>-</td><td>-</td></tr>'
     for k, t in (("1", "① 선행 강세"), ("2", "② 집단 강세 출현"), ("3", "③ 조정 및 검증"), ("4", "④ 주도력 확산"), ("5", "⑤ 주도 섹터 정착"), ("6", "⑥ 주도력 약화"), ("S", "개별 강세 지속")):
         x = c["stage"][k]
-        q = lambda n, f: "-" if n not in x else f(x[n])  # noqa: E731
-        st += (f"<tr><td>{t}</td><td>{x['n']}</td>" + "".join(f"<td class='{_sg(x[n]['ex']) if n in x else ''}'>{q(n, lambda v: _p(v['ex'], '%p'))}</td><td>{q(n, lambda v: _n(v['win'], '%'))}</td>" for n in ("5", "20", "20o", "60"))
-               + f"<td>{_p(x.get('mae'))}</td><td>{_p(x.get('mfe'))}</td></tr>")
-    b = c["blow"]
-    return (f'<h5>가이드 수치와 대조<small>계산값 / 가이드 값 · 초록은 일치</small></h5><div class="wv-sc"><table class="wv-q"><thead><tr><th>산업 · 날짜</th><th>산업 평균(%)</th><th>상승 종목</th><th>당일 신고가</th><th>10일 신고가</th><th>그날의 단계</th></tr></thead><tbody>{gd}</tbody></table></div>'
-            f'<p class="wv-tx">증권 21종목은 평균과 상승 종목 수가 모두 같아요. 2026년 1~2월 신고가 수는 일봉 묶음이 300거래일치라 250일 고점을 확인할 수 없어 대조하지 못했어요. 증권이 1월 초에 이미 ③인 건 2025년 12월 12일 집단 강세부터 한 주기로 이어졌기 때문이에요.</p>'
-            '<p class="wv-tx">보안은 신고가 수가 모두 같아요. 평균과 상승 종목 수가 다른 이유는 두 가지예요. 분석 종목 명단이 다르고(가이드 28개 명단은 아직 못 받았어요), 2026년 9월 14일부터 네이버 일봉 종가에 시간외 마감가가 섞여 있어요. '
-            '앞으로의 판정은 정규장 종가를 따로 적어 두고 써서 이 오차가 없어져요.</p>'
-            f'<h5>단계가 이어진 비율<small>{c["from"]} ~ {c["to"]} · {c["n_ind"]}개 산업 · 결과가 나온 것만</small></h5><div class="wv-sc"><table class="wv-q"><thead><tr><th>흐름</th><th>횟수</th><th>비율</th></tr></thead><tbody>{rt}</tbody></table></div>'
-            f'<h5>단계에 처음 들어간 뒤 시장보다 얼마나 더 올랐나<small>같은 비중으로 산 셈 · 시장 = 코스피·코스닥 전 종목 평균 · 이긴 비율 = 시장보다 더 오른 비율</small></h5><div class="wv-sc"><table class="wv-q"><thead><tr><th>단계</th><th>횟수</th><th>5일 초과</th><th>이긴 비율</th><th>20일 초과</th><th>이긴 비율</th><th>20일(다음 날 시가)</th><th>이긴 비율</th><th>60일 초과</th><th>이긴 비율</th><th>20일 중 최저</th><th>20일 중 최고</th></tr></thead><tbody>{st}</tbody></table></div>'
-            f'<p class="wv-tx"><b>읽는 법.</b> 이긴 비율이 대부분 50% 안팎이에요. 즉 단계는 산업이 <b>지금 어디에 있는지</b> 알려 주는 표시이고, 그 자체로 매수 신호가 되지는 않아요. 평균이 플러스인 건 크게 오른 몇 번이 끌어올린 영향이 커요.'
+        v = x["20"]
+        st += (f'<tr><td>{t}</td><td>{x["n"]:,}</td><td class="{_sg(round(v["z"], 1))}">{_p(v["z"], "%p")}</td><td>{v["t"]:+.1f}</td><td>{_p(v["avg"])}</td><td>{_p(v["ex"], "%p")}</td><td>{_n(v["win"], "%")}</td>'
+               f'<td class="{_sg(round(x["20o"]["z"], 1))}">{_p(x["20o"]["z"], "%p")}</td><td class="{_sg(round(x["60"]["z"], 1))}">{_p(x["60"]["z"], "%p")}</td><td>{_p(x.get("mae"))}</td><td>{_p(x.get("mfe"))}</td></tr>')
+    ys = [y for y in c["year"] if len(c["year"][y]) and y > c["from"][:4]]
+    yr = "".join(f'<tr><td>{sw.label(int(s))}</td>' + "".join((lambda v: f'<td class="{_sg(v[0])}">{_p(v[0])}<small class="n"> {v[1]}번</small></td>' if v else "<td>-</td>")(c["year"][y].get(s)) for y in ys) + "</tr>" for s in "23456")
+    five, b = c["stage"]["5"]["20"], c["blow"]
+    ups = sum(c["year"][y].get("5", [0])[0] > 0 for y in ys)
+    big = [t for k, t in (("1", "①"), ("2", "②"), ("3", "③"), ("4", "④"), ("5", "⑤"), ("6", "⑥")) if c["stage"][k]["20"]["z"] > 0 and (c["stage"][k]["20"]["t"] or 0) >= 2]
+    return (tbl("가이드 수치와 대조", "계산값 / 가이드 값 · 초록은 일치", ("산업 · 날짜", "산업 평균(%)", "상승 종목", "당일 신고가", "10일 신고가", "그날의 단계"), gd)
+            + '<p class="wv-tx">증권 21종목은 평균, 상승 종목 수, 신고가 수가 모두 같아요. 보안은 신고가 수가 모두 같고, 평균과 상승 종목 수는 조금 달라요. 가이드의 28개 명단을 아직 못 받아서 29개 명단으로 계산했기 때문으로 보여요.</p>'
+            + tbl("가이드에 나온 과거 사례", "계산값 / 가이드 값 · 시작일 종가에 같은 비중으로 산 셈", ("사례 · 기간", "산업 평균(%)", "가운데 값", "오른 종목", "가이드가 적은 일", "그동안 지나간 단계"), cs)
+            + '<p class="wv-tx">명단이 확인된 증권은 똑같이 나와요. 나머지는 이 앱의 잠정 명단으로 계산해서 숫자가 달라요. 오르고 내린 방향, 전력기기와 로봇이 다시 급등한 날은 가이드와 같아요. 다만 <b>의료기기는 재현되지 않았어요</b>(이 앱 명단 24종목의 평균이 훨씬 작고, 가운데 값은 마이너스예요). 가이드 명단을 받아야 까닭을 확인할 수 있어요. 가이드가 기간을 적지 않은 사례는 20거래일이나 10거래일로 맞춰 봤어요.</p>'
+            + tbl("단계가 이어진 비율", f'{c["from"]} ~ {c["to"]} · {c["n_ind"]}개 산업 · 결과가 나온 것만', ("흐름", "횟수", "비율"), rt)
+            + tbl("단계에 처음 들어간 날 샀다면, 20거래일 뒤", "같은 비중으로 산 셈 · 시장 = 코스피·코스닥 전 종목 평균 · 평소 대비 = 같은 산업을 아무 날 산 경우보다 더 오른 만큼",
+                  ("단계", "횟수", "평소 대비", "t값", "수익률", "시장 대비", "시장을 이긴 비율", "평소 대비(다음 날 시가)", "평소 대비(60일)", "20일 중 최저", "20일 중 최고"), st)
+            + f'<p class="wv-tx"><b>읽는 법.</b> 지금 살아남은 종목과 지금 분류를 과거에 쓴 탓에, 아무 날 사도 시장을 {a["20"]["ex"]:.1f}%p 이긴 것으로 나와요. 그래서 <b>평소 대비</b>를 봐야 단계가 정말 보탠 만큼이 보여요. t값은 같은 달 신호를 하나로 묶어 잰 값으로, 2보다 커야 우연이 아니라고 볼 만해요. '
+            + (f'2를 넘으며 평소보다 나은 단계는 {", ".join(big)}이에요.' if big else f'<b>그 기준을 넘으며 평소보다 나은 단계는 하나도 없어요.</b> ⑤ 정착이 평소보다 {five["z"]:+.1f}%p로 가장 낫고 {len(ys)}년 가운데 {ups}년이 플러스였지만, t값이 {five["t"]:.1f}이라 우연일 가능성이 남아요.')
+            + ' 단계는 산업이 <b>지금 어디에 있는지</b> 알려 주는 표시이고, 매수 신호가 아니에요.'
             + (f' 시세 분출 배지가 켜진 {b["n"]}번은 20일 뒤 오른 경우가 {b["up"]:.0f}%였어요.' if b.get("n") else "") + '</p>'
-            f'<p class="wv-tx"><b>한계.</b> 약 14개월치라 짧고, 산업끼리 같이 움직여서 실제 표본은 횟수보다 적어요. 판정 기준이 같은 시기 사례를 보고 정해져 좋게 나올 수 있어요. 지금 상장된 종목과 지금 분류를 과거에 썼고, 세금·수수료는 빼지 않았어요. 250일 신고가 조건은 {c["h_from"]}부터만 판정돼요. 2021~2025년 사례(로봇·전력기기·우주항공 등)는 긴 일봉이 없어 아직 확인하지 못했어요.</p>')
+            + tbl("해마다 달랐나", "20거래일 뒤 평소 대비(%p)와 횟수", ("단계", *(f"{y}년" for y in ys)), yr)
+            + f'<p class="wv-tx"><b>한계.</b> 상장폐지된 종목이 빠져 있고, 산업끼리 함께 움직여 실제 표본은 횟수보다 적어요. 판정 기준은 이 기간의 사례를 보고 정해진 것이라 실제보다 좋게 나올 수 있어요. 세금과 수수료는 빼지 않았어요. 42개 산업 가운데 명단이 확인된 건 증권뿐이에요. '
+            f'2026년 9월 14일부터 네이버 일봉 종가에 시간외 마감가가 섞여 있어, 그 뒤는 정규장 종가를 따로 찾아 계산했어요({c["n_stock"]:,}종목 중 {c["krx"].get("못 씀", 0)}종목은 못 찾아 일봉 그대로 썼어요).</p>')
 
 
 def render(out: dict) -> dict:
