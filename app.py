@@ -15190,6 +15190,21 @@ def _wl_editor(df: pd.DataFrame) -> None:
         st.caption("뺄 종목이 없어요.")
 
 
+def _break120(closes, price, last_is_latest: bool, n: int = 120):
+    """직전 n거래일 최고 종가를 지금 값이 넘었는지 → (돌파 여부, 그 최고 종가). 자료가 모자라면 (None, None).
+    last_is_latest: 일봉 마지막 줄이 이미 '최근 거래일'(오늘·또는 지금 값과 같은 마감 값)이면 True — 그 줄을 지금 값으로 보고 그 앞 n일과 비교해요.
+    False(일봉에 오늘 줄이 아직 없음)면 일봉 마지막 n일과 지금 값을 비교해요."""
+    try:
+        cv = [float(v) for v in closes if v == v]
+    except (TypeError, ValueError):
+        return None, None
+    prior = cv[-n - 1:-1] if last_is_latest else cv[-n:]
+    if len(prior) < n or not price:
+        return None, None
+    top = max(prior)
+    return bool(price > top), top
+
+
 def _wl_rows(df: pd.DataFrame, histories: dict, quotes: dict) -> list[dict]:
     """관심종목의 시세·52주 고점까지·수급. 보드 표에 있는 종목은 그 숫자를 그대로 써서 다른 화면과 값이 같아요."""
     S = _watch_db()["d"]["stocks"]
@@ -15226,7 +15241,7 @@ def _wl_rows(df: pd.DataFrame, histories: dict, quotes: dict) -> list[dict]:
                 cl = [*cl[:-1], price] if t.iloc[-1].date() == data.now_kst().date() else [*cl, price]
         s = data.trend_summary(fl.get(c))
         ex = {"rs": num("rs"), "lo": None, "m1": None, "m3": None, "ma60": None, "pace": None, "frg5": s.get("flow5_외국인"), "inst5": s.get("flow5_기관"),
-              "align": None, "mas": None}
+              "align": None, "mas": None, "b120": None, "h120": None}
         if h is not None and len(h) and price:
             c_ = h["close"].astype(float)
             ex.update(lo=float(y["low"].min()), m1=(price / float(c_.iloc[-22]) - 1) * 100 if len(c_) > 22 else None, m3=(price / float(c_.iloc[-64]) - 1) * 100 if len(c_) > 64 else None,
@@ -15239,6 +15254,8 @@ def _wl_rows(df: pd.DataFrame, histories: dict, quotes: dict) -> list[dict]:
                 m20, m60, m120 = (float(cc[-n:].mean()) for n in (20, 60, 120))
                 ex["align"] = "정배열" if price > m20 > m60 > m120 else "역배열" if price < m20 < m60 < m120 else "혼조"
                 ex["mas"] = [m20, m60, m120]
+            last_in = t.iloc[-1].date() == data.now_kst().date() or abs(price / float(c_.iloc[-1]) - 1) < 1e-6      # 일봉에 이미 최근 거래일 줄이 있는지(오늘이거나, 지금 값이 마지막 마감과 같음)
+            ex["b120"], ex["h120"] = _break120(c_.to_numpy(float), price, last_in)          # 120 돌파: 직전 120거래일 최고 종가를 넘었는지
         out.append({**x, **ex, "price": price, "chg": chg, "hi": hi, "to_hi": (price / hi - 1) * 100 if price and hi else None, "new": bool(hi and (qq.get("high") or 0) >= hi * 0.9995 and dsh in (0, None)),
                     "spark": cl, "flow": fl.get(c), "fs": s, "q": q.get(c), "hs": h,
                     "f5": (s["flow5_외국인"] or 0) + (s["flow5_기관"] or 0) if s.get("flow5_외국인") is not None and s.get("flow5_기관") is not None else None})
@@ -15455,7 +15472,7 @@ def _wb_payload(df: pd.DataFrame, rows: list[dict], news: dict, locked: bool) ->
         stocks.append({
             "code": code, "name": r["name"], "sector": r["sector"], "price": _wb_f(r["price"], 2), "chg": _wb_f(r["chg"]), "hi": _wb_f(r["hi"], 0), "lo": _wb_f(r["lo"], 0),
             "to_hi": _wb_f(r["to_hi"]), "m1": _wb_f(r["m1"]), "m3": _wb_f(r["m3"]), "ma60": _wb_f(r["ma60"]), "rs": _wb_f(r["rs"], 0), "pace": _wb_f(r["pace"]),
-            "f5": _wb_f(r["f5"], 1), "new": bool(r["new"]), "align": r.get("align"), "mas": [_wb_f(v, 0) for v in r["mas"]] if r.get("mas") else None, "spark": [v for v in (_wb_f(v, 1) for v in r["spark"]) if v is not None], "tail": tail,
+            "f5": _wb_f(r["f5"], 1), "new": bool(r["new"]), "align": r.get("align"), "mas": [_wb_f(v, 0) for v in r["mas"]] if r.get("mas") else None, "b120": r.get("b120"), "h120": _wb_f(r.get("h120"), 0), "spark": [v for v in (_wb_f(v, 1) for v in r["spark"]) if v is not None], "tail": tail,
             "news": [{"t": x["title"], "u": x["url"], "s": x["source"], "tm": x["time"]} for x in pick], "ai": ai or [],
             "newsState": "ok" if items else ("none" if code in news else "wait"), "flow": homeboard.flow_lines(r["flow"], r["fs"]),
             **({"tr": trd[code]["tr"], "avg": trd[code]["avg"], "trw": trw} if code in trd else {})})
@@ -15653,7 +15670,7 @@ def _hb_watch_classic(df: pd.DataFrame, histories: dict, quotes: dict):
                 with st.container(key=f"wlr_{r['code']}"):
                     sub = [f"고점 {r['to_hi']:+.1f}%" if r["to_hi"] is not None else "", f"외인+기관 5일 {homeboard._won(r['f5'])}" if r["f5"] is not None else ""]
                     st.markdown(
-                        f'<div class="wl-r{" on" if r["code"] == ss["wl_sel"] else ""}"><div><b>{html.escape(r["name"])}</b>{"<span class=hb-new>오늘 신고가</span>" if r["new"] else ""}'
+                        f'<div class="wl-r{" on" if r["code"] == ss["wl_sel"] else ""}"><div><b>{html.escape(r["name"])}</b>{"<span class=hb-new>오늘 신고가</span>" if r["new"] else ""}{"<span class=hb-new style=color:#8A5200;background:#FFEBC2>120 돌파</span>" if r.get("b120") else ""}'
                         f'<small>{" · ".join(x for x in sub if x) or "자료를 받는 중"}</small></div>'
                         f'<div>{_hb_line(r["spark"], [], _sign_color(r["spark"][-1] - r["spark"][0]), 84, 30) if len(r["spark"]) > 1 else ""}</div>'
                         f'<div class="p"><b>{fmt_price(r["price"], "KRW")}</b><em>{_pv(r["chg"])}</em></div>'

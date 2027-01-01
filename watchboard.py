@@ -84,8 +84,8 @@ button.chip.ok{cursor:pointer}button.chip.ok:hover{border-color:#9ED9BB}
 .r:active{background:var(--c3,var(--soft))}
 .byal.ed .r{cursor:pointer}
 .ed .r{cursor:grab}
-.r .nm{font-weight:800;font-size:1.04rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:.35rem}
-.r .nm .nt{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.r .nm{font-weight:800;font-size:1.04rem;display:flex;flex-wrap:wrap;align-items:center;gap:.2rem .35rem;min-width:0}
+.r .nm .nt{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .r .sub{font-size:.82rem;color:var(--sb);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .r .p{text-align:right;font-variant-numeric:tabular-nums;line-height:1.3}
 .r .p b{display:block;font-size:1.03rem;font-weight:800}
@@ -96,7 +96,8 @@ button.chip.ok{cursor:pointer}button.chip.ok:hover{border-color:#9ED9BB}
 .r .x svg{width:13px;height:13px}
 .ed .r:hover .x{display:flex}
 .r.skel .p b,.r.skel .p em{color:#B4BBC6;font-weight:600}
-.badge{font-size:.7rem;font-weight:800;color:#C0262E;background:#FCE4E5;border-radius:6px;padding:.03rem .35rem;flex:none}
+.badge{font-size:.7rem;font-weight:800;color:#C0262E;background:#FCE4E5;border-radius:6px;padding:.03rem .35rem;flex:none;white-space:nowrap}
+.b120{font-size:.7rem;font-weight:800;color:#8A5200;background:#FFEBC2;border-radius:6px;padding:.03rem .38rem;flex:none;white-space:nowrap}
 .al{font-size:.7rem;font-weight:800;border-radius:6px;padding:.03rem .38rem;flex:none;color:#0B7D56;background:#D9F6E8;white-space:nowrap}
 .al.n{color:#5B6573;background:#EAEDF2}.al.r{color:#2358B8;background:#E1ECFB}
 .r .dt,.dh .dt{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c2,#C5CBD6);margin-right:.35rem;flex:none;vertical-align:baseline}
@@ -128,7 +129,7 @@ button.chip.ok{cursor:pointer}button.chip.ok:hover{border-color:#9ED9BB}
 .dh .ch{font-size:1.1rem;font-weight:800}
 .dh a{font-size:.9rem;font-weight:700;color:var(--pi);text-decoration:none;white-space:nowrap}
 .dh a:hover{text-decoration:underline}
-.dh .al{font-size:.8rem;padding:.1rem .5rem;align-self:center}
+.dh .al,.dh .b120{font-size:.8rem;padding:.1rem .5rem;align-self:center}
 .alm{margin:.35rem 0 0;font-size:.82rem;color:var(--sb);line-height:1.6}.alm b{color:var(--k);font-weight:700;font-variant-numeric:tabular-nums}.alm em{font-style:normal;font-weight:800;color:var(--k);margin-right:.4rem}
 .fx{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem;margin:.8rem 0 .7rem}
 .fx div{background:var(--c0,#F8F9FC);border-radius:10px;padding:.45rem .65rem;min-width:0}
@@ -350,8 +351,9 @@ function make(root, c0) {
     if (own) parts.unshift(s.sector);
     const sub = parts.length ? (own ? '<i class="dt"></i>' : '') + esc(parts.join(' · ')) : (has ? esc(s.code) : '자료를 받는 중…');
     const al = s.align === '정배열' ? '<span class="al">정배열</span>' : '';
+    const b120 = s.b120 ? '<span class="b120" title="지금 값이 직전 120거래일 최고 종가를 넘었어요">120 돌파</span>' : '';
     return `<div class="r${s.code === sel && showDet ? ' on' : ''}${has ? '' : ' skel'}" data-code="${s.code}"${own ? ` style="${tone(s.sector).v}"` : ''}>
-      <div style="min-width:0"><div class="nm"><span class="nt">${esc(s.name)}</span>${al}${s.new ? '<span class="badge">오늘 신고가</span>' : ''}</div><div class="sub">${sub}</div></div>
+      <div style="min-width:0"><div class="nm"><span class="nt">${esc(s.name)}</span>${s.new ? '<span class="badge">오늘 신고가</span>' : ''}${b120}${al}</div><div class="sub">${sub}</div></div>
       <div>${spark(s.spark, 92, 30)}</div>
       <div class="p"><b>${has ? px(s.price) : '-'}</b><em class="${sgn(s.chg)}">${pct(s.chg, 2)}</em></div>
       <button class="x ro" data-x="${s.code}" aria-label="${esc(s.name)} 빼기">${ICON.x}</button></div>`;
@@ -433,13 +435,17 @@ function make(root, c0) {
   function paintText(s) {
     det.style.cssText = tone(s.sector).v;
     const alc = s.align === '정배열' ? '' : s.align === '역배열' ? ' r' : ' n', alt = s.align === '정배열' ? '정배열' : s.align === '역배열' ? '역배열' : '정배열 아님';
-    det.querySelector('#dh').innerHTML = `<span class="n">${esc(s.name)}</span><span class="c"><i class="dt"></i>${esc(s.code)} · ${esc(s.sector)}</span>` + (s.align ? `<span class="al${alc}">${alt}</span>` : '')
+    det.querySelector('#dh').innerHTML = `<span class="n">${esc(s.name)}</span><span class="c"><i class="dt"></i>${esc(s.code)} · ${esc(s.sector)}</span>` + (s.align ? `<span class="al${alc}">${alt}</span>` : '') + (s.b120 ? '<span class="b120">120 돌파</span>' : '')
       + (num(s.price) ? `<span class="pr">${px(s.price)}원</span><span class="ch ${sgn(s.chg)}">${pct(s.chg, 2)}</span>` : '')
       + `<a href="?chart=${encodeURIComponent(s.code)}" target="_self">크게 보기 →</a>`;
     const cmp = (x, y) => x > y ? '&gt;' : x < y ? '&lt;' : '=';
-    det.querySelector('#alm').innerHTML = s.mas && num(s.price)
+    const l1 = s.mas && num(s.price)
       ? `<em>정배열 판정</em>현재가 <b>${px(s.price)}</b> ${cmp(s.price, s.mas[0])} 20일선 <b>${px(s.mas[0])}</b> ${cmp(s.mas[0], s.mas[1])} 60일선 <b>${px(s.mas[1])}</b> ${cmp(s.mas[1], s.mas[2])} 120일선 <b>${px(s.mas[2])}</b>`
       : (num(s.price) ? '<em>정배열 판정</em>일봉이 120일치 이상 있어야 판정해요.' : '');
+    const l2 = num(s.h120) && num(s.price)
+      ? `<em>120 돌파 판정</em>현재가 <b>${px(s.price)}</b> ${s.b120 ? '&gt;' : '&le;'} 직전 120거래일 최고 종가 <b>${px(s.h120)}</b> <span class="${sgn(s.price - s.h120)}">(${pct((s.price / s.h120 - 1) * 100, 1)})</span>`
+      : (num(s.price) ? '<em>120 돌파 판정</em>일봉이 120일치 이상 있어야 판정해요.' : '');
+    det.querySelector('#alm').innerHTML = [l1, l2].filter(Boolean).join('<br>');
     const cell = (k, v, sg) => `<div><span>${k}</span><b class="${sg == null ? '' : sgn(sg)}">${v}</b></div>`;
     det.querySelector('#fx').innerHTML = cell('52주 고점', px(s.hi)) + cell('고점 대비', pct(s.to_hi), s.to_hi) + cell('52주 저점', px(s.lo))
       + cell('1개월', pct(s.m1), s.m1) + cell('3개월', pct(s.m3), s.m3) + cell('60일선 대비', pct(s.ma60), s.ma60)
