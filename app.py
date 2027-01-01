@@ -12512,8 +12512,16 @@ def _hl_tone(kind: str, v) -> tuple[str, str]:
     return "#6B7280", ""
 
 
-def market_now(df: pd.DataFrame) -> dict:
-    """'지금 여긴' 숫자 모음 — 판단 보드 · 시장 신호 탭이 같이 써요."""
+RISK_LEVELS = (   # 시장 전체 위험 수준: 코스피·코스닥 권장 노출(위 끝) 평균으로 4단계
+    (80, "적극 탐색", "#15803D", "#E9F7EE", "두 시장 모두 추세가 좋아요 — 주도섹터 신고가 돌파를 적극적으로 찾는 구간"),
+    (50, "선별 투자", "#1F66C9", "#EAF1FB", "한쪽 시장만 좋거나 추세가 약해요 — 강한 시장·주도섹터에서만 골라서 사는 구간"),
+    (30, "위험 노출 축소", "#B45309", "#FFF4E5", "추세가 흔들려요 — 비중을 줄이고 손절을 짧게 잡는 구간"),
+    (0, "현금 대기", "#C0262E", "#FDECEC", "두 시장 모두 약해요 — 현금을 지키고 정찰병 크기만"),
+)
+
+
+def market_idx() -> dict:
+    """코스피·코스닥 국면·권장 노출(IBD 5단계 + 내 60일선 원칙) — 홈 지수 카드·위험 수준·판단 보드가 같이 써요."""
     msigs = market_signals()
     hist_idx = load_indexes()
     idx = {}
@@ -12528,7 +12536,36 @@ def market_now(df: pd.DataFrame) -> dict:
                      "exp": ex["final"], "exp_ibd": ex["ibd"], "exp_why": ex["ibd_why"], "exp_mine": ex["mine"],
                      "dd": (m or {}).get("dd"), "q50": (m or {}).get("q50"),
                      "ftd": pd.Timestamp(lf["date"]) if lf else None, "ftd_res": lf["result"] if lf else None,
-                     "above60": sm.get("above60"), "dist60": sm.get("dist60"), "last": sm.get("last"), "chg": sm.get("change")}
+                     "above60": sm.get("above60"), "dist60": sm.get("dist60"), "last": sm.get("last"), "chg": sm.get("change"),
+                     "exp_hi": ex.get("hi"), "ok": bool(m) and sm.get("above60") is not None}
+    return idx
+
+
+def market_risk(idx: dict | None = None) -> dict | None:
+    """시장 전체 위험 수준 — 두 지수 권장 노출 위 끝의 평균: 80%↑ 적극 탐색 · 50%↑ 선별 투자 · 30%↑ 위험 노출 축소 · 그 아래 현금 대기.
+    (예: 코스피 0-20% · 코스닥 80-100% → 평균 60% → 선별 투자) 지수를 못 받았으면 None."""
+    idx = idx if idx is not None else market_idx()
+    if not idx or any(not x.get("ok") or x.get("exp_hi") is None for x in idx.values()):
+        return None
+    avg = sum(x["exp_hi"] for x in idx.values()) / len(idx)
+    lv = next(v for v in RISK_LEVELS if avg >= v[0])
+    return {"name": lv[1], "col": lv[2], "bg": lv[3], "why": lv[4], "avg": avg,
+            "basis": " · ".join(f"{n} {x['exp']}" for n, x in idx.items())}
+
+
+def _exp_tone(hi) -> tuple[str, str]:
+    """권장 노출 위 끝 → (글자색, 바탕색): 위험 수준과 같은 색."""
+    lv = next((v for v in RISK_LEVELS if (hi or 0) >= v[0]), RISK_LEVELS[-1])
+    return lv[2], lv[3]
+
+
+def _state_col(state: str) -> str:
+    return "#15803D" if state == "상승 추세" else ("#B45309" if state in ("상승 둔화", "반등 시도") else ("#6B7280" if state in ("-", "") else "#C0262E"))
+
+
+def market_now(df: pd.DataFrame) -> dict:
+    """'지금 여긴' 숫자 모음 — 판단 보드 · 시장 신호 탭이 같이 써요."""
+    idx = market_idx()
     try:
         h = load_health(df)
     except Exception:  # noqa: BLE001
@@ -14900,6 +14937,14 @@ HB_CSS = """<style>
 .hb-ix .t b{font-size:1.8rem;font-weight:800;color:var(--ink);letter-spacing:-.02em}.hb-ix .t em{font-style:normal;font-weight:800;font-size:1.16rem}
 .hb-ix svg{display:block;width:100%;height:64px;margin:.5rem 0 .55rem}
 .hb-say{font-size:1.1rem;font-weight:700;color:var(--ink);margin:.15rem 0 .1rem;line-height:1.45}
+.hb-ex{display:inline-flex;align-items:center;gap:.35rem;flex-wrap:wrap;font-size:.8rem;font-weight:700;align-self:center}
+.hb-ex i{font-style:normal;white-space:nowrap}.hb-ex u{text-decoration:none;border-radius:7px;padding:.12rem .5rem;white-space:nowrap}.hb-ex u b{font-size:inherit!important;color:inherit!important;letter-spacing:0!important}
+.hb-risk{display:flex;align-items:center;flex-wrap:wrap;gap:.3rem .85rem;background:var(--rb);border:1.5px solid var(--rc);border-radius:14px;padding:.75rem 1.05rem;color:var(--ink)!important;text-decoration:none!important}
+.hb-risk .k{font-size:.82rem;font-weight:700;color:var(--sub)}
+.hb-risk .n{font-size:1.28rem;font-weight:900;color:var(--rc);display:inline-flex;align-items:center;gap:.4rem}.hb-risk .n i,.hb-risk .lv i{display:inline-block;width:.72em;height:.72em;border-radius:50%;background:var(--rc)}
+.hb-risk .w{font-size:.95rem;font-weight:600}
+.hb-risk .lv{display:flex;gap:.2rem .7rem;flex-wrap:wrap;margin-left:auto;font-size:.8rem;color:var(--sub)}.hb-risk .lv span{display:inline-flex;align-items:center;gap:.28rem;opacity:.5;white-space:nowrap}.hb-risk .lv span.on{opacity:1;font-weight:800;color:var(--ink)}
+.hb-risk small{flex-basis:100%;font-size:.8rem;color:var(--sub)}
 .hb-bar{position:relative;height:8px;border-radius:8px;background:linear-gradient(90deg,#DCE7F8,#EEF0F6 50%,#FBDFE1);margin:.35rem 0 .4rem}
 .hb-bar u{position:absolute;top:-4px;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:var(--ink);border:3px solid #fff;box-shadow:0 1px 4px rgba(16,24,40,.35)}
 .hb-bl{display:flex;justify-content:space-between;gap:.6rem;font-size:0.9rem;color:var(--sub);font-variant-numeric:tabular-nums}
@@ -14943,6 +14988,7 @@ HB_CSS = """<style>
 .hb-h{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.1rem .5rem;align-items:baseline}.hb-h b{font-size:1.22rem}.hb-h span{grid-column:1/-1;grid-row:2;font-size:.82rem;line-height:1.4}.stApp .hb-h a{grid-column:2;grid-row:1;font-size:.88rem}
 .hb-h.one{display:block}
 .hb-ix .t{gap:.45rem}.hb-ix .t b{font-size:1.5rem}.hb-ix .t i{font-size:1.02rem}.hb-ix .t em{font-size:1.05rem;margin-left:auto}
+.hb-ex{flex-basis:100%;font-size:.8rem}.hb-risk{padding:.65rem .8rem}.hb-risk .n{font-size:1.12rem}.hb-risk .w{font-size:.86rem}.hb-risk .lv{margin-left:0;flex-basis:100%}
 .hb-ix svg{height:54px;margin:.35rem 0 .45rem}.hb-say{font-size:.92rem;font-weight:600;color:var(--sub)}.hb-bl{font-size:.8rem;line-height:1.4}.hb-bl span{max-width:50%}.hb-bl span:only-child{max-width:none}
 .hb-ma{gap:.3rem;margin-top:.55rem}.hb-ma div{padding:.35rem .3rem;text-align:center;font-size:.76rem}.hb-ma b{font-size:.98rem}
 [class*="st-key-wl_sec_"]{border:0;padding:.2rem 0 0;border-radius:0}.hb-sec{font-size:1rem;background:#F3F4F8;border:0;border-radius:8px;padding:.4rem .6rem}.hb-sec small{font-size:.84rem}
@@ -14980,9 +15026,14 @@ def _hb_line(vals: list, ma: list, col: str, w: int = 600, hgt: int = 64) -> str
 
 
 def _hb_index() -> None:
-    """① 코스피·코스닥이 52주 범위와 이동평균선에서 어디쯤인지."""
+    """① 코스피·코스닥: 오늘 값 옆에 국면·권장 노출을 작게, 아래에 60일선·이평선 배열 → 120일 흐름 → 52주 범위 막대."""
     hist, ov = load_indexes(), load_overview() or {}
     cards, day = "", None
+    try:
+        mi = market_idx()
+    except Exception as e:  # noqa: BLE001 — 국면 계산이 깨져도 지수 카드는 그대로
+        _log_tab_err("홈·지수 국면", e)
+        mi = {}
     for nm, sym in data.MARKETS.items():
         d = hist.get(sym, (data.empty_frame(), None))[0]
         p, o = homeboard.index_pos(d), ov.get(nm) or {}
@@ -14994,15 +15045,19 @@ def _hb_index() -> None:
         last = o.get("last") or p["last"]
         chg = o.get("rate") if o.get("rate") is not None else sm.get("change")
         a60 = p["ma"].get(60)
-        where = "고점 가까이" if p["pos"] >= 80 else ("위쪽" if p["pos"] >= 60 else ("가운데" if p["pos"] >= 40 else ("아래쪽" if p["pos"] >= 20 else "저점 가까이")))
-        say = (f'52주 범위의 {p["pos"]:.0f}% 자리({where})' + ("" if a60 is None else f' · 60일선 {"위" if a60 > 0 else "아래"}')
-               + (f' · 이평선 {p["order"]}' if p["order"] else ""))
+        say = " · ".join(([] if a60 is None else [f'60일선 {"위" if a60 > 0 else "아래"}']) + ([f'이평선 {p["order"]}'] if p["order"] else []))
+        x = mi.get(nm) or {}
+        ex = ""
+        if x.get("ok"):                                   # 오늘 등락률 옆: 국면 · 권장 노출(판단 보드 '지금 여긴'과 같은 값)
+            ec, eb = _exp_tone(x.get("exp_hi"))
+            ex = (f'<span class="hb-ex"><i style="color:{_state_col(x["state"])}">● {html.escape(str(x["state"]))}</i>'
+                  f'<u style="color:{ec};background:{eb}">권장 노출 <b>{html.escape(str(x["exp"]))}</b></u></span>')
         ma = "".join(f'<div>{n}일선<b style="color:{"#6B7280" if v is None else ("#15803D" if v > 0 else "#C0262E")}">'
                      f'{"-" if v is None else f"{v:+.1f}%"}</b></div>' for n, v in p["ma"].items())
         d_ = (o.get("deal") or {})
         fl = " · ".join(f"{k} {_eok(d_[k])}" for k in ("외국인", "기관", "개인") if d_.get(k) is not None)
-        cards += (f'<div class="hb-ix"><div class="t"><i>{nm}</i><b>{last:,.2f}</b><em>{_pv(chg)}</em></div>'
-                  f'<div class="hb-say">{say}</div>{_hb_line(p["spark"], p["ma60"], _sign_color(p["spark"][-1] - p["spark"][0]))}'
+        cards += (f'<div class="hb-ix"><div class="t"><i>{nm}</i><b>{last:,.2f}</b><em>{_pv(chg)}</em>{ex}</div>'
+                  + (f'<div class="hb-say">{say}</div>' if say else "") + f'{_hb_line(p["spark"], p["ma60"], _sign_color(p["spark"][-1] - p["spark"][0]))}'
                   f'<div class="hb-bar"><u style="left:{p["pos"]:.1f}%"></u></div>'
                   f'<div class="hb-bl"><span>저점 {p["lo"]:,.0f} ({p["lo_date"]:%y.%m.%d}) {p["from_lo"]:+.1f}%</span>'
                   f'<span style="text-align:right">고점 {p["hi"]:,.0f} ({p["hi_date"]:%y.%m.%d}) {p["from_hi"]:+.1f}%</span></div>'
@@ -15837,10 +15892,30 @@ def _hb_newhigh(df: pd.DataFrame, histories: dict, quotes: dict) -> None:
             st.caption(f"{by} 순으로 {N}종목까지 보여줘요(전체 {len(t)}종목). 나머지는 ‘전체 보기’에 있어요.")
 
 
+def _risk_banner_html(r: dict) -> str:
+    esc = html.escape
+    lv = "".join(f'<span class="{"on" if v[1] == r["name"] else ""}"><i style="background:{v[2]}"></i>{esc(v[1])}</span>' for v in RISK_LEVELS)
+    return (f'<a class="hb-risk" href="{_tab_url("🧭 매매 판단")}" target="_self" style="--rc:{r["col"]};--rb:{r["bg"]}" title="근거: 매매 판단 탭">'
+            f'<span class="k">시장 전체 위험 수준</span><span class="n"><i></i>{esc(r["name"])}</span><span class="w">{esc(r["why"])}</span>'
+            f'<span class="lv">{lv}</span><small>권장 노출 {esc(r["basis"])} → 두 시장 위 끝 평균 {r["avg"]:.0f}% · 눌러서 근거 보기</small></a>')
+
+
+def _hb_risk() -> None:
+    """홈 맨 위: 시장 전체 위험 수준(적극 탐색 · 선별 투자 · 위험 노출 축소 · 현금 대기)."""
+    r = market_risk()
+    if r:
+        st.markdown(_risk_banner_html(r), unsafe_allow_html=True)
+
+
 def render_home(df: pd.DataFrame, histories: dict, quotes: dict):
-    """🏠 홈(2026.12.30 새로): 지수 위치 → 관심종목 → 텔레그램 내러티브 → 52주 신고가. 한 칸이 실패해도 나머지는 계속."""
+    """🏠 홈(2026.12.30 새로): 시장 전체 위험 수준 → 지수 위치 → 관심종목 → 텔레그램 내러티브 → 52주 신고가. 한 칸이 실패해도 나머지는 계속."""
     st.markdown(HB_CSS, unsafe_allow_html=True)
     _stale_warn()
+    with st.container(key="hb_risk"):
+        try:
+            _hb_risk()
+        except Exception as e:  # noqa: BLE001
+            _log_tab_err("홈·위험 수준", e)
     slot, sel = None, None
     for name, key in (("지수 위치", "idx"), ("관심종목", "watch"), ("텔레그램 내러티브", "tg"), ("52주 신고가", "nh")):
         with st.container(key=f"hb_box_{key}"):
@@ -16660,6 +16735,13 @@ def render_principle_strip(df: pd.DataFrame, histories: dict, quotes: dict):
     _stale_warn()
     hist = load_indexes()
     bits, oks = [], []
+    try:
+        rk = market_risk()
+    except Exception:  # noqa: BLE001
+        rk = None
+    if rk:
+        bits.append(f'<span title="시장 전체 위험 수준 — 권장 노출 {html.escape(rk["basis"])}" style="font-weight:800;color:{rk["col"]};background:{rk["bg"]};'
+                    f'border-radius:8px;padding:.1rem .55rem">● {html.escape(rk["name"])}</span>')
     for n, sym in data.MARKETS.items():
         sm = data.index_summary(hist.get(sym, (data.empty_frame(), None))[0]) or {}
         a = sm.get("above60")
