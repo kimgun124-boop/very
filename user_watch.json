@@ -106,6 +106,11 @@
    "sector": "제약·바이오"
   },
   {
+   "code": "0009K0",
+   "name": "에임드바이오",
+   "sector": "제약·바이오"
+  },
+  {
    "code": "0271B0",
    "name": "TIGER 글로벌LLM액티브",
    "sector": "ETF"
