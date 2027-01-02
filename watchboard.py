@@ -116,6 +116,24 @@ button.chip.ok{cursor:pointer}button.chip.ok:hover{border-color:#9ED9BB}
 /* 보기 바: 분야별·배열별 + 정배열 거르기 */
 .fbar{display:flex;align-items:center;gap:.45rem .7rem;flex-wrap:wrap;padding:0 .1rem .05rem}
 .fcs{display:flex;gap:.35rem;flex-wrap:wrap}
+.wb .ordb{display:inline-flex;align-items:center;gap:.3rem;height:32px;padding:0 .8rem;border-radius:999px;border:1.5px solid var(--ln);background:#fff;font-size:.86rem;font-weight:800;color:var(--k);margin-left:auto}
+.wb .ordb:hover{background:#F5F6F9}.wb .ordb.on{background:var(--soft);border-color:var(--p);color:var(--pi)}
+.ordbox{display:flex;flex-direction:column;gap:.45rem;margin-top:.55rem}
+.ordh{display:flex;align-items:center;gap:.7rem;justify-content:space-between;padding:.15rem .15rem .2rem}
+.ordh b{display:block;font-size:1.02rem;font-weight:800;color:var(--k)}.ordh span{font-size:.82rem;color:var(--sb)}
+.wb .ordh .done{flex:none;background:var(--p);color:#fff;border-radius:10px;padding:.5rem 1.05rem;font-weight:800;font-size:.9rem}
+.ord{display:flex;align-items:center;gap:.5rem;background:#fff;border:1.5px solid var(--c1,var(--ln));border-radius:12px;padding:.5rem .55rem .5rem .7rem;transition:box-shadow .25s}
+.ord.just{box-shadow:0 0 0 3px var(--c3,#EEF0F4)}
+.ord .no{flex:none;width:1.3rem;text-align:center;font-size:.8rem;font-weight:800;color:var(--sb)}
+.ord .hd{flex:none;width:9px;height:9px;border-radius:50%;background:var(--c2,#C5CBD6)}
+.ord .t{font-weight:800;font-size:1rem;color:var(--k);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ord .m{font-size:.82rem;color:var(--sb);white-space:nowrap}
+.ord .ob{margin-left:auto;display:flex;gap:.3rem;flex:none}
+.wb .ord .ob button{min-width:38px;height:36px;padding:0 .55rem;border-radius:9px;border:1px solid var(--ln);background:#fff;font-size:.92rem;font-weight:800;color:var(--k);display:inline-flex;align-items:center;justify-content:center;gap:.25rem}
+.wb .ord .ob button:hover:not(:disabled){background:#F3F5F9;border-color:#D5DAE3}
+.wb .ord .ob button:disabled{opacity:.28;cursor:default}
+.ord .ob button i{font-style:normal;font-size:.78rem;font-weight:700}
+@media(max-width:640px){.ord .m{display:none}.ord .ob button i{display:none}.wb .ordb{margin-left:0}}
 .wb .fc{display:inline-flex;align-items:center;gap:.35rem;height:32px;padding:0 .75rem;border-radius:999px;border:1.5px solid #DDE2EA;background:#F6F7FA;font-size:.86rem;font-weight:700;color:var(--sb);transition:background .08s,border-color .08s}
 .wb .fc b{font-weight:800;font-variant-numeric:tabular-nums}
 .wb .fc:hover{border-color:#CBD2DC;color:var(--k)}
@@ -343,6 +361,7 @@ function make(root, c0) {
   let undo = null, toastT = null, lastMsgId = null, reported = '';
   let res = { open: false, q: '', sector: null, items: [], i: 0 };
   let renaming = null;               // 이름 바꾸는 분야
+  let ordering = !!G.ord, ordJust = G.ordJust || null;   // 분야 순서 바꾸기 화면 · 방금 옮긴 분야(저장 뒤 다시 그려져도 이어지게 G에)
   let view = lsGet('wb_view') === 'al' ? 'al' : 'sec';              // 분야별 · 배열별
   let filt = ['A', 'N', 'U'].includes(lsGet('wb_filter')) ? lsGet('wb_filter') : 'all';   // 전체 · 정배열 · 정배열 아님 · 판정 불가
   let W = null, wsel = null, wsec = null, wdet = null, wkey = null;       // 🌊 산업 단계 묶음 · 지금 펼친 산업(과 그 칸)
@@ -383,6 +402,29 @@ function make(root, c0) {
   }
   G.known = G.known || new Map();
 
+  // ───────── 분야 순서 바꾸기: 맨 위로 · 한 칸 위 · 한 칸 아래(누르면 바로 저장, 되돌리기 있음) ─────────
+  function ordHtml() {
+    const L = layoutOf(), bc = byCode(), n = L.length;
+    return `<div class="ordbox"><div class="ordh"><div><b>분야 순서 바꾸기</b><span>위에 있는 분야가 관심종목 맨 위에 나와요 · 누르면 바로 저장돼요</span></div><button class="done" id="orddone">완료</button></div>`
+      + L.map((g, i) => {
+        const rs = g.c.map(c => bc.get(c)).filter(Boolean), avg = avgOf(rs);
+        return `<div class="ord${g.s === ordJust ? ' just' : ''}" data-os="${esc(g.s)}" style="${tone(g.s).v}"><span class="no">${i + 1}</span><span class="hd"></span><span class="t">${esc(g.s)}</span>`
+          + `<span class="m">${rs.length}종목 · <b class="${sgn(avg)}">${pct(avg, 2)}</b></span><span class="ob">`
+          + `<button data-om="top"${i === 0 ? ' disabled' : ''} title="맨 위로">⤒<i>맨 위</i></button>`
+          + `<button data-om="up"${i === 0 ? ' disabled' : ''} title="한 칸 위로">▲</button>`
+          + `<button data-om="down"${i === n - 1 ? ' disabled' : ''} title="한 칸 아래로">▼</button></span></div>`;
+      }).join('') + '</div>';
+  }
+  function moveSec(s, how) {
+    const L = layoutOf(), i = L.findIndex(g => g.s === s); if (i < 0) return;
+    const j = how === 'top' ? 0 : how === 'up' ? i - 1 : i + 1;
+    if (j < 0 || j >= L.length || j === i) return;
+    const prev = layoutOf(); const [g] = L.splice(i, 1); L.splice(j, 0, g);
+    commit(L); ordJust = G.ordJust = s; render();
+    const el = [...wb.querySelectorAll('.ord')].find(x => x.dataset.os === s); if (el) el.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    toast(`‘${s}’${josa(s, '을', '를')} ${j === 0 ? '맨 위로' : (j + 1) + '번째로'} 옮겼어요.`, '되돌리기', () => restore(prev, '분야 순서를 되돌렸어요.'));
+  }
+
   // ───────── 목록 만들기 ─────────
   function rowHtml(s, own) {
     const has = num(s.price);
@@ -408,10 +450,13 @@ function make(root, c0) {
                   : `<button class="chip lock" id="lockb">${ICON.lock}<span>잠금 풀고 편집</span></button>`) + '</div>';
     const chip = (k, lab, n) => `<button class="fc${filt === k ? ' on' : ''}" data-f="${k}">${lab}<b>${n}</b></button>`;
     const fbar = `<div class="fbar"><div class="seg" id="vws"><button data-v="sec" class="${view === 'sec' ? 'on' : ''}">분야별</button><button data-v="al" class="${view === 'al' ? 'on' : ''}">배열별</button></div>`
-      + `<div class="fcs">${chip('all', '전체', stocks.length)}${chip('A', '정배열', cn.A)}${chip('N', '정배열 아님', cn.N)}${cn.U ? chip('U', '판정 불가', cn.U) : ''}</div></div>`;
+      + `<div class="fcs">${chip('all', '전체', stocks.length)}${chip('A', '정배열', cn.A)}${chip('N', '정배열 아님', cn.N)}${cn.U ? chip('U', '판정 불가', cn.U) : ''}</div>`
+      + (view === 'sec' && stocks.length ? `<button class="ordb${ordering ? ' on' : ''}" id="ordb" title="분야 칸의 위아래 순서를 바꿔요">↕ 분야 순서</button>` : '') + '</div>';
     let list = '';
     setOrder(layoutOf().map(g => g.s));
-    if (view === 'sec') {
+    if (view === 'sec' && ordering && editable) {
+      list = ordHtml();
+    } else if (view === 'sec') {
       for (const g of layoutOf()) {
         const all = g.c.map(code => bc.get(code)), rs = all.filter(visible); if (!rs.length) continue;
         const avg = avgOf(rs);
@@ -434,7 +479,7 @@ function make(root, c0) {
       }
     }
     if (!list) list = `<div class="empty">${stocks.length ? '이 조건에 맞는 종목이 없어요.' : '아직 관심종목이 없어요.' + (editable ? ' 위 검색창에서 종목을 넣어 보세요.' : '')}</div>`;
-    if (view === 'sec') list += `<div class="newsec" id="newsec">여기로 끌어 오면 새 분야가 돼요</div>`;
+    if (view === 'sec' && !(ordering && editable)) list += `<div class="newsec" id="newsec">여기로 끌어 오면 새 분야가 돼요</div>`;
     wb.innerHTML = top + `<div class="main"><div class="list" id="list">${fbar}${list}</div><div id="detslot"></div></div>`;
     mountDetail(); bindTop(); if (renaming) { const i = wb.querySelector('#rn'); if (i) { i.focus(); i.select(); } }
     if (res.open) renderRes();
@@ -785,6 +830,10 @@ function make(root, c0) {
     if (vb) { view = vb.dataset.v === 'al' ? 'al' : 'sec'; lsSet('wb_view', view); fixSel(); render(); return; }
     const fb = e.target.closest('[data-f]');
     if (fb) { filt = fb.dataset.f; lsSet('wb_filter', filt); fixSel(); render(); return; }
+    if (e.target.closest('#ordb')) { if (!editable) { askUnlock(); return; } ordering = G.ord = !ordering; ordJust = G.ordJust = null; renaming = null; render(); return; }
+    if (e.target.closest('#orddone')) { ordering = G.ord = false; ordJust = G.ordJust = null; render(); return; }
+    const om = e.target.closest('[data-om]');
+    if (om) { if (editable && !om.disabled) moveSec(om.closest('[data-os]').dataset.os, om.dataset.om); return; }
     if (e.target.closest('#forgetb')) {
       toast('이 기기 기억을 끌까요? 다음부터 비밀번호를 물어봐요.', '끄기', () => { lsDel('wb_trust'); trust = false; send('forget'); render(); toast('이 기기 기억을 껐어요.'); });
       return;
