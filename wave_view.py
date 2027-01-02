@@ -1,11 +1,12 @@
 """🌊 SECTOR WAVE 화면 그림(HTML·SVG). 홈 관심종목 보드와 '섹터 파도' 탭이 같은 그림을 써요. 계산은 sectorwave.py가 해요."""
 from __future__ import annotations
 
+import hashlib
 import html
 
 import sectorwave as sw
 
-VIEW_VERSION = "2027-01-01-wv2"
+VIEW_VERSION = "2027-01-02-wv3"
 esc = lambda s: html.escape(str(s if s is not None else ""))  # noqa: E731
 WD = "월화수목금토일"
 
@@ -47,15 +48,15 @@ def flag_html(fl: dict) -> str:
 
 # ─────────────────────────── 숫자 묶음 → 화면 ───────────────────────────
 def head(d: dict) -> dict:
-    """관심종목 칸 머리에 붙일 것: 단계 배지 · 산업 지표 한 줄."""
+    """관심종목 칸 머리에 붙일 것: g = 단계 배지(+시세 분출 등 표시, 누르면 섹터 파도로) · x, l = 산업 지표 한 줄."""
     m, pv = d["m"], d.get("pv")
     line = []
     if m:
         line = [f"산업 {m['n']}종목", f"20일 참여율 {_n(m['B20'], '%')}", "10일 신고가 " + ("판정 불가" if m["H10"] is None else f"{m['H10']}개")]
-    b = badge(d["stage"]) + (f'<span class="wv-v">{esc(d["via"])}</span>' if d["via"] else "") + flag_html(d["fl"])
+    x = f'<span class="wv-v">{esc(d["via"])}</span>' if d["via"] else ""
     if pv is not None and pv != d["stage"]:
-        b += f'<span class="wv-pv">장중 예비 → {esc(sw.label(pv))}</span>'
-    return {"b": b, "l": " · ".join(line), "t": d["trust"][1], "s": d["stage"]}
+        x += f'<span class="wv-pv">장중 예비 → {esc(sw.label(pv))}</span>'
+    return {"g": badge(d["stage"]) + flag_html(d["fl"]), "x": x, "l": " · ".join(line), "t": d["trust"][1], "s": d["stage"]}
 
 
 def life(d: dict) -> str:
@@ -323,7 +324,7 @@ CSS = r"""
 .wv-map a:hover rect{filter:brightness(.97)}
 .wv-s{border:1.5px solid var(--bd);border-radius:14px;padding:.15rem .6rem .4rem;margin:0 0 .8rem;background:#fff;scroll-margin-top:.6rem}
 .wv-s .h{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;padding:.5rem .1rem .3rem}.wv-s .h>span:nth-child(2){font-weight:800;font-size:.9rem}.wv-s .h small{color:var(--sb);font-size:.84rem}
-.wv button.wv-i{font:inherit;color:inherit;background:none;border:0;cursor:pointer;width:100%}
+.wv button.wv-i{scroll-margin-top:.8rem;font:inherit;color:inherit;background:none;border:0;cursor:pointer;width:100%}
 .wv-i{display:grid;grid-template-columns:minmax(0,1fr) 4.1rem 4.3rem 4.9rem 3.6rem 3rem 3rem;gap:.3rem;align-items:center;padding:.42rem .35rem;text-align:right;border-radius:8px;font-size:.92rem;font-weight:700}
 .wv-i .n{text-align:left;font-weight:800;display:flex;align-items:center;gap:.3rem;flex-wrap:wrap;min-width:0}
 .wv-i.hd{font-size:.78rem;color:var(--sb);font-weight:600;padding:.1rem .35rem}.wv-i.hd .n{font-weight:600}
@@ -391,7 +392,6 @@ def check_html(c: dict) -> str:
 
 def render(out: dict) -> dict:
     """계산 결과 → 화면 조각. 차트 조각(ch)은 하루에 한 번만 바뀌어서 열쇠(ck)가 같으면 브라우저에 다시 안 보내요."""
-    import hashlib
     if out.get("off"):
         return {"off": True}
     it = out["items"]
@@ -410,7 +410,14 @@ export default function (c) {
   B.D = data;
   const rep = Object.keys(B.ch).length + '|' + data.key; if (B.rep !== rep) { B.rep = rep; c.setStateValue('have', data.key); }
   if (B.board !== data.board) { B.board = data.board; if (B.slot) B.slot.remove(); root.innerHTML = data.board; if (B.sel) open(root, B, B.sel, true); }
-
+  // 홈 관심종목 칸의 단계 배지를 눌러서 왔으면 그 산업을 펼치고 거기로 내려가요(같은 누름은 한 번만)
+  const go = data.go;
+  if (go && window.__wvgo !== go.id) {
+    window.__wvgo = go.id; open(root, B, go.ind, true);
+    const sc = () => { const x = root.querySelector('button.wv-i.on'); if (x && B.sel === go.ind) x.scrollIntoView({block: 'start'}); };
+    requestAnimationFrame(sc); const t = [250, 800].map(ms => setTimeout(sc, ms)), stop = () => t.forEach(clearTimeout);
+    ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(k => window.addEventListener(k, stop, {once: true, passive: true}));
+  }
 }
 function open(root, B, name, keep) {
   const btn = [...root.querySelectorAll('button[data-wv]')].find(x => x.dataset.wv === name); if (!btn) return;
@@ -442,6 +449,9 @@ def component():
     import streamlit as st
     if not (hasattr(st.components, "v2") and hasattr(st.components.v2, "component")):
         return None
-    if "_comp" not in globals():
-        globals()["_comp"] = st.components.v2.component("wave_tab_v1", html='<div class="wv" id="wvt"></div>', css=":host{display:block}" + CSS + ".wv-ls,.wv-slot{container-type:inline-size}", js=_TAB_JS, isolate_styles=True)
+    css = ":host{display:block}" + CSS + ".wv-ls,.wv-slot{container-type:inline-size}"
+    name = "wave_tab_" + hashlib.md5((css + _TAB_JS).encode()).hexdigest()[:8]     # 내용이 바뀌면 이름도 바뀌어서 옛 화면이 남지 않아요
+    if globals().get("_comp_name") != name:
+        globals()["_comp"] = st.components.v2.component(name, html='<div class="wv" id="wvt"></div>', css=css, js=_TAB_JS, isolate_styles=True)
+        globals()["_comp_name"] = name
     return globals()["_comp"]

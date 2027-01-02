@@ -8,11 +8,14 @@
 """
 from __future__ import annotations
 
+import hashlib
+
 import streamlit as st
 
 import lwchart
 
-NAME = "wl_board_v1"
+NAME = "wl_board"
+WB_VERSION = "2027-01-02-wb2"
 
 
 def available() -> bool:
@@ -67,14 +70,15 @@ button.chip.ok{cursor:pointer}button.chip.ok:hover{border-color:#9ED9BB}
 .list{display:flex;flex-direction:column;gap:.75rem;min-width:0}
 .sec{background:#fff;border:1.5px solid var(--c1,var(--ln));border-radius:14px;padding:.2rem .45rem .35rem;transition:border-color .12s,background .12s,box-shadow .12s}
 .sec.over{border-color:var(--p);background:#FBFAFF;box-shadow:0 0 0 4px rgba(91,71,245,.10)}
-.sh{display:flex;align-items:center;gap:.45rem;padding:.6rem .35rem .4rem;border-bottom:1px solid var(--c5,var(--ln2));min-height:2.6rem}
+.sh{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:.3rem .45rem;padding:.6rem 2.4rem .4rem .35rem;border-bottom:1px solid var(--c5,var(--ln2));min-height:2.6rem}
 .sh .hd{width:9px;height:9px;border-radius:50%;background:var(--c2,#C5CBD6);flex:none}
 .sh .t{font-weight:800;font-size:1.04rem;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .sh .m{font-size:.84rem;color:var(--sb);white-space:nowrap}
-.sh .sp{flex:1}
+.sh .ib.ad{position:absolute;right:.35rem;top:.5rem}
 .sh input{font:inherit;font-weight:800;font-size:1.04rem;border:1.5px solid var(--p);border-radius:8px;padding:.1rem .45rem;width:9em;outline:none}
-/* 🌊 산업 단계(wave_view.py): 칸 이름 옆 배지 + 산업 지표 한 줄. 누르면 산업 자세히 */
-.sh .wvb{display:inline-flex;align-items:center;cursor:pointer;flex:none;border-radius:8px}
+/* 🌊 산업 단계(wave_view.py): 평균 옆 단계 배지(누르면 테마 › 섹터 파도) + 산업 지표 한 줄(누르면 여기서 바로 근거). 자리가 모자라면 배지만 다음 줄로 */
+.sh .wvb{display:inline-flex;align-items:center;gap:.25rem;cursor:pointer;flex:none;border-radius:8px;padding:.1rem 0}
+.sh .wvb>i{font-style:normal;font-weight:800;color:#6B7280;transition:transform .12s}.sh .wvb:hover .wv-b{filter:brightness(.96)}.sh .wvb:hover>i{transform:translateX(2px);color:var(--k)}.sh .wvb.ing{opacity:.5}
 .wb button.sw{display:flex;align-items:center;gap:.25rem .5rem;flex-wrap:wrap;width:100%;text-align:left;padding:.4rem .35rem;border-bottom:1px solid var(--c5,var(--ln2));font-size:.84rem;color:var(--sb);line-height:1.45;border-radius:0}
 .wb button.sw:hover{background:#F8F9FC}.wb button.sw.on{background:var(--c3,var(--soft))}
 .sw .go{margin-left:auto;color:#6B7280;font-weight:700}.sw .go i{font-style:normal}
@@ -206,7 +210,7 @@ button.chip.ok{cursor:pointer}button.chip.ok:hover{border-color:#9ED9BB}
   .wb .r .badge .td{display:none}
 }
 @container (max-width: 440px){
-  .wb .sh{flex-wrap:wrap;row-gap:.15rem}.wb .sh .t{flex:0 0 auto;max-width:calc(100% - 1.4rem)}.wb .sh .sp{display:none}.wb .sh .ib:last-child{margin-left:auto}
+  .wb .sh .t{flex:0 0 auto;max-width:calc(100% - 1.4rem)}
   .wb .sw .go i{display:none}
   .wb .r{grid-template-columns:minmax(0,1fr) 46px 76px;gap:.4rem}
   .wb .r svg.sp{width:46px}
@@ -414,11 +418,11 @@ function make(root, c0) {
         const wi = W && renaming !== g.s ? W.secs[g.s] : null, wh = wi ? W.head[wi] : null;
         const head = renaming === g.s
           ? `<span class="hd"></span><input id="rn" value="${esc(g.s)}" maxlength="20">`
-          : `<span class="hd"></span><span class="t">${esc(g.s)}</span>${wh ? `<button class="wvb wv" data-wv="${esc(wi)}" title="산업 단계 자세히">${wh.b.slice(0, wh.b.indexOf('</span>') + 7)}</button>` : ''}<button class="ib ro" data-ren="${esc(g.s)}" title="분야 이름 바꾸기">${ICON.pen}</button>`;
+          : `<span class="hd"></span><span class="t">${esc(g.s)}</span><button class="ib ro" data-ren="${esc(g.s)}" title="분야 이름 바꾸기">${ICON.pen}</button>`;
         const cnt = `${rs.length === all.length ? rs.length : rs.length + '/' + all.length}종목`;
         const avgH = `<b class="${sgn(avg)}">${pct(avg, 2)}</b>`;
-        list += `<div class="sec" data-sec="${esc(g.s)}" style="${tone(g.s).v}"><div class="sh">${head}<span class="m">${wh ? `관심 ${cnt} ` : `${cnt} · 평균 `}${avgH}</span><span class="sp"></span><button class="ib ro" data-add="${esc(g.s)}" title="이 분야에 종목 넣기">${ICON.plus}</button></div>`
-          + (wh ? `<button class="sw wv${wsel === wi && wsec === g.s ? ' on' : ''}" data-wv="${esc(wi)}">${wh.b.slice(wh.b.indexOf('</span>') + 7)}<span>${esc(wh.l)}${wh.t ? ' · ' + esc(wh.t) : ''}</span><span class="go"><i>단계 근거 </i>›</span></button>` : '')
+        list += `<div class="sec" data-sec="${esc(g.s)}" style="${tone(g.s).v}"><div class="sh">${head}<span class="m">${cnt} · 평균 ${avgH}</span>${wh ? `<button class="wvb wv" data-wgo="${esc(wi)}" title="테마 › 섹터 파도에서 ${esc(wi)} 산업 보기">${wh.g}<i>›</i></button>` : ''}<button class="ib ro ad" data-add="${esc(g.s)}" title="이 분야에 종목 넣기">${ICON.plus}</button></div>`
+          + (wh ? `<button class="sw wv${wsel === wi && wsec === g.s ? ' on' : ''}" data-wv="${esc(wi)}">${wh.x}<span>${esc(wh.l)}${wh.t ? ' · ' + esc(wh.t) : ''}</span><span class="go"><i>단계 근거 </i>›</span></button>` : '')
           + `<div class="rows">${rs.map(r => rowHtml(r, false)).join('')}</div></div>`;
       }
     } else {
@@ -786,6 +790,8 @@ function make(root, c0) {
       return;
     }
     if (e.target.closest('[data-wx]')) { openWave(wsel, wsec); return; }
+    const wgo = e.target.closest('[data-wgo]');                // 단계 배지 → 테마 › 섹터 파도(그 산업이 펼쳐진 채로)
+    if (wgo) { if (!wgo.classList.contains('ing')) { wgo.classList.add('ing'); setTimeout(() => wgo.classList.remove('ing'), 6000); send('wave', {ind: wgo.dataset.wgo}); } return; }
     const wvb = e.target.closest('[data-wv]');
     if (wvb) { openWave(wvb.dataset.wv, wvb.closest('.sec').dataset.sec); return; }
     if (e.target.closest('.wdet')) return;
@@ -968,14 +974,17 @@ function make(root, c0) {
 
 
 def component():
-    """한 번만 등록해요(Streamlit 규칙: 같은 이름을 다시 등록하지 않기)."""
-    if "_comp" not in globals():
+    """같은 내용이면 한 번만 등록해요. 보드나 단계 그림의 내용이 바뀌면 새 이름으로 다시 등록해서 옛 화면이 남지 않아요."""
+    try:                                       # 🌊 산업 단계 그림의 모양(없어도 보드는 그대로)
+        import wave_view
+        wcss = wave_view.CSS
+    except Exception:  # noqa: BLE001
+        wcss = ""
+    key = (_JS, _CSS, wcss)
+    if globals().get("_comp_key") != key:
         js = (_JS.replace("__LWV__", lwchart.LW_VER).replace("__MAS__", __import__("json").dumps(lwchart.MA, ensure_ascii=False))
               .replace("__MACOL__", __import__("json").dumps(lwchart.MA_COLORS)))
-        try:                                   # 🌊 산업 단계 그림의 모양(없어도 보드는 그대로)
-            import wave_view
-            wcss = wave_view.CSS
-        except Exception:  # noqa: BLE001
-            wcss = ""
-        globals()["_comp"] = st.components.v2.component(NAME, html=_HTML, css=_CSS + wcss, js=js, isolate_styles=True)
+        name = f"{NAME}_{hashlib.md5((_HTML + _CSS + wcss + js).encode()).hexdigest()[:8]}"
+        globals()["_comp"] = st.components.v2.component(name, html=_HTML, css=_CSS + wcss, js=js, isolate_styles=True)
+        globals()["_comp_key"] = key
     return globals()["_comp"]

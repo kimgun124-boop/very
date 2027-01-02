@@ -177,6 +177,13 @@ try:                                        # 🌊 SECTOR WAVE: 이 파일들에
 except Exception as _wave_e:  # noqa: BLE001
     sectorwave = wave_view = wave_live = None
     print("[WAVE] 불러오기 실패", repr(_wave_e)[:200])
+try:                                        # ⭐ 관심종목 보드: 서버가 예전 파일을 기억하면 새로 읽어요(그래서 단계 배지가 안 떴어요)
+    import watchboard
+    if not hasattr(watchboard, "WB_VERSION"):
+        watchboard = importlib.reload(watchboard)
+except Exception as _wb_e:  # noqa: BLE001
+    watchboard = None
+    print("[WB] 불러오기 실패", repr(_wb_e)[:200])
 import security
 import friends
 import reports
@@ -295,7 +302,7 @@ def _src_sig(mod):
 # data를 먼저 읽어야 kangto 등 data를 쓰는 모듈이 새 함수를 봐요.
 for _alias in ("data", "stock_list", "kangto", "msig", "scout", "bigpicture", "views", "zongbae", "gq",
                "reports", "holdings", "chart_draw", "recovery", "tracker", "cashflow", "bear_check", "ipo_mod", "warm_mod",
-               "nav", "gauge", "thememap", "newsfeed", "homeboard", "guard", "theme", "sectorwave", "wave_view", "wave_live"):
+               "nav", "gauge", "thememap", "newsfeed", "homeboard", "guard", "theme", "sectorwave", "wave_view", "wave_live", "watchboard"):
     _mod = globals().get(_alias)
     if _mod is None:
         continue
@@ -15816,6 +15823,10 @@ def _wave(wait: bool = False) -> dict | None:
         return None
     try:
         L = _wave_box(_wave_ver())
+        if not wait and not getattr(L, "waited", False):      # 막 켜졌을 때 딱 한 번: 저장된 기록이 그려지길 잠깐(최대 2초) 기다려 첫 화면부터 단계가 보이게
+            L.waited, t0 = True, time.time()
+            while not (L.out or {}).get("html") and not (L.out or {}).get("off") and time.time() - t0 < 2:
+                time.sleep(0.05)
         o = swr(("wave", _wave_ver()), 60, lambda: _wave_load(L), "산업별 단계를 계산하는 중이에요.", first_wait=wait, empty=None) or L.out
         return o if o and o.get("html") and not o.get("off") else None
     except Exception as e:  # noqa: BLE001
@@ -15894,7 +15905,8 @@ def render_wave_tab():
             have = st.session_state["wave_tab"].have              # 브라우저가 이미 가진 차트 묶음이면 다시 안 보내요
         except Exception:  # noqa: BLE001
             have = None
-        comp(key="wave_tab", on_have_change=lambda: None, data={"key": H["key"], "board": f'<p class="wv-asof">{html.escape(asof)}</p>' + H["board"], "top": H["top"], "ch": {} if have == H["key"] else H["ch"], "ck": H["ck"]})
+        comp(key="wave_tab", on_have_change=lambda: None, data={"key": H["key"], "board": f'<p class="wv-asof">{html.escape(asof)}</p>' + H["board"], "top": H["top"], "ch": {} if have == H["key"] else H["ch"], "ck": H["ck"],
+                                                                          "go": st.session_state.get("wave_go")})
     else:
         st.markdown(f"<style>{wave_view.CSS}</style><div class='wv'><p class='wv-asof'>{html.escape(asof)}</p>{H['board']}</div>", unsafe_allow_html=True)
         k = st.selectbox("산업", list(o["items"]), key="wv_pick")
@@ -16199,6 +16211,11 @@ def _wb_on_act() -> None:
         return
     if v.get("op") == "unlock":
         ss["wl_unlock_open"] = True
+    elif v.get("op") == "wave":                             # 🌊 단계 배지 → 테마 › 섹터 파도, 그 산업을 펼친 채로(보기만 하는 일이라 잠금과 상관없어요)
+        ss["main_tab_sel"] = "🌊 섹터 파도"
+        ind = str(v.get("ind") or "")
+        if wave_live is not None and ind in ((_wave_box(_wave_ver()).out or {}).get("items") or {}):
+            ss["wave_go"], ss["wv_pick"] = {"ind": ind, "id": ss["wl_ack"]}, ind
     elif v.get("op") == "trust":                            # 이 브라우저가 들고 있는 '기억 도장' 확인 → 맞으면 비밀번호 없이 열어요
         ok = _wl_trust_ok(v.get("token"))
         ss["wl_trust_res"] = {"seq": ss["wl_ack"], "ok": ok}
