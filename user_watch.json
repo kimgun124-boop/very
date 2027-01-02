@@ -134,6 +134,11 @@
    "code": "272210",
    "name": "한화시스템",
    "sector": "방산·우주"
+  },
+  {
+   "code": "181710",
+   "name": "NHN",
+   "sector": "IT서비스"
   }
  ],
  "channels": [
