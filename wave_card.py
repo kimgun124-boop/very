@@ -178,6 +178,9 @@ def main(argv: list[str]) -> int:
     shoot(page(rs, miss, day), os.path.join(out, f"{day}.png"))
     if L.remote is not None:
         L.save_days()                                          # 그날 단계를 보드와 같은 기록(wave 브랜치)에 남겨요
+    with open(os.path.join(out, "stage.json"), "w", encoding="utf-8") as f:      # 카톡봇이 종목 답장에 쓸 산업별 단계
+        json.dump({"asof": day, "items": {k: {"stage": d["stage"], "label": sw.label(d["stage"]), "blow": bool(d["fl"].get("blow")), "warn": bool(d["fl"].get("warn"))}
+                                          for k, d in o["items"].items()}}, f, ensure_ascii=False)
     with open(os.path.join(out, f"{day}.json"), "w", encoding="utf-8") as f:
         json.dump({"day": day, "made": data.now_kst().strftime("%Y-%m-%d %H:%M"), "v": CARD_VERSION, "sectors": [[r["sec"], sw.label(r["stage"]), r["cell"]["B"] == "blow"] for r in rs], "miss": miss}, f, ensure_ascii=False)
     print("만들었어요:", day, [(r["sec"], sw.label(r["stage"])) for r in rs], "연결 없음:", miss)

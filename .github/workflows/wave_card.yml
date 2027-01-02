@@ -1,24 +1,27 @@
-name: 🌊 섹터 단계표(장 마감)
+name: 📊 카톡 카드(오전장 · 당일장 · 섹터 단계표)
 
-# 거래일 장 마감(15:40) 뒤 관심종목 섹터가 섹터 파도의 어느 단계인지 표 이미지 한 장을 만들어 wavecard 브랜치에 올려요(wave_card.py).
-# PC 카톡봇이 그걸 받아 '일당백very' 방에 보내요. 오늘 종가로 확정되지 않으면 만들지 않아요.
-# ⏰ 시작은 Claude 예약 작업이 15:30쯤 불러요. 아래 GitHub 예약은 늦게 도는 일이 잦아서 예비예요(이미 만들었으면 그냥 끝나요).
+# 거래일에 이미지를 만들어 wavecard 브랜치에 올려요. PC 카톡봇이 받아서 '일당백very' 방에 보내요.
+#   am    : 12:00 오전장 요약(market_card.py am)
+#   close : 15:32 당일장 요약(market_card.py day) → 15:40 섹터 단계표(wave_card.py)
+# 오늘 시세가 아니거나 종가로 확정되지 않으면 만들지 않아요.
+# ⏰ 시작은 Claude 예약 작업이 11:5x · 15:2x에 불러요. 아래 GitHub 예약은 늦게 도는 일이 잦아서 예비예요(이미 만든 것은 건너뛰어요).
 on:
   schedule:
+    - cron: "6 3 * * 1-5"        # 한국 12:06
     - cron: "44 6 * * 1-5"       # 한국 15:44
   workflow_dispatch:
     inputs:
+      kind:
+        description: "am = 오전장 요약 / close = 당일장 요약 + 섹터 단계표 / test = 마지막 확정일 단계표로 시험"
+        required: false
+        default: "close"
       force:
         description: "yes = 오늘 것이 이미 있어도 다시 만들기"
         required: false
         default: "no"
-      last:
-        description: "yes = 마지막 확정일로 그리기(시험용, 카톡으로는 안 가요)"
-        required: false
-        default: "no"
 
 concurrency:
-  group: wave-card
+  group: wave-card-${{ inputs.kind || github.event.schedule }}
   cancel-in-progress: false
 
 permissions:
@@ -28,52 +31,63 @@ jobs:
   card:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      WARM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-      - name: 이미 만들었는지
+      - name: 무엇을 만들지
         env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KIND: ${{ inputs.kind }}
           FORCE: ${{ inputs.force }}
-          LAST: ${{ inputs.last }}
+          CRON: ${{ github.event.schedule }}
         run: |
+          [ -n "$KIND" ] || { if [ "$CRON" = "6 3 * * 1-5" ]; then KIND=am; else KIND=close; fi; }
           D=$(TZ=Asia/Seoul date +%Y-%m-%d)
           mkdir /tmp/c && cd /tmp/c && git init -q
-          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
-          if git fetch -q --depth 1 origin wavecard; then git checkout -q FETCH_HEAD -- .; fi
-          if [ -f "$D.json" ] && [ "$FORCE" != "yes" ] && [ "$LAST" != "yes" ]; then echo "이미 있어요"; echo "SKIP=1" >> "$GITHUB_ENV"; fi
-          if [ "$LAST" = "yes" ]; then echo "ARG=--last" >> "$GITHUB_ENV"; else echo "ARG=--wait" >> "$GITHUB_ENV"; fi
+          if git fetch -q --depth 1 "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" wavecard; then git checkout -q FETCH_HEAD -- .; fi
+          has() { [ "$FORCE" != "yes" ] && [ -f "$1.json" ]; }
+          { case "$KIND" in
+              am)    has "$D-am"  || echo "AM=1";;
+              close) has "$D-day" || echo "DAY=1"
+                     has "$D"     || echo "WAVE=--wait";;
+              test)  echo "WAVE=--last"; echo "TEST=1";;
+            esac; } | tee -a "$GITHUB_ENV" | tee /tmp/todo
+          if [ -s /tmp/todo ]; then echo "GO=1" >> "$GITHUB_ENV"; else echo "이미 다 만들었어요"; fi
       - uses: actions/setup-python@v5
-        if: env.SKIP != '1'
+        if: env.GO == '1'
         with:
           python-version: "3.12"
           cache: pip
       - name: 부품 설치
-        if: env.SKIP != '1'
+        if: env.GO == '1'
         run: |
           pip install -q playwright -r requirements.txt
           python -m playwright install --with-deps chromium >/dev/null
           sudo apt-get install -y -q fonts-noto-cjk >/dev/null
-      - name: 단계 확정 · 그리기
-        if: env.SKIP != '1'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          WARM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python -W ignore wave_card.py /tmp/out "$ARG"
-      - name: wavecard 브랜치에 올리기(최근 30일)
-        if: env.SKIP != '1'
-        env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: 오전장 요약
+        if: env.AM == '1'
         run: |
-          ls /tmp/out/*.json >/dev/null 2>&1 || { echo "만든 것이 없어요(휴장일)"; exit 0; }
-          rm -rf /tmp/c && mkdir /tmp/c && cd /tmp/c && git init -q
-          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
-          if git fetch -q --depth 1 origin wavecard; then git checkout -q FETCH_HEAD -- .; fi
-          git checkout -q --orphan wavecard
-          cp /tmp/out/* .
-          ls 20??-??-??.png | sort | tail -1 | cut -c1-10 > latest.txt
-          CUT=$(TZ=Asia/Seoul date -d '30 days ago' +%Y-%m-%d)
-          for f in 20??-??-??.* sent/20??-??-??.txt; do b=$(basename "$f"); if [ -f "$f" ] && [[ "${b:0:10}" < "$CUT" ]]; then rm -f "$f"; fi; done
-          git config user.name "github-actions[bot]"
-          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          git add -A && git commit -qm "🌊 섹터 단계표 $(cat latest.txt)"
-          git push -qf origin wavecard
+          python -W ignore market_card.py am /tmp/out --wait
+          bash .github/card_push.sh
+      - name: 당일장 요약
+        id: day
+        if: env.DAY == '1'
+        continue-on-error: true
+        run: |
+          python -W ignore market_card.py day /tmp/out --wait
+          bash .github/card_push.sh
+      - name: 섹터 단계표
+        if: env.WAVE != ''
+        run: |
+          rm -rf /tmp/out
+          python -W ignore wave_card.py /tmp/out "$WAVE"
+          if [ "$TEST" = "1" ]; then       # 시험: 마지막 거래일 시세로 시장 요약과 종목 답장도 만들어 봐요(카톡으로는 안 가요)
+            python -W ignore market_card.py day /tmp/out --last
+            PYTHONPATH=kakao_sender:. python -W ignore -c "import ports, ask; ports.USE_PACK = True; [print(a if isinstance(a, str) else len(a), chr(10) + '-' * 30) for t in ('지씨지놈', '삼성전자 분석', '프로티나 안랩 KODEX 200', '안랩 차트') for a in ask.answer(ask.parse(t))]"
+          fi
+          bash .github/card_push.sh
+      - name: 당일장 요약이 안 됐으면 실패로 표시
+        if: steps.day.outcome == 'failure'
+        run: echo "당일장 요약을 만들지 못했어요"; exit 1

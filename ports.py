@@ -158,7 +158,8 @@ def _pack() -> dict:
         z = np.load(io.BytesIO(r.content), allow_pickle=False)
         new = {"names": [(u["code"], u["name"]) for u in json.loads(str(z["uni"]))],
                "at": {c: i for i, c in enumerate(z["codes"].tolist())}, "thru": json.loads(str(z["meta"]))["thru"],
-               **{k: z[k] for k in ("offs", "dates", "high", "low", "close")}, "got": time.time()}
+               "market": {u["code"]: u.get("market") or "" for u in json.loads(str(z["uni"]))},
+               **{k: z[k] for k in ("offs", "dates", "open", "high", "low", "close", "volume")}, "got": time.time()}
         _PACK.clear()
         _PACK.update(new)
     except Exception:  # noqa: BLE001 — 못 받으면 받아 둔 것이라도(없으면 빈 것)
@@ -571,7 +572,11 @@ HELP = (f"{BOT} 이렇게 적으면 장부에 기록해요\n"
         "· 삼성전자 평단 65000원 30주 등록 (이미 갖고 있던 종목)\n"
         "· 카톡 프로필 이름으로 장부를 나눠요. 이름은 안 적어도 돼요\n"
         "· 프로필 이름이 다르면 한 번만: 나는 (장부 이름)\n"
-        "· 포트 / 전체 포트 / 기록 취소")
+        "· 포트 / 전체 포트 / 기록 취소\n\n"
+        "📊 종목 물어보기\n"
+        "· 지씨지놈 (시세·추세·수급·판단)\n"
+        "· 지씨지놈 프로티나 안랩 (5종목까지 한 번에)\n"
+        "· 지씨지놈 분석 / 지씨지놈 매수 가능? / 지씨지놈 차트")
 
 
 # ─────────────────────────── 답장 문구 ───────────────────────────
