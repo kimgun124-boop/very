@@ -11,7 +11,7 @@
          python kakao_bot.py --check   → 방 읽기·장부 열기가 되는지 점검(방에 글을 올리지 않아요)
          python kakao_bot.py --pin     → 앱 비밀번호 바꾸기
          python kakao_bot.py --install → 윈도우에 로그인하면 저절로 켜지게 등록 + 지금 켜기
-         python kakao_bot.py --card    → 마지막 섹터 단계표 사진을 지금 한 번 보내 보기
+         python kakao_bot.py --show day wave board am → 가장 최근 사진을 지금 한 번 보내 보기(고른 것만)
          python kakao_bot.py           → 봇 돌리기
 기록: kakao_bot.log
 """
@@ -61,7 +61,7 @@ except ImportError:                                    # 예전 봇_업데이트
 
 ports.USE_PACK = True                                  # 네이버가 막힌 PC에서는 아침 묶음으로 종목·일봉을 찾아요
 
-VERSION = "2027-01-02b"
+VERSION = "2027-01-02c"
 ROOM = os.environ.get("KAKAO_BOT_ROOM", "일당백very")      # 봇이 읽고 답하는 방(사진 전송 방 ks.ROOM과 따로예요)
 CONF, STATE = os.path.join(HERE, "bot_config.json"), os.path.join(HERE, "bot_state.json")
 ks.LOG = os.path.join(HERE, "kakao_bot.log")
@@ -482,18 +482,44 @@ class Card:
         return True
 
 
-def card_now() -> int:
-    """(시험) 가장 최근 섹터 단계표를 지금 방에 한 번 보내요. 보냄 표시는 남기지 않아요."""
-    sh = Shared(_unlock(load_conf()[0]["token"]))
-    day = (sh.get("latest.txt") or b"").decode().strip()
-    b = sh.get(f"{day}.png") if day else None
-    if not b:
-        log("아직 만들어진 섹터 단계표가 없어요")
-        return 1
-    with ks.ui_lock(60):
-        ks.send_image(get_room(), b, f"섹터 단계표 {day}")
-    log(f"섹터 단계표 {day} 보냄(시험)")
-    return 0
+def _listing(token: str, ref: str) -> list[str]:
+    r = requests.get(f"https://api.github.com/repos/{ports.REPO}/contents/", params={"ref": ref}, timeout=20,
+                     headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "Cache-Control": "no-cache"})
+    r.raise_for_status()
+    return sorted(x["name"] for x in r.json())
+
+
+def card_now(kinds: list[str]) -> int:
+    """(시험) 가장 최근 사진을 지금 한 번 보내요. 보냄 표시는 남기지 않아서 그날 자동 전송에는 영향이 없어요.
+    am 오전장 요약 · day 당일장 요약 · wave 섹터 단계표 → 일당백very / board 신고가 보드 사진 → 사진 전송 방"""
+    tok = _unlock(load_conf()[0]["token"])
+    sh, names, bad = Shared(tok), _listing(tok, "wavecard"), 0
+    for k in kinds:
+        if k == "board":
+            days = [n for n in _listing(tok, "snapshots") if re.fullmatch(r"\d{4}-\d\d-\d\d(-1500)?", n)]
+            if not days:
+                log("신고가 보드 사진이 없어요")
+                bad += 1
+                continue
+            log(f"신고가 보드 사진 {days[-1]} → {ks.ROOM}")
+            bad += bool(subprocess.run([sys.executable, os.path.join(HERE, "kakao_send.py"), "--force", "--day", days[-1]]).returncode)
+            continue
+        label, tail = {"am": ("오전장 요약", "-am"), "day": ("당일장 요약", "-day"), "wave": ("섹터 단계표", "")}[k]
+        hit = [n for n in names if re.fullmatch(r"\d{4}-\d\d-\d\d" + tail + r"\.png", n)] or [n for n in names if n == f"test{tail}.png"]
+        b = sh.get(hit[-1]) if hit else None
+        if not b:
+            log(f"{label}: 아직 만들어진 사진이 없어요" + (" (첫 사진은 다음 거래일 12시)" if k == "am" else ""))
+            bad += 1
+            continue
+        try:
+            with ks.ui_lock(60):
+                ok = ks.send_image(get_room(), b, label)
+            log(f"{label} 보냄(시험)" + ("" if ok else " — 확인 창은 못 봤어요. 방에 올라갔는지 봐 주세요"))
+        except Exception as e:  # noqa: BLE001
+            log(f"{label} 못 보냄 — {type(e).__name__}: {e}")
+            bad += 1
+    print("\n다 보냈어요." if not bad else "\n안 된 것이 있어요. 위 글을 Claude에게 보여 주세요.")
+    return 1 if bad else 0
 
 
 # ───────────── 💬 종목 물어보기 ─────────────
@@ -760,6 +786,6 @@ if __name__ == "__main__":
     if "--pin" in a:
         set_pin(load_conf()[1])
         sys.exit(0)
-    if "--card" in a:
-        sys.exit(card_now())
+    if "--card" in a or "--show" in a:
+        sys.exit(card_now([x for x in sys.argv[1:] if x in ("am", "day", "wave", "board")] or ["wave"]))
     sys.exit(setup() if "--setup" in a else check() if "--check" in a else install() if "--install" in a else run())
