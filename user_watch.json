@@ -171,6 +171,11 @@
    "sector": "제약·바이오"
   },
   {
+   "code": "310210",
+   "name": "보로노이",
+   "sector": "제약·바이오"
+  },
+  {
    "code": "0271B0",
    "name": "TIGER 글로벌LLM액티브",
    "sector": "ETF"
