@@ -4,16 +4,19 @@
   1. 카톡방 화면이 바뀌었을 때만 대화 글을 복사해 읽어요(복사하기 전 클립보드 글은 되돌려 놓아요).
   2. 방에 보이는 글 전체에서 아직 처리하지 않은 매매 글·명령만 골라(꺼져 있던 동안 올라온 글도 켜면 적어요) ports.py로 기록(GitHub ports 브랜치, 암호화) → 보드 앱 '포트폴리오' 탭에 같이 보여요.
   3. 답장은 이 PC에 로그인된 카카오톡 계정 이름으로 올라가요.
+  4. 거래일 장 마감 뒤(15:41~) 관심종목 섹터 단계표 사진 한 장을 같은 방에 올려요(wave_card.py가 만든 것, 두 PC 중 한 대만).
 
 쓰는 법: python kakao_bot.py --setup   → GitHub 토큰 넣기(처음 한 번)
          python kakao_bot.py --check   → 방 읽기·장부 열기가 되는지 점검(방에 글을 올리지 않아요)
          python kakao_bot.py --pin     → 앱 비밀번호 바꾸기
          python kakao_bot.py --install → 윈도우에 로그인하면 저절로 켜지게 등록 + 지금 켜기
+         python kakao_bot.py --card    → 마지막 섹터 단계표 사진을 지금 한 번 보내 보기
          python kakao_bot.py           → 봇 돌리기
 기록: kakao_bot.log
 """
 from __future__ import annotations
 
+import base64
 import ctypes
 import hashlib
 import json
@@ -27,6 +30,7 @@ import webbrowser
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]           # zip이면 같은 폴더, 저장소면 바로 위 폴더의 ports.py
 
+import requests
 import win32api
 import win32clipboard
 import win32con
@@ -47,7 +51,7 @@ import ports
 
 ports.USE_PACK = True                                  # 네이버가 막힌 PC에서는 아침 묶음으로 종목·일봉을 찾아요
 
-VERSION = "2026-12-31c"
+VERSION = "2027-01-02a"
 ROOM = os.environ.get("KAKAO_BOT_ROOM", "일당백very")      # 봇이 읽고 답하는 방(사진 전송 방 ks.ROOM과 따로예요)
 CONF, STATE = os.path.join(HERE, "bot_config.json"), os.path.join(HERE, "bot_state.json")
 ks.LOG = os.path.join(HERE, "kakao_bot.log")
@@ -370,6 +374,104 @@ def get_room() -> int:
     return room
 
 
+# ───────────── 🌊 섹터 단계표 사진(거래일 장 마감 뒤 하루 한 장) ─────────────
+CARD_FROM, CARD_TO = (15, 41), (23, 0)                 # 이 사이에만 봐요(PC를 늦게 켜도 밤 11시 전이면 그날 것을 보내요)
+
+
+class Card:
+    """wavecard 브랜치의 오늘 사진을 받아 방에 올려요. 봇이 켜진 PC가 여러 대여도 먼저 '찜'한 한 대만 보내요."""
+
+    def __init__(self, token: str, state: dict | None = None):
+        self.base = f"https://api.github.com/repos/{ports.REPO}/contents/"
+        self.head = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "Cache-Control": "no-cache"}
+        self.done = (state or {}).get("card") or ""       # 마지막으로 끝낸 날
+        self.next, self.tries, self.png, self.err = 0.0, 0, None, ""
+
+    def _get(self, path: str) -> bytes | None:
+        r = requests.get(self.base + path, headers={**self.head, "Accept": "application/vnd.github.raw+json"}, params={"ref": "wavecard"}, timeout=20)
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        return r.content
+
+    def claim(self, day: str) -> str | None:
+        """이 PC가 보내겠다고 표시. 이미 다른 PC가 했으면 None(새 파일 만들기는 먼저 한 쪽만 성공해요)."""
+        r = requests.put(f"{self.base}sent/{day}.txt", headers=self.head, timeout=20, json={
+            "message": f"카톡 보냄 {day}", "branch": "wavecard", "content": base64.b64encode(os.environ.get("COMPUTERNAME", "PC").encode()).decode()})
+        if r.status_code == 201:
+            return r.json()["content"]["sha"]
+        if r.status_code == 422:
+            return None
+        raise RuntimeError(f"GitHub 응답 {r.status_code}")      # 409 = 그사이 다른 저장이 겹침 → 잠시 뒤 다시
+
+    def release(self, day: str, sha: str) -> None:
+        requests.delete(f"{self.base}sent/{day}.txt", headers=self.head, timeout=20, json={"message": f"카톡 보내기 실패 {day}", "branch": "wavecard", "sha": sha}).raise_for_status()
+
+    def tick(self) -> bool:
+        """보낼 때가 됐으면 보내요. 그날 일을 끝냈으면 True. 여기서 난 오류는 매매 기록에 영향이 없어요."""
+        now = ports.now_kst()
+        day = now.strftime("%Y-%m-%d")
+        if now.weekday() >= 5 or not CARD_FROM <= (now.hour, now.minute) < CARD_TO or self.done == day or time.time() < self.next:
+            return False
+        self.next = time.time() + (30 if now.hour < 17 else 300)
+        try:
+            if self.png is None or self.png[0] != day:
+                self.tries = 0
+                if self._get(f"{day}.json") is None:           # 아직 안 만들어졌거나 휴장일
+                    return False
+                b = self._get(f"{day}.png")
+                if not b:
+                    return False
+                self.png = (day, b)
+            if self._get(f"sent/{day}.txt") is not None:
+                log(f"섹터 단계표 {day}: 다른 PC가 이미 보냈어요")
+                return self._end(day)
+            with ks.ui_lock(60):
+                room = get_room()
+                ks._front(room)                                # 화면이 잠겨 있으면 여기서 멈춰요(찜하기 전이라 다른 PC가 보낼 수 있어요)
+                sha = self.claim(day)
+                if sha is None:
+                    log(f"섹터 단계표 {day}: 다른 PC가 보내는 중이에요")
+                    return self._end(day)
+                try:
+                    ok = ks.send_image(room, self.png[1], f"섹터 단계표 {day}")
+                except Exception:
+                    self.tries += 1
+                    if self.tries < 3:
+                        self.release(day, sha)
+                    else:
+                        log(f"섹터 단계표 {day}: 세 번 실패해서 오늘은 그만해요")
+                        self._end(day)
+                    raise
+            log(f"섹터 단계표 {day} 보냄" + ("" if ok else " (확인 창은 못 봄 — 방에 올라갔는지 봐 주세요)"))
+            self.err = ""
+            return self._end(day)
+        except Exception as e:  # noqa: BLE001
+            msg = f"{type(e).__name__}: {e}"
+            if msg != self.err:
+                log(f"섹터 단계표를 아직 못 보냈어요 — {msg}")
+                self.err = msg
+            return self.done == day
+
+    def _end(self, day: str) -> bool:
+        self.done, self.png = day, None
+        return True
+
+
+def card_now() -> int:
+    """(시험) 가장 최근 단계표를 지금 방에 한 번 보내요. 보냄 표시는 남기지 않아요."""
+    c = Card(_unlock(load_conf()[0]["token"]))
+    day = (c._get("latest.txt") or b"").decode().strip()
+    b = c._get(f"{day}.png") if day else None
+    if not b:
+        log("아직 만들어진 섹터 단계표가 없어요")
+        return 1
+    with ks.ui_lock(60):
+        ks.send_image(get_room(), b, f"섹터 단계표 {day}")
+    log(f"섹터 단계표 {day} 보냄(시험)")
+    return 0
+
+
 # ───────────── 돌리기 ─────────────
 def load_conf() -> tuple[dict, ports.Remote]:
     c = _json(CONF)
@@ -475,14 +577,18 @@ def run() -> int:
     late = st.get("late") or []                         # 꺼져 있던 동안의 글을 처리한 결과(모아서 한 번에 답해요)
     order = st.get("known") or []                       # 이미 본 매매 글·명령의 번호
     known = set(order)
+    card = Card(remote.token, st)
     seen, last_err, err_at = None, "", 0.0
     read_at = 0.0
 
     def keep():
-        _save(STATE, {"room": ROOM, "known": order[-3000:], "todo": todo, "late": late, "out": out})
+        _save(STATE, {"room": ROOM, "known": order[-3000:], "todo": todo, "late": late, "out": out, "card": card.done})
 
     while True:
         try:
+            if card.tick():
+                seen = None                             # 방 화면이 바뀌었으니 새로 읽어요
+                keep()
             if not todo and not late and not out:
                 room = get_room()
                 pic = picture_hash(chat_list(room))
@@ -574,4 +680,6 @@ if __name__ == "__main__":
     if "--pin" in a:
         set_pin(load_conf()[1])
         sys.exit(0)
+    if "--card" in a:
+        sys.exit(card_now())
     sys.exit(setup() if "--setup" in a else check() if "--check" in a else install() if "--install" in a else run())

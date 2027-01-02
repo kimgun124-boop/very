@@ -1,0 +1,79 @@
+name: 🌊 섹터 단계표(장 마감)
+
+# 거래일 장 마감(15:40) 뒤 관심종목 섹터가 섹터 파도의 어느 단계인지 표 이미지 한 장을 만들어 wavecard 브랜치에 올려요(wave_card.py).
+# PC 카톡봇이 그걸 받아 '일당백very' 방에 보내요. 오늘 종가로 확정되지 않으면 만들지 않아요.
+# ⏰ 시작은 Claude 예약 작업이 15:30쯤 불러요. 아래 GitHub 예약은 늦게 도는 일이 잦아서 예비예요(이미 만들었으면 그냥 끝나요).
+on:
+  schedule:
+    - cron: "44 6 * * 1-5"       # 한국 15:44
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "yes = 오늘 것이 이미 있어도 다시 만들기"
+        required: false
+        default: "no"
+      last:
+        description: "yes = 마지막 확정일로 그리기(시험용, 카톡으로는 안 가요)"
+        required: false
+        default: "no"
+
+concurrency:
+  group: wave-card
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  card:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: 이미 만들었는지
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE: ${{ inputs.force }}
+          LAST: ${{ inputs.last }}
+        run: |
+          D=$(TZ=Asia/Seoul date +%Y-%m-%d)
+          mkdir /tmp/c && cd /tmp/c && git init -q
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          if git fetch -q --depth 1 origin wavecard; then git checkout -q FETCH_HEAD -- .; fi
+          if [ -f "$D.json" ] && [ "$FORCE" != "yes" ] && [ "$LAST" != "yes" ]; then echo "이미 있어요"; echo "SKIP=1" >> "$GITHUB_ENV"; fi
+          if [ "$LAST" = "yes" ]; then echo "ARG=--last" >> "$GITHUB_ENV"; else echo "ARG=--wait" >> "$GITHUB_ENV"; fi
+      - uses: actions/setup-python@v5
+        if: env.SKIP != '1'
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: 부품 설치
+        if: env.SKIP != '1'
+        run: |
+          pip install -q playwright -r requirements.txt
+          python -m playwright install --with-deps chromium >/dev/null
+          sudo apt-get install -y -q fonts-noto-cjk >/dev/null
+      - name: 단계 확정 · 그리기
+        if: env.SKIP != '1'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WARM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -W ignore wave_card.py /tmp/out "$ARG"
+      - name: wavecard 브랜치에 올리기(최근 30일)
+        if: env.SKIP != '1'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ls /tmp/out/*.json >/dev/null 2>&1 || { echo "만든 것이 없어요(휴장일)"; exit 0; }
+          rm -rf /tmp/c && mkdir /tmp/c && cd /tmp/c && git init -q
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          if git fetch -q --depth 1 origin wavecard; then git checkout -q FETCH_HEAD -- .; fi
+          git checkout -q --orphan wavecard
+          cp /tmp/out/* .
+          ls 20??-??-??.png | sort | tail -1 | cut -c1-10 > latest.txt
+          CUT=$(TZ=Asia/Seoul date -d '30 days ago' +%Y-%m-%d)
+          for f in 20??-??-??.* sent/20??-??-??.txt; do b=$(basename "$f"); if [ -f "$f" ] && [[ "${b:0:10}" < "$CUT" ]]; then rm -f "$f"; fi; done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -qm "🌊 섹터 단계표 $(cat latest.txt)"
+          git push -qf origin wavecard
